@@ -18,10 +18,12 @@ import os
 import re
 import stat
 import secrets
+import threading
 import time
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +33,7 @@ from mcp_lab import run_store
 from mcp_lab.language_workers import language_profiles
 from mcp_lab.orchestrator import (
     RunBusyError,
+    _MAX_ATTEMPTS,
     _locked_run,
     _read_patch,
     _stage_checkpoint,
@@ -52,6 +55,8 @@ TASK_ID = beads_service.TASK_ID
 # ownership fields, so a short bounded retry resolves the race.
 _CLAIM_LOCK_TIMEOUT_SECONDS = 10.0
 _CLAIM_LOCK_RETRY_SECONDS = 0.05
+_CLAIM_GUARD = threading.Lock()
+_CLAIMS_IN_FLIGHT: set[tuple[str, str, str]] = set()
 
 # The per-process ownership principal; see server_principal().
 _PROCESS_PRINCIPAL = f"mcplab-{uuid.uuid4().hex[:16]}"
@@ -152,11 +157,13 @@ def list_ready_tasks(workspace_id: str) -> list[dict[str, Any]]:
 def search_tasks(
     workspace_id: str, query: str = "", *, limit: int = 20, offset: int = 0, brief: bool = False,
 ) -> list[dict[str, Any]]:
-    """Search native Beads tasks for autonomous task deduplication."""
-    return beads_service.search_tasks(
+    """Search native Beads and attach their existing run IDs and statuses."""
+    tasks = beads_service.search_tasks(
         _project_root(), workspace_id, query, limit=limit, offset=offset, brief=brief,
         manifest_path=_manifest_path(),
     )
+    runs = run_store.task_run_statuses(workspace_id, [task["id"] for task in tasks])
+    return [dict(task, run=runs[task["id"]]) if task["id"] in runs else task for task in tasks]
 
 
 def create_task(
@@ -191,6 +198,10 @@ def update_task(
     expected_notes_sha256: str | None = None,
 ) -> dict[str, Any]:
     """CAS-update native Beads task fields without bypassing verified completion."""
+    if status == "in_progress" and expected_status != status:
+        raise ValueError("use dev_claim to start work; a status update creates neither an owner nor a run")
+    if expected_status == "in_progress" and status not in (None, expected_status) and expected_assignee:
+        raise ValueError("only the current owner can release claimed work with dev_handoff")
     return beads_service.update_task(
         _project_root(), workspace_id, task_id, server_principal(),
         expected_status=expected_status, expected_assignee=expected_assignee,
@@ -435,6 +446,45 @@ def resolve_claim_profile(task_id: str, workspace_id: str,
     raise ValueError("original run profile is no longer authorized or explicit profile conflicts")
 
 
+def _require_unfinished(run: dict[str, Any]) -> None:
+    if run.get("beads_outcome") or run["status"] == "cancelled":
+        raise ValueError("task run is finished or cancelled; inspect dev_results")
+
+
+@contextmanager
+def _admit_claim(project_root: Path, workspace_id: str, task_id: str, principal: str, allow_same_owner: bool):
+    # Session capabilities are process-bound. Fence simultaneous retries by
+    # the same principal so cleanup cannot undo another successful claim.
+    # Legacy shared channels already reject same-owner retries in Beads.
+    key = (workspace_id, task_id, principal)
+    if allow_same_owner:
+        with _CLAIM_GUARD:
+            if key in _CLAIMS_IN_FLIGHT:
+                raise RunBusyError("dev_claim already in progress for this session; check dev_context")
+            _CLAIMS_IN_FLIGHT.add(key)
+    try:
+        ownership = beads_service.claim(
+            project_root, workspace_id, task_id, principal, manifest_path=_manifest_path(),
+            allow_same_owner=allow_same_owner,
+        )
+        try:
+            yield ownership
+        except Exception as error:
+            # A failed response can follow a committed submission. Never
+            # unclaim that run or a lease which predated this request.
+            if ownership.get("fresh"):
+                try:
+                    beads_service.release(project_root, workspace_id, task_id, principal,
+                                          manifest_path=_manifest_path(), only_if_unbound=True)
+                except Exception:
+                    error.add_note("Could not confirm lease release; inspect dev_context before retrying dev_claim.")
+            raise
+    finally:
+        if allow_same_owner:
+            with _CLAIM_GUARD:
+                _CLAIMS_IN_FLIGHT.remove(key)
+
+
 def claim_task(
     task_id: str, workspace_id: str, principal: str, worker_image: str,
     check: list[str], *, agent_id: str | None = None, patch_path: str | None = None,
@@ -473,6 +523,7 @@ def claim_task(
     # identity rather than inheriting changed operator configuration.
     existing = run_store.find_submission(workspace_id, f"beads:{task_id}")
     if existing is not None:
+        _require_unfinished(existing)
         previous_project = existing.get("project_id")
         if project_id is not None and project_id != previous_project:
             raise ValueError("explicit project conflicts with the existing task submission")
@@ -507,88 +558,80 @@ def claim_task(
     if timeout_seconds is not None and (type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 3600):
         raise ValueError("timeout_seconds must be an integer in 1..3600")
     project_root = _project_root()
-    ownership = beads_service.claim(
-        project_root, workspace_id, task_id, principal, manifest_path=_manifest_path(),
-        allow_same_owner=allow_same_owner,
-    )
-    if ownership["status"] == "claimed_by_agent":
-        # The loser neither creates nor mutates the execution record, and
-        # the owner's token is not disclosed to it.
-        record = run_store.find_submission(workspace_id, f"beads:{task_id}")
+    with _admit_claim(project_root, workspace_id, task_id, principal, allow_same_owner) as ownership:
+        if ownership["status"] == "claimed_by_agent":
+            # Losing claimants neither start a run nor receive an attempt.
+            record = run_store.find_submission(workspace_id, f"beads:{task_id}")
+            return {
+                "status": "claimed_by_agent",
+                "run_id": record["id"] if record else None,
+                "task_id": task_id,
+                "agent_id": ownership["owner"],
+                "lease_expires_at": ownership.get("lease_expires_at"),
+                "attempt_id": None,
+                "run_status": record["status"] if record else None,
+                "workspace_id": workspace_id,
+                "handoff": {"tool": "dev_context"},
+            }
+        request = beads_service.owned_request(
+            project_root, workspace_id, task_id, manifest_path=_manifest_path()
+        )
+        run = start_run(
+            workspace_id, request, check, project_id=selected_project, worker_image=worker_image,
+            resource_memory_bytes=memory_bytes, resource_cpus=cpus,
+            resource_timeout_seconds=timeout_seconds,
+            queue=patch_path is not None or executor is not None,
+            patch=Path(patch_path) if patch_path else None, executor=executor,
+            beads_task=task_id, spec_change=spec_change,
+            beads_root=project_root, beads_manifest=_manifest_path(),
+            mcp_workflow=mcp_workflow,
+        )
+        run_id = run["id"]
+        deadline = time.monotonic() + _CLAIM_LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                stored, checkpoint = _record_ownership(run_id, principal, agent_id)
+                break
+            except RunBusyError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(_CLAIM_LOCK_RETRY_SECONDS)
         return {
-            "status": "claimed_by_agent",
-            "run_id": record["id"] if record else None,
+            "status": ownership["status"],
+            "run_id": run_id,
             "task_id": task_id,
             "agent_id": ownership["owner"],
-            "lease_expires_at": ownership.get("lease_expires_at"),
-            "attempt_id": None,
-            "run_status": record["status"] if record else None,
+            **({"checkpoint": checkpoint} if checkpoint else {}),
+            "attempt_id": stored["beads_attempt"],
+            "run_status": stored["status"],
+            "handoff": {**_handoff(stored, principal), "base_commit": stored["base_commit"]},
             "workspace_id": workspace_id,
         }
-    request = beads_service.owned_request(
-        project_root, workspace_id, task_id, manifest_path=_manifest_path()
-    )
-    queued = patch_path is not None or executor is not None
-    run = start_run(
-        workspace_id, request, check, project_id=selected_project, worker_image=worker_image,
-        resource_memory_bytes=memory_bytes, resource_cpus=cpus,
-        resource_timeout_seconds=timeout_seconds,
-        queue=queued, patch=Path(patch_path) if patch_path else None, executor=executor,
-        beads_task=task_id, spec_change=spec_change,
-        beads_root=project_root, beads_manifest=_manifest_path(),
-        mcp_workflow=mcp_workflow,
-    )
-    run_id = run["id"]
-    deadline = time.monotonic() + _CLAIM_LOCK_TIMEOUT_SECONDS
-    while True:
-        try:
-            status, owner, run_status, attempt_id, checkpoint = _record_ownership(
-                run_id, principal, agent_id, ownership["status"], ownership["owner"],
-            )
-            break
-        except RunBusyError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(_CLAIM_LOCK_RETRY_SECONDS)
-    return {
-        "status": status,
-        "run_id": run_id,
-        "task_id": task_id,
-        "agent_id": owner,
-        **({"checkpoint": checkpoint} if checkpoint else {}),
-        "attempt_id": attempt_id,
-        "run_status": run_status,
-        "workspace_id": workspace_id,
-    }
 
 
 def _record_ownership(
     run_id: str, principal: str, agent_id: str | None,
-    status: str, owner: str,
-) -> tuple[str, str, str, str | None, dict[str, Any] | None]:
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Persist the native ownership on the run under its exclusive lock."""
     with _locked_run(run_id) as (directory, stored):
-        if status in {"claimed", "reclaimed"}:
-            if stored.get("checkpoint"):
-                _require_native_owner(stored, principal)
-            previous_principal = stored.get("beads_principal")
-            stored["beads_principal"] = principal
-            stored["beads_attempt"] = uuid.uuid4().hex
-            if agent_id is not None:
-                stored["beads_label"] = agent_id
-            elif previous_principal != principal:
-                stored.pop("beads_label", None)
-            _save(directory, stored)
-        run_status = stored["status"]
+        _require_unfinished(stored)
+        _require_native_owner(stored, principal)
+        previous_principal = stored.get("beads_principal")
+        stored["beads_principal"] = principal
+        stored["beads_attempt"] = uuid.uuid4().hex
+        if agent_id is not None:
+            stored["beads_label"] = agent_id
+        elif previous_principal != principal:
+            stored.pop("beads_label", None)
+        _save(directory, stored)
         checkpoint = None
-        if stored.get("checkpoint") and status in {"claimed", "reclaimed"}:
+        if stored.get("checkpoint"):
             try:
                 checkpoint = _checkpoint_page(directory, stored, 0, None)
             except (OSError, ValueError):
                 # Ownership is already committed. Never lose its token on a damaged draft.
                 checkpoint = {"revision": stored["checkpoint"]["revision"], "error": "draft_unavailable"}
-    attempt = stored.get("beads_attempt")
-    return status, owner, run_status, attempt if isinstance(attempt, str) else None, checkpoint
+    return stored, checkpoint
 
 
 def _bounded_attempt(attempt: dict[str, Any]) -> dict[str, Any]:
@@ -713,45 +756,127 @@ def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
     return fallback
 
 
-def _handoff_tool(run: dict[str, Any], principal: str | None) -> str:
-    """Choose the next safe operation without renewing ownership or exposing tokens."""
+def _run_step(run: dict[str, Any]) -> tuple[str, str]:
+    """Classify the existing run's evidence, independent of permissions and lease."""
     if run.get("beads_outcome"):
-        return "dev_results"
+        return "closed", "dev_results"
 
     status = run.get("status")
     if status == "awaiting_candidate":
-        mutation = "dev_submit_patch"
-    elif status in {"failed", "interrupted"}:
-        mutation = "dev_resume"
-    elif status == "verified":
-        attempts = run.get("attempts") or []
-        tree = attempts[-1].get("verified_tree") if attempts else None
-        if not tree:
-            return "dev_results"
-        review = run.get("review") or {}
-        delivery = run.get("delivery") or {}
-        local = run.get("local_publication") or {}
-        if review.get("decision") != "approved" or review.get("verified_tree") != tree:
-            mutation = "dev_review"
-        elif delivery.get("pull_request") or local:
-            if (delivery and delivery.get("tree") != tree) or (
-                local and (local.get("status") != "published" or local.get("tree_sha") != tree)
-            ):
-                return "dev_results"
-            mutation = "dev_complete"
-        else:
-            return "dev_publish_preview"
-    else:
-        return "dev_results"
+        return status, "dev_submit_patch"
+    if status in {"failed", "interrupted"}:
+        if (
+            len(run.get("attempts") or []) >= _MAX_ATTEMPTS
+            or (run.get("error") and not run.get("attempts"))
+            or str(run.get("error", "")).startswith("resource request is impossible:")
+        ):
+            return status, "dev_results"
+        return status, "dev_resume"
+    if status != "verified":
+        return status if status in {"queued", "running", "cancelled"} else "unknown", "dev_results"
 
-    if principal is not None and principal != run.get("beads_principal"):
-        return "dev_claim"
-    return mutation
+    attempts = run.get("attempts") or []
+    tree = attempts[-1].get("verified_tree") if attempts else None
+    if not tree:
+        return "evidence_unavailable", "dev_results"
+    review = run.get("review") or {}
+    delivery = run.get("delivery") or {}
+    local = run.get("local_publication") or {}
+    decision = review.get("decision") if review.get("verified_tree") == tree else None
+    if delivery or local:
+        if decision != "approved" or (delivery and local):
+            return "publication_conflict", "dev_results"
+        if delivery:
+            from mcp_lab.delivery import pull_request_url
+
+            if ("tree" in delivery and delivery["tree"] != tree) or (
+                "base_commit" in delivery and delivery["base_commit"] != run.get("base_commit")
+            ):
+                return "publication_conflict", "dev_results"
+            # A local receipt is not a current GitHub status, let alone a merge.
+            return ("pr_recorded" if pull_request_url(delivery) else "publication_pending"), "dev_results"
+        if local.get("status") != "published" or local.get("tree_sha") != tree:
+            return "publication_conflict", "dev_results"
+        return "local_published", "dev_results"
+    if review.get("decision") == "running":
+        return "review_running", "dev_results"
+    if decision == "changes_requested":
+        return decision, "dev_submit_patch" if len(attempts) < _MAX_ATTEMPTS else "dev_results"
+    if decision == "approved":
+        return "needs_publication_approval", "dev_publish_preview"
+    return "needs_review", "dev_review"
+
+
+def _stale_base(run: dict[str, Any]) -> bool | None:
+    from mcp_lab.state import StateBusy
+    from mcp_lab.workspace_files import WorkspaceFileError, _workspace
+
+    if not run.get("base_commit"):
+        return None
+    try:
+        _, root, head, _ = _workspace(run["workspace_id"])
+    except (WorkspaceFileError, StateBusy, OSError):
+        return None
+    return head != run["base_commit"] or run.get("workspace_path", str(root)) != str(root)
+
+
+def _handoff(run: dict[str, Any], principal: str | None, *, can_write: bool = True) -> dict[str, Any]:
+    """Run-ID continuation. Bead-ID context can additionally inspect the native lease."""
+    _, tool = _run_step(run)
+    if not can_write or tool == "dev_results":
+        return {"tool": "dev_results"}
+    if tool != "dev_publish_preview" and principal is not None and principal != run.get("beads_principal"):
+        tool = "dev_claim"
+    if not run.get("base_commit"):
+        return {"tool": tool}
+    stale = _stale_base(run)
+    return {"tool": tool if stale is False else "dev_results", "stale_base": stale}
+
+
+def _task_handoff(
+    task: dict[str, Any], run: dict[str, Any], principal: str | None, *, can_write: bool,
+) -> dict[str, Any]:
+    stage, next_tool = _run_step(run)
+    hint = {"task_id": task["id"], "run_id": run["id"], "base_commit": run.get("base_commit"),
+            "stage": stage, "tool": "dev_results"}
+    if task.get("status") == "closed":
+        return {**hint, "stage": "closed"}
+    if stage == "pr_recorded":
+        return {**hint, "stale_base": _stale_base(run), "merged": None, "deployed": None,
+                "external_check": "Check the recorded pull request, required CI and merge status in GitHub."}
+    if next_tool == "dev_results":
+        return hint
+    stale = _stale_base(run)
+    hint["stale_base"] = stale
+    if not can_write or stale is not False or task.get("status") not in {"open", "in_progress"}:
+        return hint
+    if next_tool == "dev_publish_preview":
+        # A preview does not grant ownership or authorize publication.
+        return {**hint, "tool": next_tool}
+
+    assignee = task.get("assignee")
+    if task.get("status") == "open" and not assignee:
+        return {**hint, "tool": "dev_claim", "after_claim": next_tool}
+    if task.get("status") != "in_progress" or not assignee:
+        return hint
+    lease = task.get("lease_expires_at")
+    try:
+        expires = datetime.fromisoformat(lease) if isinstance(lease, str) else None
+        if expires is None or expires.tzinfo is None:
+            return hint
+        expired = expires.timestamp() <= time.time()
+    except (ValueError, OverflowError, OSError):
+        return hint
+    if expired:
+        return {**hint, "tool": "dev_claim", "after_claim": next_tool}
+    if principal == assignee == run.get("beads_principal") and run.get("beads_attempt"):
+        return {**hint, "tool": next_tool}
+    return {**hint, "lease_expires_at": lease}
 
 
 def run_context(
     target: str, *, principal: str | None = None, workspace_id: str | None = None,
-    text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
+    text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000, can_write: bool = True,
 ) -> dict[str, Any]:
     """Requirements and bounded context for a run or a Beads task.
 
@@ -784,7 +909,7 @@ def run_context(
             "ownership": _ownership_view(run, principal),
             "check_excerpt": _check_excerpt(run_id, run),
             "handoff": {
-                "tool": _handoff_tool(run, principal),
+                **_handoff(run, principal, can_write=can_write),
                 **({"checkpoint": {"revision": run["checkpoint"]["revision"],
                                     "has_draft": "sha256" in run["checkpoint"],
                                     "saved_at": run["checkpoint"]["saved_at"]}}
@@ -800,14 +925,13 @@ def run_context(
     if isinstance(target, str) and TASK_ID.fullmatch(target):
         if not isinstance(workspace_id, str) or not workspace_id:
             raise ValueError("a Beads task context needs the workspace_id of its workspace")
-        view = beads_service.inspect_task(
+        view, record = beads_service._task_with_submission(
             _project_root(), workspace_id, target, manifest_path=_manifest_path(),
             text_field=text_field, text_offset=text_offset, text_limit=text_limit,
         )
-        task = view.get("task") or {}
-        result = {"kind": "task", "task": task, "run": view.get("run")}
-        if "text" in view:
-            result["text"] = view["text"]
+        result = {"kind": "task", **view}
+        if record is not None:
+            result["handoff"] = _task_handoff(view["task"], record, principal, can_write=can_write)
         return result
     raise ValueError("target must be a workflow run ID or a Beads task ID")
 
@@ -941,8 +1065,7 @@ def handoff(
     principal = server_principal()
     with _locked_run(run_id) as (directory, run):
         _require_attempt(run, attempt_id, principal)
-        if run.get("beads_outcome") or run["status"] == "cancelled":
-            raise ValueError("task run is finished")
+        _require_unfinished(run)
         checkpoint = run.get("checkpoint") or {}
         revision = checkpoint.get("revision", 0)
         if action == "read":
@@ -1258,6 +1381,7 @@ def heartbeat_work(
     _validate_principal(principal)
     run = get_run(run_id)
     token = _require_attempt(run, attempt_id, principal)
+    _require_unfinished(run)
     task_id = run.get("beads_task")
     if not isinstance(task_id, str):
         raise ValueError("the run has no Beads task to renew")
@@ -1286,7 +1410,9 @@ def resume_work(
     status = run.get("status")
     if status == "failed":
         result = retry_run(run_id, require_beads_attempt=token)
-    elif status in {"awaiting_candidate", "queued", "interrupted", "running"}:
+    elif status == "awaiting_candidate":
+        raise ValueError("no submitted candidate to resume; prepare the diff and call dev_submit_patch")
+    elif status in {"queued", "interrupted", "running"}:
         result = resume_run(
             run_id, None, None, recover=True, require_beads_attempt=token,
         )

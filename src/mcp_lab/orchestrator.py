@@ -131,8 +131,15 @@ def start_run(
     mcp_workflow: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     request = request.strip()
-    if not request or len(request) > 16000:
-        raise ValueError("request must contain 1–16000 characters")
+    request_limit = 16_000
+    if beads_task is not None:
+        from mcp_lab.beads import MAX_REQUEST_CHARS, TASK_ID
+
+        if not TASK_ID.fullmatch(beads_task):
+            raise ValueError("use a valid Beads task ID")
+        request_limit = MAX_REQUEST_CHARS  # title, separator and entire description
+    if not request or len(request) > request_limit:
+        raise ValueError(f"request must contain 1–{request_limit} characters")
     if not check or any("\0" in argument for argument in check):
         raise ValueError("a verification executable and optional arguments are required")
     check = [_workflow_executable(check[0], worker_image), *check[1:]]
@@ -141,10 +148,6 @@ def start_run(
     if queue and (not worker_image or (patch is None) == (executor is None)):
         raise ValueError("--queue requires --worker-image and exactly one patch or executor")
     if beads_task is not None:
-        from mcp_lab.beads import TASK_ID
-
-        if not TASK_ID.fullmatch(beads_task):
-            raise ValueError("use a valid Beads task ID")
         if request_key is not None:
             raise ValueError("the Beads task ID supplies the request key")
         request_key = f"beads:{beads_task}"

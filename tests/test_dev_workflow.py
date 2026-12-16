@@ -153,6 +153,7 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
                 "status": "claimed", "owner": developer.server_principal(),
             }),
             patch("mcp_lab.developer.beads_service.owned_request", return_value="Change value"),
+            patch("mcp_lab.developer.beads_service.owner_of", return_value=developer.server_principal()),
             patch("mcp_lab.orchestrator._wait_for_beads", return_value=False),
             patch.object(orchestrator._LeaseWatchdog, "start"),
             patch.object(orchestrator._LeaseWatchdog, "stop", return_value=False),
@@ -165,6 +166,7 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
             async with Client(create_server()) as client:
                 claim = await client.call_tool("dev_claim", {"task_id": "fixture-accept", "workspace_id": self.workspace.id})
                 self.assertFalse(claim.is_error, claim)
+                self.assertEqual(claim.structured_content["handoff"]["tool"], "dev_submit_patch")
                 keys = {key: claim.structured_content[key] for key in ("run_id", "attempt_id")}
                 invalid = await client.call_tool("dev_submit_patch", keys | {"patch": "я" * (1024 * 1024 + 1)})
                 self.assertTrue(invalid.is_error)
