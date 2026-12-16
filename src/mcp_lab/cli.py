@@ -589,6 +589,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 from mcp_lab.backup import restore_beads
                 restore_beads(args.path, project_root=project_root, workspace_id=args.workspace_id)
                 _print_json({"workspace_id": args.workspace_id, "restored": True})
+                print(
+                    "mcp-lab: Beads may point at the temporary restore copy. Reconfigure the private "
+                    "backup destination with the pinned bd backup init before backing up again; see BACKUP_RESTORE.md.",
+                    file=sys.stderr,
+                )
                 return 0
             reference = str(args.path)
             if delegate:
@@ -690,6 +695,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     from mcp_lab.projects import resolve_local_project
 
                     workspace_id = resolve_local_project(args.project_id).workspace_id
+                resource_budgets = {
+                    "resource_memory_bytes": (
+                        args.resource_memory_mb * 1024**2
+                        if args.resource_memory_mb is not None else None
+                    ),
+                    "resource_cpus": args.resource_cpus,
+                    "resource_timeout_seconds": args.resource_timeout_seconds,
+                }
                 request = args.request
                 if args.from_beads:
                     from mcp_lab.beads import ready_request
@@ -705,7 +718,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     selected = enqueue_next_beads(
                         project_root, workspace_id, args.check, project_id=args.project_id,
                         worker_image=args.worker_image, executor=args.executor,
-                        spec_change=args.spec_change, manifest_path=manifest_path,
+                        spec_change=args.spec_change, manifest_path=manifest_path, **resource_budgets,
                     )
                     _print_json(selected if selected is not None else {"status": "idle"})
                     return 0
@@ -715,13 +728,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     executor=args.executor, request_key=args.request_key,
                     beads_task=args.beads_task, spec_change=args.spec_change,
                     beads_root=project_root if args.from_beads else None,
-                    beads_manifest=manifest_path,
-                    resource_memory_bytes=(
-                        args.resource_memory_mb * 1024 * 1024
-                        if args.resource_memory_mb is not None else None
-                    ),
-                    resource_cpus=args.resource_cpus,
-                    resource_timeout_seconds=args.resource_timeout_seconds,
+                    beads_manifest=manifest_path, **resource_budgets,
                 )
                 if not args.queue and (args.patch is not None or args.executor is not None):
                     run = resume_run(run["id"], args.patch, args.executor)
@@ -852,10 +859,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json([asdict(record) for record in reconcile_interrupted_runs(channel="cli")])
             return 0
         if args.handler == "status":
-            from mcp_lab.status import deployment_present, host_status_snapshot, lab_status_snapshot
+            from mcp_lab.status import active_deployment_env, host_status_snapshot, lab_status_snapshot
 
-            if deployment_present(project_root):
-                snapshot = host_status_snapshot(project_root)
+            env = active_deployment_env(project_root)
+            if env is not None:
+                snapshot = host_status_snapshot(project_root, env=env)
                 _print_json(snapshot)
                 return 0 if snapshot.get("core", {}).get("status") == "healthy" else 1
             snapshot = lab_status_snapshot()

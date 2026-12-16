@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StrictBool
 from mcp.server import MCPServer
-from mcp.server.mcpserver import Elicit, Resolve
+from mcp.server.mcpserver import Context, Elicit, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
 
 from mcp_lab.status import current_project_root, lab_status_snapshot as _lab_status_snapshot
@@ -1320,6 +1320,8 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         spec_change: str | None = None,
         project_id: str | None = None,
         session_token: str | None = None,
+        *,
+        ctx: Context,
     ) -> dict[str, Any]:
         """Claim a Beads task using an operator-approved profile.
 
@@ -1328,6 +1330,15 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         independent tasks and retry after lease_expires_at. Never copy session or attempt tokens.
         Retain the ownership attempt_id for mutations. The verification attempt.id identifies evidence only."""
         require_write()
+        # The SDK drops unknown fields during its generated argument validation.
+        # Only the injected MCP request still carries the original keys.
+        try:
+            params = ctx.request_context.params
+        except ValueError:  # In-process SDK calls may have no wire request.
+            params = None
+        if params and params.get("name") == "dev_claim":
+            if any(key not in claim_fields for key in params.get("arguments") or {}):
+                raise ValueError("unexpected dev_claim arguments; use only its listed input fields")
         import json
         import os
 
@@ -1352,6 +1363,8 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
                 allow_same_owner=session_token is not None,
                 memory_bytes=profile.get("memory_bytes"), timeout_seconds=profile.get("timeout_seconds"), **extra,
             )
+
+    claim_fields = frozenset(inspect.signature(dev_claim).parameters) - {"ctx"}
 
     @server.tool()
     @_structured_errors
@@ -1529,9 +1542,12 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     def dev_queue(
         workspace_id: str | None = None, cursor: str | None = None,
         limit: Annotated[int, Field(strict=True, ge=1, le=100)] = 20,
-        view: Literal["candidates", "unfinished"] = "candidates",
+        view: Literal["candidates", "unfinished", "capacity"] = "candidates",
     ) -> dict[str, Any]:
-        """Queue overview. With workspace_id, page verified candidates or unfinished task runs using next_cursor."""
+        """Queue overview in standard Worker slots. With workspace_id, page candidates or unfinished runs.
+        Use view="capacity" without paging for independent profile slot ceilings from host and Broker
+        resources. Null means unknown; zero means exhausted. Estimates do not guarantee admission.
+        """
         from mcp_lab import developer
 
         if workspace_id is None and cursor is None and limit == 20 and view == "candidates":

@@ -47,7 +47,7 @@ class CLITests(HermeticStateMixin, unittest.TestCase):
     def test_status_outputs_canonical_json(self):
         # Force the local status path: a production Compose state root may exist
         # on the host, which would otherwise switch status to the host snapshot.
-        with patch("mcp_lab.status.deployment_present", return_value=False):
+        with patch("mcp_lab.status.active_deployment_env", return_value=None):
             code, output = self.run_cli(["status"], clean_root=True)
         payload = json.loads(output)
         self.assertEqual(code, 0)
@@ -72,6 +72,23 @@ class CLITests(HermeticStateMixin, unittest.TestCase):
         payload = json.loads(output.getvalue())
         self.assertEqual(payload["state_directory"], "missing")
         self.assertIsNone(payload["state_free_bytes"])
+
+    def test_native_restore_reports_that_the_backup_destination_needs_attention(self):
+        error = StringIO()
+        with (
+            patch("mcp_lab.cli._require_delegation", return_value=False),
+            patch("mcp_lab.backup.restore_beads") as restore,
+            redirect_stderr(error),
+        ):
+            code, output = self.run_cli(
+                ["backup", "restore-beads", "fixture", "--workspace-id", "workspace", "--beads-quiesced"]
+            )
+        self.assertEqual(code, 0)
+        restore.assert_called_once()
+        self.assertEqual(json.loads(output), {"workspace_id": "workspace", "restored": True})
+        self.assertIn("temporary restore copy", error.getvalue())
+        self.assertIn("bd backup init", error.getvalue())
+        self.assertIn("BACKUP_RESTORE.md", error.getvalue())
 
     def test_doctor_reports_build_identity(self):
         identity = {
@@ -355,7 +372,7 @@ class CLITests(HermeticStateMixin, unittest.TestCase):
 
     def test_status_returns_failure_when_local_state_is_unavailable(self):
         output = StringIO()
-        with patch("mcp_lab.status.deployment_present", return_value=False), patch("mcp_lab.state.registry_status_counts", side_effect=PermissionError("private state")):
+        with patch("mcp_lab.status.active_deployment_env", return_value=None), patch("mcp_lab.state.registry_status_counts", side_effect=PermissionError("private state")):
             with redirect_stdout(output):
                 code = main(["status"])
         payload = json.loads(output.getvalue())

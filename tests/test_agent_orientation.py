@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp import Client
-from mcp_lab import beads, projects
+from mcp_lab import beads, projects, workspace_files
 from mcp_lab.server import create_server
 from mcp_lab.state import register_workspace
 from tests import HermeticStateMixin
@@ -87,15 +87,26 @@ class AgentOrientationTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
         materialize.assert_called_once()
 
     async def test_dirty_workspace_never_suggests_index_or_graph_use(self):
-        (self.root / "source.py").write_text("modified")
+        (self.root / "README.md").write_text("staged change")
+        self.git("add", "README.md")
+        (self.root / "pyproject.toml").write_text("[changed]")
+        args = {"workspace_id": self.ws.id}
         async with Client(create_server()) as client:
-            response = await client.call_tool("dev_workspace_context", {"workspace_id": self.ws.id})
+            with patch.object(workspace_files, "_diff_stat", wraps=workspace_files._diff_stat) as stats:
+                response = await client.call_tool("dev_workspace_context", args)
+                stats.assert_not_called()
             self.assertFalse(response.is_error, response.content)
             data = response.structured_content
             self.assertFalse(data["git"]["clean"])
             self.assertNotIn("codebase_index", data["next_tools"])
             self.assertNotIn("codebase_search", data["next_tools"])
             self.assertIn("dev_read_file", data["next_tools"])
+            detailed = await client.call_tool("dev_git_status", args)
+            self.assertFalse(detailed.is_error, detailed.content)
+            status = detailed.structured_content
+            self.assertEqual(data["git"], {key: status[key] for key in ("head_sha", "branch", "clean", "truncated")})
+            self.assertIn("README.md", status["staged_diff_stat"])
+            self.assertIn("pyproject.toml", status["unstaged_diff_stat"])
 
     async def test_uncapped_search_and_offset(self):
         rows = [{"id": f"sample-{n}", "title": f"Task {n}"} for n in range(117)]
@@ -148,6 +159,25 @@ class AgentOrientationTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
                 self.assertEqual(r.structured_content["beads"], {"status": "unavailable", "reason": "timeout"})
                 self.assertNotIn("sensitive native text", str(r))
                 self.assertNotIn("dev_task_create", r.structured_content["next_tools"])
+
+    def test_search_validates_skipped_rows_but_only_hashes_the_page(self):
+        skipped = {"id": "a", "title": "first", "description": "omitted"}
+        visible = {"id": "b", "title": "second", "description": "Ж" * 1001}
+        rows = [{"id": "untitled"}, skipped, visible]
+        with patch.object(beads, "_reader", return_value=nullcontext(lambda *args: rows)):
+            expected = beads.search_tasks(self.root, self.ws.id, limit=0)[1:]
+            with patch.object(beads, "_text_digest", wraps=beads._text_digest) as digest:
+                self.assertEqual(beads.search_tasks(self.root, self.ws.id, offset=1, limit=1), expected)
+                digest.assert_called_once_with(visible["description"])
+            for invalid, error in (
+                ({"id": "-bad"}, "invalid task ID"),
+                ({"dependents": [None]}, "Invalid task relationships"),
+                ({"description": 42}, "invalid task text"),
+                ({"description": "\ud800"}, "surrogates not allowed"),
+            ):
+                rows[1] = {**skipped, **invalid}
+                with self.subTest(field=next(iter(invalid))), self.assertRaisesRegex(ValueError, error):
+                    beads.search_tasks(self.root, self.ws.id, offset=1)
 
     def test_search_pages_preserve_native_union_and_drop_private_fields(self):
         a, b, c = [{"id": name, "title": name, "notes": "private"} for name in "abc"]

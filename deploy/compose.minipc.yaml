@@ -1,12 +1,8 @@
+# Load after compose.yaml. Image, service hardening, restart policy and probe
+# timings are shared with the generic deployment; keep only host differences here.
 name: mcp-lab-live
 services:
   mcp:
-    restart: unless-stopped
-    # Core and Broker share the same mapped UID for the UDS and state.
-    # Core never receives the Docker socket mount or its supplementary group.
-    depends_on:
-      broker:
-        condition: service_healthy
     environment:
       # Projects root and repo directory come from local configuration (.env),
       # never hardcoded, so the same override works on any deployment host.
@@ -17,7 +13,6 @@ services:
       MCP_LAB_TEST_PROFILES_JSON: >-
         {"python-unit":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","memory_bytes":1610612736,"check":["/opt/mcp-lab/.venv/bin/python","-m","mcp_lab.unittest_check"]},"selfhost-proof":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/opt/mcp-lab/.venv/bin/python","/source/scripts/selfhost/check.py"]}}
       MCP_LAB_DEFAULT_TEST_PROFILE: python-unit
-      MCP_LAB_WORKSPACE_TEST_PROFILES_JSON: ${MCP_LAB_WORKSPACE_TEST_PROFILES_JSON:-}
       # Independent reviewer for dev_review: runs inside the worker image and
       # re-runs the unit suite in the isolated review checkout.
       MCP_LAB_REVIEWER: /opt/mcp-lab-review/review
@@ -83,9 +78,6 @@ services:
           create_host_path: false
 
   broker:
-    # Same immutable image tag as Core. Compose builds mcp once and both
-    # services run that exact image revision.
-    image: ${MCP_LAB_IMAGE:-mcp-lab:local}
     command:
       - broker
       - run
@@ -117,18 +109,10 @@ services:
       - "${MCP_LAB_ROOTLESS_WORKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
       - --staging-gid
       - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
-    restart: unless-stopped
-    # Broker remains non-root; the socket group is supplementary and is
-    # shared only with isolated Workers for read-only bind-source traversal.
-    user: "65532:65532"
+    # The rootless socket group is supplementary and is shared only with
+    # isolated Workers for read-only bind-source traversal.
     group_add:
       - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
-    read_only: true
-    network_mode: none
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=64m
     environment:
       MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT}
       # The Broker runs as 65532 while the project repo is owned by the
@@ -158,8 +142,3 @@ services:
         - /opt/mcp-lab/.venv/bin/python
         - -c
         - "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/var/lib/mcp-lab/.state/run/broker.sock'); s.close()"
-      interval: 2s
-      timeout: 1s
-      retries: 30
-      start_period: 3s
-    stop_grace_period: 30s

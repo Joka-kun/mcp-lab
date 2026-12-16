@@ -73,7 +73,7 @@ def workspace_context(
     if metadata["openspec"]["readable"]:
         tools.extend(("openspec_list", "openspec_show"))
     try:
-        git = workspace_files.git_status(workspace_id)
+        git = workspace_files.git_status(workspace_id, include_diff_stats=False)
     except workspace_files.WorkspaceFileError:
         result["git"] = {"status": "unavailable"}
         result["next_tools"] = ["dev_git_status", *tools]

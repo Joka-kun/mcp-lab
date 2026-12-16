@@ -17,6 +17,7 @@ reads it automatically.
 | `MCP_LAB_DOCKER_GID` | `0` | Host GID of the socket's group; the non-root Broker joins it. Installer detects it. |
 | `MCP_LAB_STATE_GID` | `65532` | GID owning the state root; the Broker joins it as its staging group. Installer writes the detected value. |
 | `MCP_LAB_WORKER_USER` | `65532:65532` | UID:GID for worker containers. |
+| `MCP_LAB_WORKER_BACKFILL_LIMIT` | `0` | Maximum additional starts ahead of one runnable profile blocked only by active CPU allocations. Zero leaves backfill unlimited. |
 | `MCP_LAB_TEST_PROFILES_JSON` | empty | Operator-owned worker profile allowlist (JSON). Without it `dev_claim` fails closed. |
 | `MCP_LAB_DEFAULT_TEST_PROFILE` | empty | Global default approved test profile. |
 | `MCP_LAB_WORKSPACE_TEST_PROFILES_JSON` | empty | Operator-owned JSON map from registered workspace UUID to approved default profile ID. Explicit approved selections still work; no repo-controlled argv is executed. |
@@ -28,22 +29,61 @@ reads it automatically.
 
 ## Worker test profiles
 
-`MCP_LAB_TEST_PROFILES_JSON` maps profile IDs to fixed argv checks:
-
-```json
-{"python-unit": {"worker_image": "mcp-lab:local",
-  "check": ["/opt/mcp-lab/.venv/bin/python", "-c", "import sys,unittest; sys.path.insert(0,'src'); suite=unittest.defaultTestLoader.discover('tests'); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"]}}
-```
-
-The agent selects only a profile ID; the Broker independently enforces the
-image allowlist and resource limits. Profiles accept optional `memory_bytes`
-and `timeout_seconds` (1–3600 seconds, also subject to Broker limits), including
-during review. For example, an operator can map workspace IDs to separate
-prebuilt Rust, Node or Python profiles using
-`MCP_LAB_WORKSPACE_TEST_PROFILES_JSON={"workspace-id":"rust-tests"}`.
-`dev_test_profiles(workspace_id=...)` reports the effective default.
+`MCP_LAB_TEST_PROFILES_JSON` maps profile IDs to an approved `worker_image` and
+fixed `check` argv. Optional `cpus` is a positive finite number (fractions
+allowed); `memory_bytes` and `timeout_seconds` (1–3600) are independent limits.
+The Broker enforces its own image and resource limits.
+`MCP_LAB_WORKSPACE_TEST_PROFILES_JSON` can map a registered workspace UUID to
+an approved default profile ID.
+`dev_test_profiles` reports the effective default for the selected workspace.
 An explicit profile takes precedence. Reclaims keep the original execution
 identity and reject profiles removed or changed by the operator.
+
+### Optional CPU tiers
+
+Use **light: 0.25 CPU**, **medium: 0.5 CPU**, **heavy: 1 CPU** as an operator
+convention. Choose by expected CPU work, not by language. The values cap CPU
+time per Worker; they do not assign dedicated cores, choose a memory limit or
+set the number of Workers. No tier is enabled or selected automatically.
+
+These example entries run the same bundled unittest check against a Python
+project with a `tests` suite, using the default prebuilt image:
+
+```json
+{
+  "tests-light": {
+    "worker_image": "mcp-lab:local",
+    "check": ["/opt/mcp-lab/.venv/bin/python", "-I", "-B", "-m", "mcp_lab.unittest_check"],
+    "cpus": 0.25
+  },
+  "tests-medium": {
+    "worker_image": "mcp-lab:local",
+    "check": ["/opt/mcp-lab/.venv/bin/python", "-I", "-B", "-m", "mcp_lab.unittest_check"],
+    "cpus": 0.5
+  },
+  "tests-heavy": {
+    "worker_image": "mcp-lab:local",
+    "check": ["/opt/mcp-lab/.venv/bin/python", "-I", "-B", "-m", "mcp_lab.unittest_check"],
+    "cpus": 1
+  }
+}
+```
+
+Add the entries to the operator's existing map, with a prebuilt allowlisted
+image and trusted check for the workload. For base Compose, put the merged
+map in `.env` as a single-line JSON value. An overlay that sets the map
+overrides the base; update the effective operator configuration, not the
+repository being tested. Keep existing defaults unless changing them
+deliberately. Omitting `cpus` retains the standard one-CPU limit.
+
+- **MCP / Beads:** List the approved IDs with `dev_test_profiles`, then pass
+  `profile_id="tests-light"` (or the chosen ID) to `dev_claim`. Do not send
+  resource limits or commands as MCP tool arguments.
+- **Operator CLI:** Pass `--resource-cpus 0.25`, `--resource-cpus 0.5` or
+  `--resource-cpus 1` to `mcp-lab workflow start` before `--check` for Docker
+  runs. The same flags work with one-shot Beads intake (`--from-beads` or
+  `--next-beads`); optionally pass `--resource-memory-mb` in MiB independently.
+  Continuous intake (`workflow worker --pull-beads`) does not select tiers.
 
 Worker images must be operator-allowlisted and already present in the Broker's
 Docker engine, include the existing Python/Git/timeout bootstrap and configured
@@ -69,6 +109,16 @@ with one available CPU the auto budget admits one standard CPU-sized worker
 when other resources fit; a quota below one CPU is never rounded up. Choose
 an operator-approved fractional `cpus` profile when a smaller quota requires
 it. An open Bead or a run waiting for a candidate is not submitted work.
+
+Backfill is unlimited by default to keep using every slot when work fits.
+Set `MCP_LAB_WORKER_BACKFILL_LIMIT=8` in `.env` or the worker's environment if
+you want a CPU-wide job to wait behind at most eight additional starts.
+The dispatcher only pauses refills when releasing active CPU allocations
+could let that job fit and its other resources already fit. Pausing may leave
+some CPUs idle while running checks finish; it never stops those checks.
+This protects against starvation caused by this coordinator's CPU scheduling,
+not sustained memory pressure, changing capacity or work submitted
+independently to the Broker.
 
 ## Additional worker images
 

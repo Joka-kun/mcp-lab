@@ -16,14 +16,14 @@ import stat
 import tempfile
 import uuid
 from collections.abc import Callable
-from contextlib import ExitStack, closing
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
 from mcp_lab import run_store
 from mcp_lab._process import run_bounded_process
 from mcp_lab.state import (
-    WORKFLOW_SCRATCH, _SCHEMA_VERSION, _assert_owned_private, default_state_dir,
+    WORKFLOW_SCRATCH, _SCHEMA_VERSION, _assert_owned_private, _restore_intent_path, default_state_dir,
     list_workspaces, maintenance_lock, private_state_dir, remove_workflow_scratch,
     resolve_workspace,
 )
@@ -575,6 +575,69 @@ def _check_live_migrations(directory: Path, staged: Path) -> None:
                 raise ValueError("backup omits or relocates a workspace with a live migration receipt")
 
 
+def _sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _restore_entry_present(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _restore_rename(source: Path, target: Path) -> None:
+    if _restore_entry_present(target):
+        raise FileExistsError("a registry restore destination already exists")
+    source.rename(target)
+    _sync_directory(source.parent)
+    if source.parent != target.parent:
+        _sync_directory(target.parent)
+
+
+def _apply_restore(destination: Path, bundle: Path, moves: list[tuple[Path, Path]]) -> None:
+    """Commit a verified restore under the exclusive barrier, or leave it fenced."""
+    intent = _restore_intent_path(destination)
+    descriptor = os.open(intent, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        json.dump({
+            "schema": 1,
+            "registry": str(destination),
+            "backup": str(bundle.absolute()),
+            "renames": [[str(source), str(target)] for source, target in moves],
+        }, stream, indent=2)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    _sync_directory(intent.parent)
+
+    def finish() -> None:
+        intent.unlink()
+        _sync_directory(intent.parent)
+
+    completed: list[tuple[Path, Path]] = []
+    for source, target in moves:
+        try:
+            _restore_rename(source, target)
+        except OSError:
+            # A failed sync or ambiguous rename must retain the fence.
+            if not _restore_entry_present(source) or _restore_entry_present(target):
+                raise
+            # Stop if compensation fails. Continuing could remove a directory
+            # which still holds the only live copy of Beads or migration receipts.
+            for old, new in reversed(completed):
+                _restore_rename(new, old)
+            finish()
+            raise
+        completed.append((source, target))
+    finish()
+
+
 def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT_SECONDS) -> Path:
     bundle = resolve_backup(reference)
     manifest = _read_manifest(bundle)
@@ -619,25 +682,18 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
                 _check_live_migrations(path, staged)
             keep.append(path)
         saved_state = destination.parent / f"pre-restore-{stamp}"
-        # Register compensation only after each successful rename. ExitStack
-        # unwinds in reverse order, even when one compensation itself fails.
-        with ExitStack() as rollback:
-            for incoming, active, saved in (
-                (staged, destination, saved_state),
-                (staged_cbm, cbm_destination, cbm_destination.parent / f"pre-restore-cbm-{stamp}"),
-            ):
-                if incoming is None:
-                    continue
-                if active.exists() or active.is_symlink():
-                    active.rename(saved)
-                    rollback.callback(saved.rename, active)
-                incoming.rename(active)
-                rollback.callback(_remove, active)
-            for path in keep:
-                previous = saved_state / path.name
-                previous.rename(path)
-                rollback.callback(path.rename, previous)
-            rollback.pop_all()
+        moves = []
+        for incoming, active, saved in (
+            (staged, destination, saved_state),
+            (staged_cbm, cbm_destination, cbm_destination.parent / f"pre-restore-cbm-{stamp}"),
+        ):
+            if incoming is None:
+                continue
+            if _restore_entry_present(active):
+                moves.append((active, saved))
+            moves.append((incoming, active))
+        moves.extend((saved_state / path.name, path) for path in keep)
+        _apply_restore(destination, bundle, moves)
     return destination
 
 

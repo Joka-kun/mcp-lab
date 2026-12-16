@@ -18,10 +18,16 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Add Beads 1.4.0 to the trusted Linux version catalog for opt-in staging.
+  Keep 1.3.4 as the default until the operator qualifies the one-way store migration.
+- [x] Pin uv 0.13.16 for source installs, Docker, CI and releases without changing `uv.lock`.
+- [x] Reject unknown `dev_claim` arguments before claiming a task or recording a run.
 - [x] Continue verified and other runs from their original Beads issue,
   with review, revision, approval and evidence shown separately from task status.
 - [x] Check native readiness before claiming Beads work, release failed
   first admissions and distinguish waiting for a patch from active verification.
+- [x] Preserve explicit Worker resource limits in one-shot Beads intake and
+  document opt-in CPU tiers without changing deployment defaults.
 - [x] Return actionable MCP errors for workspace file refusals and expose
   the accepted `dev_read_file` revisions (`head` and `worktree`) in its schema.
   Keep native Git diagnostics out of workspace tool responses in every profile.
@@ -42,6 +48,8 @@ private operator journal holds deployment receipts and rollback details.
 - [x] Preserve run and event history when adding the schema v10 workspace
   and event indexes. Resolve current worker image permissions on each call
   and drop the redundant per-cycle budget cache.
+- [x] Validate skipped Beads search rows but build previews and hash descriptions
+  only for the requested page.
 - [x] Run local CI `all` once against a single SHA-stamped Compose build;
   check both lifecycle scripts and tag only the tested image ID.
 - [x] Keep local Beads completion tied to the exact reviewed artifact and
@@ -57,18 +65,26 @@ private operator journal holds deployment receipts and rollback details.
   never return the previous verified result for a different submission.
 - [x] Keep store migration reversible through SQLite and filesystem failures;
   preserve live migration receipts and reject incompatible registry restores.
+- [x] Rehearse registry and native Beads recovery for both embedded layouts
+  and report the backup destination reset required after native restore.
 
 - [x] Avoid scanning all workflow history for a candidate queue watermark
   when recent events suffice, without changing existing cursors or schema.
 - [x] Use the existing event index for unfinished queue pages without changing
-  pagination or schema. Read deployment settings once per host snapshot.
+  pagination or schema. Parse `.env` once per host `status` or `doctor` call.
 - [x] Give new chats one Beads workflow: discover overlapping work, help its
   owner or resume the same task, and verify compatible integration candidates
   separately. Show first-task provisioning guidance on an empty workspace.
 - [x] Keep automatic worker CPU budgets within the detected quota, while
   allowing one standard worker when at least one CPU is available.
+- [x] Estimate additional Worker slots by approved profile in an optional
+  queue view, distinguishing missing observations from exhausted resources.
+- [x] Record validated limits and launcher timing in existing private Broker
+  audit rows without changing Worker admission or inferring resource usage.
 - [x] Refill the worker queue without rescanning a saturated backlog and
   reserve aggregate capacity for workers still staging their checkout.
+- [x] Specify when a CPU-wide job can pause queue refills. The default of
+  zero keeps backfill unlimited.
 - [x] Reduce repeat reads in host diagnostics and receipt counts without
   changing how unreadable directories and symlinked receipts are handled.
 - [x] Reuse the lightweight version probe during CLI startup without building
@@ -76,12 +92,16 @@ private operator journal holds deployment receipts and rollback details.
 
 - [x] Prepare the Scout runtime only when a native coverage or graph query
   will run; status-only requests still check the binary, receipt and Git.
+- [x] Skip unused diff statistics in workspace orientation while
+  retaining exact Git freshness and Scout coverage checks.
 - [x] Reuse the validated change directory for OpenSpec artifact reads and
   writes, including spec deltas, and reject a moved destination before write.
 
 - [x] Compare exact candidate changes with committed HEAD and requeue an
   eligible stale candidate on the same Bead. Keep previous approvals historical
   and require verification and review on the new base.
+- [x] Refuse automatic Compose rollback before moving state or starting the
+  baseline when private Beads stores or migration receipts are not backed up.
 
 ## Next qualification
 
@@ -90,6 +110,8 @@ private operator journal holds deployment receipts and rollback details.
 - Exercise real cross-chat interruptions and recovery over a shared transport.
 - Qualify mixed-language workloads and resource limits on additional hosts.
 - Rehearse a full backup restore on a separate machine.
+- Rehearse guarded Compose rollback with private Beads stores on a separate
+  deployment.
 - Qualify additional operating systems before claiming platform support.
 - Keep owner-only update permissions and recovery checks covered in deployment
   rehearsals.

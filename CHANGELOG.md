@@ -7,6 +7,8 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 ## [Unreleased]
 
 ### Added
+- MCP interface 16 adds an optional `dev_queue` view for estimated Worker
+  slots by approved test profile. Existing queue views are unchanged.
 - MCP interface 15 compares candidate changes against workspace HEAD and can
   explicitly requeue an eligible stale candidate on the original Bead, without
   transferring approval or changing the workspace checkout.

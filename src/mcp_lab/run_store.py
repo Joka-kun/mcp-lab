@@ -193,11 +193,11 @@ def enqueue_once(run: dict[str, Any]) -> dict[str, Any] | None:
 
 _READY_PAGE_SIZE = 64
 _READY_FILTER = """
-    rowid > :after AND rowid <= :through
-    AND status IN ('queued', 'running')
+    status IN ('queued', 'running')
     AND json_type(payload, '$.worker_image') = 'text'
     AND COALESCE(json_extract(payload, '$.dispatch_wait.retry_after'), 0) <= :cutoff
 """
+_READY_RANGE = f"rowid > :after AND rowid <= :through AND {_READY_FILTER}"
 # One multi-path extract yields a JSON pair, preserving booleans and large
 # integers for the same budget validation as a full run. Never retain the
 # complete payload (request, patch history, etc.) in a queue page.
@@ -205,9 +205,9 @@ _READY_COLUMNS = """rowid, id,
     json_extract(payload, '$.resource_memory_bytes', '$.resource_cpus') AS budgets"""
 # Merge two ordered index ranges so LIMIT can stop without sorting the backlog.
 _READY_PAGE = f"""
-    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'queued' AND {_READY_FILTER}
+    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'queued' AND {_READY_RANGE}
     UNION ALL
-    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'running' AND {_READY_FILTER}
+    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'running' AND {_READY_RANGE}
     ORDER BY rowid LIMIT :size
 """
 
@@ -236,6 +236,16 @@ def recoverable_runs() -> Iterator[dict[str, Any]]:
             break
 
 
+def ready_status(run_id: str) -> str | None:
+    """Recheck dispatch eligibility before reserving priority for a waiting run."""
+    with _database() as db:
+        row = db.execute(
+            f"SELECT status FROM workflow_runs WHERE id = :id AND {_READY_FILTER}",
+            {"id": run_id, "cutoff": int(time.time())},
+        ).fetchone()
+    return row[0] if row is not None else None
+
+
 # Keep both queue views on the same definition of a publication receipt.
 _DELIVERY_STATUS = """CASE WHEN json_type(payload, '$.delivery') = 'object'
      THEN CASE WHEN json_type(payload, '$.delivery.pull_request') = 'text'
@@ -252,6 +262,10 @@ _DELIVERY_STATUS = """CASE WHEN json_type(payload, '$.delivery') = 'object'
 
 # The run_id, sequence index can seek to the final event, without walking a run's history.
 _LATEST_RUN_EVENT = "SELECT MAX(sequence) FROM workflow_events WHERE run_id=r.id"
+# A currently verified legacy row may not have a recorded verification event.
+_CANDIDATE_ACTIVITY = """r.status='verified' OR EXISTS (
+    SELECT 1 FROM workflow_events v WHERE v.run_id=r.id AND v.status='verified'
+)"""
 
 
 def unfinished_page(
@@ -294,9 +308,9 @@ def candidate_page(
         # A match in the newest slice is newer than anything outside it.
         # Use the sequence (rowid) range, not a scan of the run_id index for
         # GROUP BY. Deduplicate updates before inspecting each run's history.
-        # If the slice misses, keep the exact watermark over the full history.
+        # If the slice misses, seek only the workspace's runs and their events.
         sequence = db.execute(
-            """WITH recent AS (
+            f"""WITH recent AS (
                    SELECT run_id, MAX(sequence) AS sequence
                    FROM workflow_events NOT INDEXED
                    WHERE sequence > (SELECT MAX(sequence) - 128 FROM workflow_events)
@@ -305,16 +319,11 @@ def candidate_page(
                    SELECT MAX(e.sequence) FROM recent e
                    WHERE (SELECT 1 FROM workflow_runs r
                           WHERE r.id=e.run_id AND json_extract(r.payload, '$.workspace_id')=:workspace
-                            AND (r.status='verified' OR EXISTS (
-                                SELECT 1 FROM workflow_events v WHERE v.run_id=r.id AND v.status='verified'
-                            )))
+                             AND ({_CANDIDATE_ACTIVITY}))
                ), (
-                   SELECT MAX(e.sequence) FROM workflow_events e
-                   JOIN workflow_runs r ON r.id=e.run_id
+                    SELECT MAX(({_LATEST_RUN_EVENT})) FROM workflow_runs r
                    WHERE json_extract(r.payload, '$.workspace_id')=:workspace
-                     AND (r.status='verified' OR e.run_id IN (
-                         SELECT run_id FROM workflow_events WHERE status='verified'
-                     ))
+                      AND ({_CANDIDATE_ACTIVITY})
                ), 0)""", {"workspace": workspace_id},
         ).fetchone()[0]
         if expected_sequence is not None and sequence != expected_sequence:

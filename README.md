@@ -9,7 +9,7 @@
 </p>
 <p align="center">
   <img src="https://img.shields.io/badge/version-0.3.0-247b80" alt="Version 0.3.0">
-  <img src="https://img.shields.io/badge/MCP-interface%2015-4477aa" alt="MCP interface 15">
+  <img src="https://img.shields.io/badge/MCP-interface%2016-4477aa" alt="MCP interface 16">
   <img src="https://img.shields.io/badge/license-MIT-64748b" alt="MIT license">
 </p>
 

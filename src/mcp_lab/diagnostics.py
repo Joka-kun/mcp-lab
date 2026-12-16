@@ -176,13 +176,15 @@ def _doctor_findings(layered: dict[str, Any], report: dict[str, Any]) -> list[di
 
 def doctor_report(project_root: Path) -> dict[str, Any]:
     """Full operator diagnostic: host indicators, build identity and explained findings."""
+    from mcp_lab import deploy
     from mcp_lab.status import deployment_present, host_status_snapshot
 
-    layered = host_status_snapshot(project_root)
+    env = deploy.read_env(project_root)
+    layered = host_status_snapshot(project_root, env=env)
     report: dict[str, Any] = dict(layered["host"])
     report.update(build_identity())
     report["deployment"] = {
-        "present": deployment_present(project_root),
+        "present": deployment_present(project_root, env=env),
         "installation": layered["installation"],
         "services": layered["services"],
         "core": layered["core"],

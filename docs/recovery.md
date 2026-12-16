@@ -138,11 +138,19 @@ The script validates Compose configuration, records the currently running
 image ID, retains it as `mcp-lab:rollback`, builds and rehearses the candidate
 on disposable state, then stops the service and snapshots the persistent state
 volume. It starts the candidate and checks Core readiness and bundled
-component health. If either check fails, it restores the prior image and the
-snapshot before restarting the service. It never removes the persistent
+component health. If either check fails, it attempts to restore the prior image
+and snapshot before restarting the service. It never removes the persistent
 volume. Successful and rolled-back attempts are appended to the private
 `update-history.jsonl` in that volume. The backup bundle and prior image tag
 remain available for operator-directed recovery.
+
+Keep other Core processes and independent Beads writers stopped throughout a
+managed update. The registry snapshot excludes private Beads stores and
+migration receipts. If either is present during automatic rollback, Core and
+the Compose Broker stay stopped and the active state is left in place. Keep
+the registry and snapshots, and verify Beads format compatibility before
+starting a recovery image. Do not point an older Beads version at a store
+upgraded by a newer version.
 
 The command changes the local Compose service and therefore requires the
 explicit `--confirm` flag. It builds from the selected checkout.

@@ -190,7 +190,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status_data["access_profile"], "full")
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
-                    self.assertEqual(status_data["mcp_interface_version"], 15)
+                    self.assertEqual(status_data["mcp_interface_version"], 16)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Beads, OpenSpec, Codebase Memory and Superpowers are verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 4)
@@ -807,6 +807,20 @@ if eager:
             )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    async def test_claim_rejects_unknown_arguments_before_profile_resolution(self):
+        args = {"task_id": "fixture-claim", "workspace_id": "fixture-workspace"}
+        with patch(
+            "mcp_lab.developer.resolve_claim_profile", side_effect=AssertionError("unexpected profile lookup"),
+        ) as resolve:
+            async with Client(create_server()) as client:
+                for key in ("worker_image", "check", "argv", "ctx", "unknown"):
+                    with self.subTest(key=key):
+                        result = await client.call_tool("dev_claim", {**args, key: "private input"})
+                        self.assertTrue(result.is_error)
+                        self.assertIn("unexpected dev_claim arguments", result.content[0].text)
+                        self.assertNotIn("private input", result.content[0].text)
+        resolve.assert_not_called()
+
     async def test_claim_tool_uses_only_operator_owned_test_profiles(self):
         profiles = {
             "python-tests": {
@@ -860,6 +874,36 @@ if eager:
                 self.assertNotIn("patch_path", properties)
                 self.assertNotIn("executor", properties)
                 self.assertNotIn("memory_bytes", properties)
+
+    async def test_capacity_view_exposes_estimates_not_execution_settings(self):
+        from mcp_lab.resources import ResourceReport
+
+        profile = {"worker_image": "private-image", "check": ["/private-check"],
+                   "memory_bytes": 2**30, "cpus": 0.5}
+        health = {"status": "ok", "current": {"cpus": 0}, "available": {
+            "workers": None, "cpus": 4, "memory_bytes": 2**33, "pids": 1024,
+        }}
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.dict(os.environ, {"MCP_LAB_TEST_PROFILES_JSON": json.dumps({"half": profile}),
+                                    "MCP_LAB_DEFAULT_TEST_PROFILE": "half"}),
+            patch("mcp_lab.developer.report", return_value=ResourceReport(4, 2**31, 2**32)),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=health),
+        ):
+            workspace = register_workspace("empty", Path(root))
+            for mode in ({}, {"read_only": True}, {"project_management": True}):
+                async with Client(create_server(**mode)) as client:
+                    response = await client.call_tool(
+                        "dev_queue", {"workspace_id": workspace.id, "view": "capacity"},
+                    )
+                    self.assertFalse(response.is_error)
+                    view = unwrap_result(response)
+                    self.assertTrue(view["advisory"])
+                    self.assertEqual(view["workspace_id"], workspace.id)
+                    self.assertEqual(view["standard_worker_slots"], 4)
+                    self.assertEqual(view["profile_slots"], {"half": 2})
+                    for private in ("private-", "memory_bytes", "cpus", "worker_image", "check", root):
+                        self.assertNotIn(private, json.dumps(view))
 
     async def test_workspace_git_status_is_available_but_source_reads_require_full_profile(self):
         from mcp_lab.state import register_workspace
