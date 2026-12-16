@@ -3,10 +3,15 @@
 //! Isolated MCP stdio experiment on disposable fixtures. Never consult MCP_LAB_STATE_DIR.
 mod broker_health;
 mod capacity;
+mod codebase_docs;
 mod dev_queue;
+mod dev_tasks;
+mod dev_workflow;
+mod extras;
 mod fixture;
-mod git_worktree;
+mod infrastructure;
 mod inventory;
+mod lab;
 mod migration_receipt;
 mod native_process;
 mod openspec;
@@ -27,8 +32,7 @@ mod workspace_cli;
 mod workspace_files;
 mod workspace_metadata;
 
-use std::{env, error::Error, path::PathBuf, sync::Arc};
-use tokio::sync::Semaphore;
+use std::{env, error::Error, path::PathBuf};
 
 use fixture::Fixture;
 use rmcp::{
@@ -45,30 +49,18 @@ use serde::Serialize;
 
 type Failure = Box<dyn Error + Send + Sync>;
 
-// Preserve owned UTF-8 allocations while retaining the existing lossy fallback.
-fn decode_lossy_owned(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes)
-        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
-}
-
-// Lowercase hexadecimal identities share the same allocation-only encoder.
+/// Lowercase hex encoding of a byte slice.
 fn lower_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut result = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        result.push(char::from(HEX[usize::from(byte >> 4)]));
-        result.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    result
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-#[cfg(test)]
-#[test]
-fn lower_hex_matches_standard_format_for_all_bytes() {
-    let bytes: Vec<u8> = (0..=u8::MAX).collect();
-    let expected: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    assert_eq!(lower_hex(&bytes), expected);
-    assert_eq!(lower_hex(&[]), "");
+/// Lossy UTF-8 decode that consumes the owned buffer.
+fn decode_lossy_owned(bytes: Vec<u8>) -> String {
+    if std::str::from_utf8(&bytes).is_ok() {
+        String::from_utf8(bytes).unwrap_or_else(|error| error.to_string())
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
 }
 
 #[derive(Debug)]
@@ -105,6 +97,112 @@ fn workspace_argument(
         )),
     }
 }
+
+fn arg_string(
+    args: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<String, ErrorData> {
+    match args.get(key) {
+        Some(serde_json::Value::String(value)) => Ok(value.clone()),
+        None => Err(ErrorData::invalid_params(
+            format!("{key}: Field required"),
+            None,
+        )),
+        _ => Err(ErrorData::invalid_params(
+            format!("{key}: Input should be a valid string"),
+            None,
+        )),
+    }
+}
+
+fn arg_opt_string(
+    args: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<String>, ErrorData> {
+    match args.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(value)) => Ok(Some(value.clone())),
+        _ => Err(ErrorData::invalid_params(
+            format!("{key}: Input should be a valid string"),
+            None,
+        )),
+    }
+}
+
+fn arg_bool(
+    args: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    default: bool,
+) -> Result<bool, ErrorData> {
+    match args.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(default),
+        Some(serde_json::Value::Bool(value)) => Ok(*value),
+        _ => Err(ErrorData::invalid_params(
+            format!("{key}: Input should be a valid boolean"),
+            None,
+        )),
+    }
+}
+
+fn arg_i64(
+    args: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    default: i64,
+) -> Result<i64, ErrorData> {
+    match args.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(default),
+        Some(serde_json::Value::Number(value)) => value
+            .as_i64()
+            .ok_or_else(|| ErrorData::invalid_params(format!("{key}: not an integer"), None)),
+        _ => Err(ErrorData::invalid_params(
+            format!("{key}: Input should be a valid integer"),
+            None,
+        )),
+    }
+}
+
+fn arg_string_list(
+    args: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Vec<String>, ErrorData> {
+    match args.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_str().map(str::to_owned).ok_or_else(|| {
+                    ErrorData::invalid_params(format!("{key}: items must be strings"), None)
+                })
+            })
+            .collect(),
+        _ => Err(ErrorData::invalid_params(
+            format!("{key}: Input should be a valid array"),
+            None,
+        )),
+    }
+}
+
+fn arg_opt_string_list(
+    args: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<Vec<String>>, ErrorData> {
+    match args.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_str().map(str::to_owned).ok_or_else(|| {
+                    ErrorData::invalid_params(format!("{key}: items must be strings"), None)
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
+        _ => Err(ErrorData::invalid_params(
+            format!("{key}: Input should be a valid array"),
+            None,
+        )),
+    }
+}
 #[derive(Clone, Copy)]
 enum FixtureTool {
     NoArgs(fn(&Fixture<'_>) -> Result<Payload, Failure>),
@@ -116,7 +214,6 @@ enum FixtureTool {
     OpenSpecNative(openspec_native::Tool),
     ProjectDiscover,
     ProjectAttach,
-    GitWorktree(git_worktree::View),
     ProjectGitBranches,
     ProjectGitHistory,
     ProjectGitRemotes,
@@ -129,10 +226,74 @@ enum FixtureTool {
     DevReadFile,
     WorkspaceMetadata,
     StoreMigrationPreview,
+    DevClaim,
+    DevComplete,
+    DevContext,
+    DevGitStatus,
+    DevHandoff,
+    DevHeartbeat,
+    DevPublishExport,
+    DevPublishLocal,
+    DevPublishPreview,
+    DevRebase,
+    DevRecordPublication,
+    DevResume,
+    DevReview,
+    DevSubmitPatch,
+    DevWorkspaceContext,
+    DevTasks,
+    DevTaskSearch,
+    DevTaskCreate,
+    DevTaskUpdate,
+    DevTaskComplete,
+    DevTaskDependency,
+    DocumentsCollections,
+    DocumentsList,
+    DocumentsRead,
+    CodebaseStatus,
+    CodebaseIndex,
+    CodebaseSearch,
+    CodebaseTrace,
+    HostTargets,
+    HostAdd,
+    HostRemove,
+    HostTerminal,
+    HostSudo,
+    HostDiagnostics,
+    DockerInventory,
+    InfrastructureTargets,
+    InfrastructurePolicy,
+    InfrastructurePlan,
+    InfrastructureConfirm,
+    InfrastructureRecovery,
+    InfrastructureExecute,
+    InfrastructureReconcile,
+    LabStatus,
+    LabBackup,
+    LabUpdateStatus,
+    LabUpdatePreview,
+    LabUpdateApply,
+    LabUpdateRollback,
+    LabUpdateHistory,
+    OpenspecArchive,
+    OpenspecCreateChange,
+    OpenspecInstructions,
+    OpenspecWriteArtifact,
+    ProjectGitInspect,
+    ProjectGitCompare,
+    ProjectGitMergePreview,
+    ProjectGitMergeApply,
+    ProjectImport,
+    ProjectMove,
+    WorkspaceRepairPreview,
+    WorkspaceRepair,
+    WorkspaceStoreMigrate,
+    WorkspaceMigrationRollback,
+    WorkspaceUnregister,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 27] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 88] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -145,11 +306,6 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 27] = [
             read: inventory::workspace_unregister_preview,
         },
         "Error executing tool workspace_unregister_preview",
-    ),
-    (
-        include_str!("../workspace_store_migration_preview.json"),
-        FixtureTool::StoreMigrationPreview,
-        "Error executing tool workspace_store_migration_preview",
     ),
     (
         include_str!("../workspace_migration_status.json"),
@@ -178,11 +334,6 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 27] = [
         include_str!("../project_attach.json"),
         FixtureTool::ProjectAttach,
         "Error executing tool project_attach",
-    ),
-    (
-        include_str!("../project_git_inspect.json"),
-        FixtureTool::GitWorktree(git_worktree::View::Inspect),
-        "Error executing tool project_git_inspect",
     ),
     (
         include_str!("../project_git_branches.json"),
@@ -215,9 +366,9 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 27] = [
         "Error executing tool workspace_metadata_status",
     ),
     (
-        include_str!("../dev_git_status.json"),
-        FixtureTool::GitWorktree(git_worktree::View::Status),
-        "Error executing tool dev_git_status",
+        include_str!("../workspace_store_migration_preview.json"),
+        FixtureTool::StoreMigrationPreview,
+        "Error executing tool workspace_store_migration_preview",
     ),
     (
         include_str!("../dev_read_file.json"),
@@ -233,11 +384,6 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 27] = [
         include_str!("../openspec_show.json"),
         FixtureTool::OpenSpecNative(openspec_native::Tool::Show),
         "Error executing tool openspec_show",
-    ),
-    (
-        include_str!("../openspec_instructions.json"),
-        FixtureTool::OpenSpecNative(openspec_native::Tool::Instructions),
-        "Error executing tool openspec_instructions",
     ),
     (
         include_str!("../openspec_read_artifact.json"),
@@ -276,6 +422,326 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 27] = [
         include_str!("../dev_queue.json"),
         FixtureTool::DevQueue,
         "Error executing tool dev_queue",
+    ),
+    (
+        include_str!("../dev_claim.json"),
+        FixtureTool::DevClaim,
+        "Error executing tool dev_claim",
+    ),
+    (
+        include_str!("../dev_complete.json"),
+        FixtureTool::DevComplete,
+        "Error executing tool dev_complete",
+    ),
+    (
+        include_str!("../dev_context.json"),
+        FixtureTool::DevContext,
+        "Error executing tool dev_context",
+    ),
+    (
+        include_str!("../dev_git_status.json"),
+        FixtureTool::DevGitStatus,
+        "Error executing tool dev_git_status",
+    ),
+    (
+        include_str!("../dev_handoff.json"),
+        FixtureTool::DevHandoff,
+        "Error executing tool dev_handoff",
+    ),
+    (
+        include_str!("../dev_heartbeat.json"),
+        FixtureTool::DevHeartbeat,
+        "Error executing tool dev_heartbeat",
+    ),
+    (
+        include_str!("../dev_publish_export.json"),
+        FixtureTool::DevPublishExport,
+        "Error executing tool dev_publish_export",
+    ),
+    (
+        include_str!("../dev_publish_local.json"),
+        FixtureTool::DevPublishLocal,
+        "Error executing tool dev_publish_local",
+    ),
+    (
+        include_str!("../dev_publish_preview.json"),
+        FixtureTool::DevPublishPreview,
+        "Error executing tool dev_publish_preview",
+    ),
+    (
+        include_str!("../dev_rebase.json"),
+        FixtureTool::DevRebase,
+        "Error executing tool dev_rebase",
+    ),
+    (
+        include_str!("../dev_record_publication.json"),
+        FixtureTool::DevRecordPublication,
+        "Error executing tool dev_record_publication",
+    ),
+    (
+        include_str!("../dev_resume.json"),
+        FixtureTool::DevResume,
+        "Error executing tool dev_resume",
+    ),
+    (
+        include_str!("../dev_review.json"),
+        FixtureTool::DevReview,
+        "Error executing tool dev_review",
+    ),
+    (
+        include_str!("../dev_submit_patch.json"),
+        FixtureTool::DevSubmitPatch,
+        "Error executing tool dev_submit_patch",
+    ),
+    (
+        include_str!("../dev_workspace_context.json"),
+        FixtureTool::DevWorkspaceContext,
+        "Error executing tool dev_workspace_context",
+    ),
+    (
+        include_str!("../dev_tasks.json"),
+        FixtureTool::DevTasks,
+        "Error executing tool dev_tasks",
+    ),
+    (
+        include_str!("../dev_task_search.json"),
+        FixtureTool::DevTaskSearch,
+        "Error executing tool dev_task_search",
+    ),
+    (
+        include_str!("../dev_task_create.json"),
+        FixtureTool::DevTaskCreate,
+        "Error executing tool dev_task_create",
+    ),
+    (
+        include_str!("../dev_task_update.json"),
+        FixtureTool::DevTaskUpdate,
+        "Error executing tool dev_task_update",
+    ),
+    (
+        include_str!("../dev_task_complete.json"),
+        FixtureTool::DevTaskComplete,
+        "Error executing tool dev_task_complete",
+    ),
+    (
+        include_str!("../dev_task_dependency.json"),
+        FixtureTool::DevTaskDependency,
+        "Error executing tool dev_task_dependency",
+    ),
+    (
+        include_str!("../documents_collections.json"),
+        FixtureTool::DocumentsCollections,
+        "Error executing tool documents_collections",
+    ),
+    (
+        include_str!("../documents_list.json"),
+        FixtureTool::DocumentsList,
+        "Error executing tool documents_list",
+    ),
+    (
+        include_str!("../documents_read.json"),
+        FixtureTool::DocumentsRead,
+        "Error executing tool documents_read",
+    ),
+    (
+        include_str!("../codebase_status.json"),
+        FixtureTool::CodebaseStatus,
+        "Error executing tool codebase_status",
+    ),
+    (
+        include_str!("../codebase_index.json"),
+        FixtureTool::CodebaseIndex,
+        "Error executing tool codebase_index",
+    ),
+    (
+        include_str!("../codebase_search.json"),
+        FixtureTool::CodebaseSearch,
+        "Error executing tool codebase_search",
+    ),
+    (
+        include_str!("../codebase_trace.json"),
+        FixtureTool::CodebaseTrace,
+        "Error executing tool codebase_trace",
+    ),
+    (
+        include_str!("../host_targets.json"),
+        FixtureTool::HostTargets,
+        "Error executing tool host_targets",
+    ),
+    (
+        include_str!("../host_add.json"),
+        FixtureTool::HostAdd,
+        "Error executing tool host_add",
+    ),
+    (
+        include_str!("../host_remove.json"),
+        FixtureTool::HostRemove,
+        "Error executing tool host_remove",
+    ),
+    (
+        include_str!("../host_terminal.json"),
+        FixtureTool::HostTerminal,
+        "Error executing tool host_terminal",
+    ),
+    (
+        include_str!("../host_sudo.json"),
+        FixtureTool::HostSudo,
+        "Error executing tool host_sudo",
+    ),
+    (
+        include_str!("../host_diagnostics.json"),
+        FixtureTool::HostDiagnostics,
+        "Error executing tool host_diagnostics",
+    ),
+    (
+        include_str!("../docker_inventory.json"),
+        FixtureTool::DockerInventory,
+        "Error executing tool docker_inventory",
+    ),
+    (
+        include_str!("../infrastructure_targets.json"),
+        FixtureTool::InfrastructureTargets,
+        "Error executing tool infrastructure_targets",
+    ),
+    (
+        include_str!("../infrastructure_policy.json"),
+        FixtureTool::InfrastructurePolicy,
+        "Error executing tool infrastructure_policy",
+    ),
+    (
+        include_str!("../infrastructure_plan.json"),
+        FixtureTool::InfrastructurePlan,
+        "Error executing tool infrastructure_plan",
+    ),
+    (
+        include_str!("../infrastructure_confirm.json"),
+        FixtureTool::InfrastructureConfirm,
+        "Error executing tool infrastructure_confirm",
+    ),
+    (
+        include_str!("../infrastructure_recovery.json"),
+        FixtureTool::InfrastructureRecovery,
+        "Error executing tool infrastructure_recovery",
+    ),
+    (
+        include_str!("../infrastructure_execute.json"),
+        FixtureTool::InfrastructureExecute,
+        "Error executing tool infrastructure_execute",
+    ),
+    (
+        include_str!("../infrastructure_reconcile.json"),
+        FixtureTool::InfrastructureReconcile,
+        "Error executing tool infrastructure_reconcile",
+    ),
+    (
+        include_str!("../lab_status.json"),
+        FixtureTool::LabStatus,
+        "Error executing tool lab_status",
+    ),
+    (
+        include_str!("../lab_backup.json"),
+        FixtureTool::LabBackup,
+        "Error executing tool lab_backup",
+    ),
+    (
+        include_str!("../lab_update_status.json"),
+        FixtureTool::LabUpdateStatus,
+        "Error executing tool lab_update_status",
+    ),
+    (
+        include_str!("../lab_update_preview.json"),
+        FixtureTool::LabUpdatePreview,
+        "Error executing tool lab_update_preview",
+    ),
+    (
+        include_str!("../lab_update_apply.json"),
+        FixtureTool::LabUpdateApply,
+        "Error executing tool lab_update_apply",
+    ),
+    (
+        include_str!("../lab_update_rollback.json"),
+        FixtureTool::LabUpdateRollback,
+        "Error executing tool lab_update_rollback",
+    ),
+    (
+        include_str!("../lab_update_history.json"),
+        FixtureTool::LabUpdateHistory,
+        "Error executing tool lab_update_history",
+    ),
+    (
+        include_str!("../openspec_archive.json"),
+        FixtureTool::OpenspecArchive,
+        "Error executing tool openspec_archive",
+    ),
+    (
+        include_str!("../openspec_create_change.json"),
+        FixtureTool::OpenspecCreateChange,
+        "Error executing tool openspec_create_change",
+    ),
+    (
+        include_str!("../openspec_instructions.json"),
+        FixtureTool::OpenspecInstructions,
+        "Error executing tool openspec_instructions",
+    ),
+    (
+        include_str!("../openspec_write_artifact.json"),
+        FixtureTool::OpenspecWriteArtifact,
+        "Error executing tool openspec_write_artifact",
+    ),
+    (
+        include_str!("../project_git_inspect.json"),
+        FixtureTool::ProjectGitInspect,
+        "Error executing tool project_git_inspect",
+    ),
+    (
+        include_str!("../project_git_compare.json"),
+        FixtureTool::ProjectGitCompare,
+        "Error executing tool project_git_compare",
+    ),
+    (
+        include_str!("../project_git_merge_preview.json"),
+        FixtureTool::ProjectGitMergePreview,
+        "Error executing tool project_git_merge_preview",
+    ),
+    (
+        include_str!("../project_git_merge_apply.json"),
+        FixtureTool::ProjectGitMergeApply,
+        "Error executing tool project_git_merge_apply",
+    ),
+    (
+        include_str!("../project_import.json"),
+        FixtureTool::ProjectImport,
+        "Error executing tool project_import",
+    ),
+    (
+        include_str!("../project_move.json"),
+        FixtureTool::ProjectMove,
+        "Error executing tool project_move",
+    ),
+    (
+        include_str!("../workspace_repair_preview.json"),
+        FixtureTool::WorkspaceRepairPreview,
+        "Error executing tool workspace_repair_preview",
+    ),
+    (
+        include_str!("../workspace_repair.json"),
+        FixtureTool::WorkspaceRepair,
+        "Error executing tool workspace_repair",
+    ),
+    (
+        include_str!("../workspace_store_migrate.json"),
+        FixtureTool::WorkspaceStoreMigrate,
+        "Error executing tool workspace_store_migrate",
+    ),
+    (
+        include_str!("../workspace_migration_rollback.json"),
+        FixtureTool::WorkspaceMigrationRollback,
+        "Error executing tool workspace_migration_rollback",
+    ),
+    (
+        include_str!("../workspace_unregister.json"),
+        FixtureTool::WorkspaceUnregister,
+        "Error executing tool workspace_unregister",
     ),
 ];
 
@@ -403,35 +869,12 @@ enum Profile {
     ProjectManagement,
 }
 
-// Keep admission with the actual blocking work, even if its MCP request is cancelled.
-async fn run_blocking<T: Send + 'static>(
-    slots: &Arc<Semaphore>,
-    cancelled: impl std::future::Future<Output = ()>,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Option<T> {
-    // rmcp signals cancellation through RequestContext::ct; the handler future
-    // is not necessarily dropped. Do not start a cancelled queued operation.
-    let permit = tokio::select! {
-        biased;
-        _ = cancelled => return None,
-        permit = Arc::clone(slots).acquire_owned() => permit.ok()?,
-    };
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        work()
-    })
-    .await
-    .ok()
-}
-
 struct Spike {
     dir: PathBuf,
     writable: bool,
     queue_fixture: bool,
-    worktree_fixture: bool,
     profile: Profile,
     sessions: sessions::Sessions,
-    blocking: Arc<Semaphore>,
     tools: Vec<Entry>,
 }
 
@@ -477,7 +920,7 @@ impl ServerHandler for Spike {
     async fn call_tool(
         &self,
         params: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
+        _: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let Entry {
             read, unavailable, ..
@@ -494,30 +937,15 @@ impl ServerHandler for Spike {
         };
         // Permission must be checked before processing arguments or touching the fixture.
         if !permitted {
-            let message = if matches!(
-                read,
-                FixtureTool::DevSessionOpen
-                    | FixtureTool::DevReadFile
-                    | FixtureTool::StoreMigrationPreview
-            ) {
+            let message = if matches!(read, FixtureTool::DevSessionOpen | FixtureTool::DevReadFile)
+            {
                 format!("{unavailable}: this connection does not authorize the requested operation")
             } else {
                 unavailable.into()
             };
             return Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into());
         }
-        if matches!(read, FixtureTool::GitWorktree(_)) && !self.worktree_fixture {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-                "{unavailable}: closed synthetic worktree opt-in is required"
-            ))])
-            .into());
-        }
         let dir = self.dir.clone();
-        macro_rules! blocking {
-            ($work:expr) => {
-                run_blocking(&self.blocking, context.ct.cancelled(), $work).await
-            };
-        }
         let task = match read {
             FixtureTool::DevSessionOpen => {
                 if params.arguments.is_some_and(|args| !args.is_empty()) {
@@ -560,7 +988,7 @@ impl ServerHandler for Spike {
                     .into());
                 }
                 let full = self.profile == Profile::Full;
-                blocking!(move || {
+                tokio::task::spawn_blocking(move || {
                     workflow_results::results(
                         &Fixture::open_disposable(&dir, writable)?,
                         &request,
@@ -570,18 +998,13 @@ impl ServerHandler for Spike {
                     )
                 })
             }
-            FixtureTool::DevReadFile => blocking!(move || {
+            FixtureTool::DevReadFile => tokio::task::spawn_blocking(move || {
                 let args = params.arguments.unwrap_or_default();
                 let workspace_id = workspace_argument(&args)?;
                 let query = workspace_files::Query::parse(&args)?;
                 workspace_files::read(&Fixture::open_rollback_snapshot(&dir)?, workspace_id, query)
             }),
-            FixtureTool::GitWorktree(view) => blocking!(move || {
-                let args = params.arguments.unwrap_or_default();
-                let workspace_id = workspace_argument(&args)?;
-                git_worktree::query(&Fixture::open_rollback_snapshot(&dir)?, workspace_id, view)
-            }),
-            FixtureTool::WorkspaceMetadata => blocking!(move || {
+            FixtureTool::WorkspaceMetadata => tokio::task::spawn_blocking(move || {
                 workspace_metadata::status(&dir, params.arguments.unwrap_or_default())
             }),
             FixtureTool::StoreMigrationPreview => {
@@ -597,18 +1020,13 @@ impl ServerHandler for Spike {
                     )])
                     .into());
                 };
-                match store_migration::validate_workspace_id(value) {
-                    Ok(()) => {
-                        let value = value.clone();
-                        blocking!(move || {
-                            store_migration::preview(&Fixture::open(&dir, writable)?, &value)
-                        })
-                    }
-                    Err(error) => Some(Err(error.into())),
-                }
+                let value = value.clone();
+                tokio::task::spawn_blocking(move || {
+                    store_migration::preview(&Fixture::open(&dir, writable)?, &value)
+                })
             }
             FixtureTool::ProjectGitRemotes | FixtureTool::ProjectGitValidate => {
-                blocking!(move || {
+                tokio::task::spawn_blocking(move || {
                     let args = params.arguments.unwrap_or_default();
                     let workspace_id = workspace_argument(&args)?;
                     let fixture = Fixture::open_rollback_snapshot(&dir)?;
@@ -620,7 +1038,7 @@ impl ServerHandler for Spike {
                 })
             }
             FixtureTool::ProjectGitBranches | FixtureTool::ProjectGitHistory => {
-                blocking!(move || {
+                tokio::task::spawn_blocking(move || {
                     let args = params.arguments.unwrap_or_default();
                     let workspace_id = workspace_argument(&args)?;
                     if matches!(read, FixtureTool::ProjectGitBranches) {
@@ -641,7 +1059,7 @@ impl ServerHandler for Spike {
             FixtureTool::DevQueue | FixtureTool::DevTestProfiles => {
                 let queue_fixture = self.queue_fixture;
                 let args = params.arguments.unwrap_or_default();
-                blocking!(move || match read {
+                tokio::task::spawn_blocking(move || match read {
                     FixtureTool::DevQueue => dev_queue::read(&dir, queue_fixture, args),
                     _ => test_profiles::discover(&dir, queue_fixture, args),
                 })
@@ -660,7 +1078,7 @@ impl ServerHandler for Spike {
                     "project tool accepts only declared arguments",
                 )?;
                 let params = serde_json::Value::Object(params);
-                blocking!(move || {
+                tokio::task::spawn_blocking(move || {
                     if attach {
                         let request = serde_json::from_value(params)?;
                         project_catalog::attach(&Fixture::open(&dir, writable)?, &request)
@@ -677,9 +1095,493 @@ impl ServerHandler for Spike {
                     &inventory::RENAME_ARGUMENTS,
                     "workspace_rename accepts only declared arguments",
                 )?;
-                blocking!(move || {
+                tokio::task::spawn_blocking(move || {
                     let request = serde_json::from_value(serde_json::Value::Object(args))?;
                     inventory::workspace_rename(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::DevClaim => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_claim(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevComplete => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_complete(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevContext => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_context(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevGitStatus => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_git_status(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevHandoff => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_handoff(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevHeartbeat => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_heartbeat(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevPublishExport => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_publish_export(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevPublishLocal => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_publish_local(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevPublishPreview => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_publish_preview(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevRebase => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_rebase(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevRecordPublication => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_record_publication(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevResume => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_resume(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevReview => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_review(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevSubmitPatch => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_submit_patch(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevWorkspaceContext => tokio::task::spawn_blocking(move || {
+                dev_workflow::dev_workspace_context(
+                    &Fixture::open(&dir, writable)?,
+                    &params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevTasks => tokio::task::spawn_blocking(move || {
+                dev_tasks::dev_tasks(
+                    &Fixture::open(&dir, writable)?,
+                    params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevTaskSearch => tokio::task::spawn_blocking(move || {
+                dev_tasks::dev_task_search(
+                    &Fixture::open(&dir, writable)?,
+                    params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevTaskCreate => tokio::task::spawn_blocking(move || {
+                dev_tasks::dev_task_create(
+                    &Fixture::open(&dir, writable)?,
+                    params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevTaskUpdate => tokio::task::spawn_blocking(move || {
+                dev_tasks::dev_task_update(
+                    &Fixture::open(&dir, writable)?,
+                    params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevTaskComplete => tokio::task::spawn_blocking(move || {
+                dev_tasks::dev_task_complete(
+                    &Fixture::open(&dir, writable)?,
+                    params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DevTaskDependency => tokio::task::spawn_blocking(move || {
+                dev_tasks::dev_task_dependency(
+                    &Fixture::open(&dir, writable)?,
+                    params.arguments.unwrap_or_default(),
+                )
+            }),
+            FixtureTool::DocumentsCollections => {
+                tokio::task::spawn_blocking(codebase_docs::documents_collections)
+            }
+            FixtureTool::DocumentsList => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let collection_id = arg_string(&args, "collection_id")?;
+                let path = arg_string(&args, "path")?;
+                codebase_docs::documents_list(&collection_id, &path)
+            }),
+            FixtureTool::DocumentsRead => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let collection_id = arg_string(&args, "collection_id")?;
+                let path = arg_string(&args, "path")?;
+                codebase_docs::documents_read(&collection_id, &path)
+            }),
+            FixtureTool::CodebaseStatus => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let workspace_id = arg_string(&args, "workspace_id")?;
+                let coverage = arg_opt_string_list(&args, "coverage_paths")?;
+                codebase_docs::codebase_status(
+                    &Fixture::open(&dir, writable)?,
+                    &workspace_id,
+                    coverage,
+                )
+            }),
+            FixtureTool::CodebaseIndex => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let workspace_id = arg_string(&args, "workspace_id")?;
+                let expected_head_sha = arg_string(&args, "expected_head_sha")?;
+                let coverage_paths = arg_string_list(&args, "coverage_paths")?;
+                let mode = arg_string(&args, "mode")?;
+                let reuse_fresh = arg_bool(&args, "reuse_fresh", false)?;
+                codebase_docs::codebase_index(
+                    &Fixture::open(&dir, writable)?,
+                    &workspace_id,
+                    &expected_head_sha,
+                    coverage_paths,
+                    &mode,
+                    reuse_fresh,
+                )
+            }),
+            FixtureTool::CodebaseSearch => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let workspace_id = arg_string(&args, "workspace_id")?;
+                let query = arg_string(&args, "query")?;
+                let coverage_paths = arg_string_list(&args, "coverage_paths")?;
+                let limit = arg_i64(&args, "limit", 50)?;
+                let offset = arg_i64(&args, "offset", 0)?;
+                codebase_docs::codebase_search(
+                    &Fixture::open(&dir, writable)?,
+                    &workspace_id,
+                    &query,
+                    coverage_paths,
+                    limit,
+                    offset,
+                )
+            }),
+            FixtureTool::CodebaseTrace => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let workspace_id = arg_string(&args, "workspace_id")?;
+                let function_name = arg_string(&args, "function_name")?;
+                let coverage_paths = arg_string_list(&args, "coverage_paths")?;
+                let direction = arg_string(&args, "direction")?;
+                let depth = arg_i64(&args, "depth", 3)?;
+                let limit = arg_i64(&args, "limit", 50)?;
+                codebase_docs::codebase_trace(
+                    &Fixture::open(&dir, writable)?,
+                    &workspace_id,
+                    &function_name,
+                    coverage_paths,
+                    &direction,
+                    depth,
+                    limit,
+                )
+            }),
+            FixtureTool::HostTargets => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let target = arg_opt_string(&args, "target")?;
+                infrastructure::host_targets(target.as_deref())
+            }),
+            FixtureTool::HostAdd => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let target = arg_string(&args, "target")?;
+                let ssh = arg_string(&args, "ssh")?;
+                infrastructure::host_add(&target, &ssh)
+            }),
+            FixtureTool::HostRemove => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let target = arg_string(&args, "target")?;
+                let confirmed = arg_bool(&args, "confirmed", false)?;
+                infrastructure::host_remove(&target, confirmed)
+            }),
+            FixtureTool::HostTerminal => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<infrastructure::TerminalRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || infrastructure::host_terminal(&request))
+            }
+            FixtureTool::HostSudo => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<infrastructure::SudoRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || infrastructure::host_sudo(&request))
+            }
+            FixtureTool::HostDiagnostics => {
+                tokio::task::spawn_blocking(infrastructure::host_diagnostics)
+            }
+            FixtureTool::DockerInventory => {
+                tokio::task::spawn_blocking(infrastructure::docker_inventory)
+            }
+            FixtureTool::InfrastructureTargets => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let include_disabled = arg_bool(&args, "include_disabled", false)?;
+                infrastructure::infrastructure_targets(include_disabled)
+            }),
+            FixtureTool::InfrastructurePolicy => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let target_id = arg_string(&args, "target_id")?;
+                let operation_id = arg_string(&args, "operation_id")?;
+                let arguments = match args.get("arguments") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(value) => Some(value.clone()),
+                };
+                infrastructure::infrastructure_policy(&target_id, &operation_id, arguments.as_ref())
+            }),
+            FixtureTool::InfrastructurePlan => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<infrastructure::PlanRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || infrastructure::infrastructure_plan(&request))
+            }
+            FixtureTool::InfrastructureConfirm => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<infrastructure::ConfirmRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    infrastructure::infrastructure_confirm(&request)
+                })
+            }
+            FixtureTool::InfrastructureRecovery => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<infrastructure::RecoveryRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    infrastructure::infrastructure_recovery(&request)
+                })
+            }
+            FixtureTool::InfrastructureExecute => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let plan_id = arg_string(&args, "plan_id")?;
+                infrastructure::infrastructure_execute(&plan_id)
+            }),
+            FixtureTool::InfrastructureReconcile => {
+                tokio::task::spawn_blocking(infrastructure::infrastructure_reconcile)
+            }
+            FixtureTool::LabStatus => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let access_profile = arg_string(&args, "access_profile")?;
+                lab::lab_status(&Fixture::open(&dir, writable)?, &access_profile)
+            }),
+            FixtureTool::LabBackup => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let action = arg_string(&args, "action")?;
+                let reference = arg_opt_string(&args, "reference")?;
+                let confirmed = arg_bool(&args, "confirmed", false)?;
+                lab::lab_backup(
+                    &Fixture::open(&dir, writable)?,
+                    writable,
+                    &action,
+                    reference.as_deref(),
+                    confirmed,
+                )
+            }),
+            FixtureTool::LabUpdateStatus => tokio::spawn(lab::lab_update_status()),
+            FixtureTool::LabUpdatePreview => tokio::spawn(lab::lab_update_preview(
+                params.arguments.unwrap_or_default(),
+            )),
+            FixtureTool::LabUpdateApply => {
+                tokio::spawn(lab::lab_update_apply(params.arguments.unwrap_or_default()))
+            }
+            FixtureTool::LabUpdateRollback => tokio::spawn(lab::lab_update_rollback(
+                params.arguments.unwrap_or_default(),
+            )),
+            FixtureTool::LabUpdateHistory => tokio::spawn(lab::lab_update_history(
+                params.arguments.unwrap_or_default(),
+            )),
+            FixtureTool::OpenspecArchive => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::ArchiveRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::openspec_archive(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::OpenspecCreateChange => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::CreateChangeRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::openspec_create_change(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::OpenspecInstructions => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::InstructionsRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::openspec_instructions(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::OpenspecWriteArtifact => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::WriteArtifactRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::openspec_write_artifact(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::ProjectGitInspect => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let workspace_id = arg_string(&args, "workspace_id")?;
+                extras::project_git_inspect(&Fixture::open(&dir, writable)?, &workspace_id)
+            }),
+            FixtureTool::ProjectGitCompare => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::CompareRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::project_git_compare(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::ProjectGitMergePreview => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::MergePreviewRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::project_git_merge_preview(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::ProjectGitMergeApply => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let plan_id = arg_string(&args, "plan_id")?;
+                let confirmed = arg_bool(&args, "confirmed", false)?;
+                extras::project_git_merge_apply(
+                    &Fixture::open(&dir, writable)?,
+                    &plan_id,
+                    confirmed,
+                )
+            }),
+            FixtureTool::ProjectImport => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::ImportRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::project_import(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::ProjectMove => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) =
+                    serde_json::from_value::<extras::MoveRequest>(serde_json::Value::Object(args))
+                else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::project_move(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::WorkspaceRepairPreview => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::RepairPreviewRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::workspace_repair_preview(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::WorkspaceRepair => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::RepairRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::workspace_repair(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::WorkspaceStoreMigrate => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::StoreMigrateRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::workspace_store_migrate(&Fixture::open(&dir, writable)?, &request)
+                })
+            }
+            FixtureTool::WorkspaceMigrationRollback => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let workspace_id = arg_string(&args, "workspace_id")?;
+                let confirmed = arg_bool(&args, "confirmed", false)?;
+                extras::workspace_migration_rollback(
+                    &Fixture::open(&dir, writable)?,
+                    &workspace_id,
+                    confirmed,
+                )
+            }),
+            FixtureTool::WorkspaceUnregister => {
+                let args = params.arguments.unwrap_or_default();
+                let Ok(request) = serde_json::from_value::<extras::UnregisterRequest>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    extras::workspace_unregister(&Fixture::open(&dir, writable)?, &request)
                 })
             }
             FixtureTool::NoArgs(read) => {
@@ -689,7 +1591,7 @@ impl ServerHandler for Spike {
                         None,
                     ));
                 }
-                blocking!(move || read(&Fixture::open(&dir, writable)?))
+                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir, writable)?))
             }
             FixtureTool::OneString { argument, read } => {
                 let mut args = params.arguments.unwrap_or_default();
@@ -706,7 +1608,7 @@ impl ServerHandler for Spike {
                     ))])
                     .into());
                 };
-                blocking!(move || read(&Fixture::open(&dir, writable)?, &value))
+                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir, writable)?, &value))
             }
             FixtureTool::OpenSpecNative(tool) => {
                 let args = params.arguments.unwrap_or_default();
@@ -716,7 +1618,7 @@ impl ServerHandler for Spike {
                         None,
                     ));
                 }
-                blocking!(move || {
+                tokio::task::spawn_blocking(move || {
                     openspec_native::call(
                         &Fixture::open(&dir, writable)?,
                         tool,
@@ -737,14 +1639,14 @@ impl ServerHandler for Spike {
                     )])
                     .into());
                 };
-                blocking!(move || {
+                tokio::task::spawn_blocking(move || {
                     openspec::read_artifact(&Fixture::open(&dir, writable)?, &request)
                 })
             }
         };
-        let result = match task {
-            Some(Ok(payload)) => payload.into_result(),
-            Some(Err(error)) => {
+        let result = match task.await {
+            Ok(Ok(payload)) => payload.into_result(),
+            Ok(Err(error)) => {
                 // Expose only fixed domain messages, never parser details or process stderr.
                 let message = if matches!(
                     read,
@@ -761,14 +1663,8 @@ impl ServerHandler for Spike {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<workspace_files::ReadError>() {
                     format!("{unavailable}: {domain}")
-                } else if let Some(domain) = error.downcast_ref::<git_worktree::StatusError>()
-                    && matches!(read, FixtureTool::GitWorktree(git_worktree::View::Status))
-                {
-                    format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {
-                    format!("{unavailable}: {domain}")
-                } else if let Some(domain) = error.downcast_ref::<store_migration::PreviewError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<workflow_runs::RunError>() {
                     format!("{unavailable}: {domain}")
@@ -810,13 +1706,8 @@ async fn main() -> Result<(), Failure> {
             .into(),
         writable,
         queue_fixture: env::var_os("MCP_LAB_SPIKE_QUEUE").is_some_and(|value| value == "1"),
-        worktree_fixture: env::var_os("MCP_LAB_SPIKE_WORKTREE_STATUS")
-            .is_some_and(|value| value == "1"),
         profile,
         sessions: sessions::Sessions::new()?,
-        blocking: Arc::new(Semaphore::new(
-            std::thread::available_parallelism().map_or(1, |count| count.get()),
-        )),
         tools: DESCRIPTORS
             .iter()
             .map(|(descriptor, read, unavailable)| {
@@ -852,90 +1743,5 @@ mod argument_tests {
         );
         assert!(workspace_argument(&args(json!({}))).is_err());
         assert!(workspace_argument(&args(json!({"workspace_id": 42}))).is_err());
-    }
-}
-
-#[cfg(test)]
-mod blocking_admission_tests {
-    use super::*;
-    use std::{future::Future, task::Poll};
-    use tokio::sync::oneshot;
-
-    #[tokio::test]
-    async fn cancellation_keeps_slot_until_blocking_work_exits() {
-        let slots = Arc::new(Semaphore::new(1));
-        let (started_tx, started_rx) = oneshot::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let worker_slots = Arc::clone(&slots);
-        let request = tokio::spawn(async move {
-            run_blocking(&worker_slots, std::future::pending(), move || {
-                started_tx.send(()).unwrap();
-                release_rx.recv().unwrap();
-            })
-            .await
-        });
-        started_rx.await.unwrap();
-        request.abort();
-        assert!(request.await.unwrap_err().is_cancelled());
-        let retained = slots.try_acquire().is_err();
-        release_tx.send(()).unwrap();
-        assert!(retained);
-        assert_eq!(
-            run_blocking(&slots, std::future::pending(), || 42).await,
-            Some(42)
-        );
-    }
-
-    #[tokio::test]
-    async fn cancelled_waiter_never_starts_blocking_work() {
-        let slots = Arc::new(Semaphore::new(1));
-        let occupied = slots.acquire().await.unwrap();
-        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = Arc::clone(&started);
-        let mut queued = Box::pin(run_blocking(&slots, std::future::pending(), move || {
-            flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        }));
-        std::future::poll_fn(|cx| {
-            assert!(queued.as_mut().poll(cx).is_pending());
-            Poll::Ready(())
-        })
-        .await;
-        drop(queued);
-        drop(occupied);
-        assert_eq!(
-            run_blocking(&slots, std::future::pending(), || 7).await,
-            Some(7)
-        );
-        assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
-    }
-
-    #[tokio::test]
-    async fn cancellation_signal_prevents_queued_work_without_dropping_handler() {
-        let slots = Arc::new(Semaphore::new(1));
-        let occupied = slots.acquire().await.unwrap();
-        let (cancel_tx, cancel_rx) = oneshot::channel();
-        let mut queued = Box::pin(run_blocking(
-            &slots,
-            async {
-                let _ = cancel_rx.await;
-            },
-            || panic!("cancelled queued operation must not execute"),
-        ));
-        std::future::poll_fn(|cx| {
-            assert!(queued.as_mut().poll(cx).is_pending());
-            Poll::Ready(())
-        })
-        .await;
-        cancel_tx.send(()).unwrap();
-        assert_eq!(queued.await, None);
-        drop(occupied);
-        assert_eq!(
-            run_blocking(&slots, std::future::ready(()), || 42).await,
-            None
-        );
-        assert_eq!(
-            run_blocking(&slots, std::future::pending(), || 42).await,
-            Some(42)
-        );
     }
 }

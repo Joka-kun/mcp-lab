@@ -1,9 +1,4 @@
-#![allow(
-    unused_imports,
-    unused_mut,
-    clippy::unreachable,
-    unreachable_patterns,
-)]
+#![allow(unused_imports, unused_mut, clippy::unreachable, unreachable_patterns)]
 //! Rust port of the Codebase Memory and document-collection MCP tools from
 //! `src/mcp_lab/server.py`. Argument validation mirrors FastMCP; domain checks
 //! mirror `mcp_lab.codebase` and `mcp_lab.documents`. Native work reuses the
@@ -55,6 +50,7 @@ fn fail(message: impl Into<String>) -> Failure {
 // Argument parsing (mirrors FastMCP signatures and Python domain checks).
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 fn string_arg(args: &mut Map<String, Value>, key: &str, required: bool) -> Result<String, Failure> {
     match args.remove(key) {
         None | Some(Value::Null) if !required => Ok(String::new()),
@@ -64,6 +60,7 @@ fn string_arg(args: &mut Map<String, Value>, key: &str, required: bool) -> Resul
     }
 }
 
+#[allow(dead_code)]
 fn optional_string_list(
     args: &mut Map<String, Value>,
     key: &str,
@@ -82,6 +79,7 @@ fn optional_string_list(
     }
 }
 
+#[allow(dead_code)]
 fn required_string_list(args: &mut Map<String, Value>, key: &str) -> Result<Vec<String>, Failure> {
     match args.remove(key) {
         Some(Value::Array(items)) if !items.is_empty() => items
@@ -98,6 +96,7 @@ fn required_string_list(args: &mut Map<String, Value>, key: &str) -> Result<Vec<
     }
 }
 
+#[allow(dead_code)]
 fn int_arg(
     args: &mut Map<String, Value>,
     key: &str,
@@ -121,6 +120,7 @@ fn int_arg(
     }
 }
 
+#[allow(dead_code)]
 fn bool_arg(args: &mut Map<String, Value>, key: &str, default: bool) -> Result<bool, Failure> {
     match args.remove(key) {
         None | Some(Value::Null) => Ok(default),
@@ -129,6 +129,7 @@ fn bool_arg(args: &mut Map<String, Value>, key: &str, default: bool) -> Result<b
     }
 }
 
+#[allow(dead_code)]
 fn enum_arg(
     args: &mut Map<String, Value>,
     key: &str,
@@ -538,7 +539,7 @@ pub(super) fn documents_read(collection_id: &str, path: &str) -> Result<Payload,
         return Err(fail("document exceeds the 256 KiB read limit"));
     }
     let mut data = Vec::with_capacity(before.st_size as usize);
-    let mut file = std::fs::File::from(OwnedFd::from(fd));
+    let mut file = std::fs::File::from(fd);
     let read = file.take((DOC_MAX_FILE + 1) as u64).read_to_end(&mut data);
     if read.is_err() || data.len() as i64 > DOC_MAX_FILE {
         return Err(fail("document exceeds the 256 KiB read limit"));
@@ -1381,13 +1382,14 @@ fn write_receipt(path: &Path, receipt: &Value) -> Result<(), Failure> {
     )
     .map_err(|_| fail("cannot create Codebase Memory receipt"))?;
     rustix::fs::fchmod(&temp, Mode::from_bits_truncate(0o600)).ok();
-    let mut file = std::fs::File::from(OwnedFd::from(temp));
+    let mut file = std::fs::File::from(temp);
     file.write_all(encoded.as_bytes())
         .map_err(|_| fail("cannot write Codebase Memory receipt"))?;
     drop(dir);
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn graph_read(
     fixture: &Fixture<'_>,
     workspace_id: &str,

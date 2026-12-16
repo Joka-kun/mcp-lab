@@ -336,6 +336,7 @@ fn create(
     Payload::object(json!({"created": true, "task": project(&task, false)}))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update(
     store: &mut Store,
     task_id: &str,
@@ -360,17 +361,17 @@ fn update(
             "expected_assignee must be a string (empty when unassigned)",
         ));
     }
-    if let Some(status) = status {
-        if !STATUSES.contains(&status) {
-            return Err(err(
-                "status must be open, in_progress, blocked or deferred; use dev_complete to close",
-            ));
-        }
+    if let Some(status) = status
+        && !STATUSES.contains(&status)
+    {
+        return Err(err(
+            "status must be open, in_progress, blocked or deferred; use dev_complete to close",
+        ));
     }
-    if let Some(priority) = priority {
-        if !(0..=4).contains(&priority) {
-            return Err(err("task priority must be an integer from 0 to 4"));
-        }
+    if let Some(priority) = priority
+        && !(0..=4).contains(&priority)
+    {
+        return Err(err("task priority must be an integer from 0 to 4"));
     }
     let title = match title {
         Some(title) => Some(bounded_text(title, "task title", MAX_TASK_TITLE)?),
@@ -388,16 +389,15 @@ fn update(
         (description.as_deref(), expected_description, "description"),
         (append_notes.as_deref(), expected_notes, "notes"),
     ] {
-        if let Some(sha) = sha {
-            if sha.len() != 64
+        if let Some(sha) = sha
+            && (sha.len() != 64
                 || !sha
                     .chars()
-                    .all(|c| c.is_ascii_hexdigit() && !c.is_uppercase())
-            {
-                return Err(err(format!(
-                    "expected_{label}_sha256 must be a SHA-256 digest"
-                )));
-            }
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_uppercase()))
+        {
+            return Err(err(format!(
+                "expected_{label}_sha256 must be a SHA-256 digest"
+            )));
         }
         if value.is_none() && sha.is_some() {
             return Err(err(format!(
@@ -424,14 +424,12 @@ fn update(
             "Beads task changed; refresh it and retry with the current status and assignee",
         ));
     }
-    if let (Some(_description), Some(sha)) =
-        (description.as_deref(), expected_description.as_deref())
+    if let (Some(_description), Some(sha)) = (description.as_deref(), expected_description)
+        && digest(&current.description) != sha
     {
-        if digest(&current.description) != sha {
-            return Err(err(
-                "Beads description changed; refresh the exact task text",
-            ));
-        }
+        return Err(err(
+            "Beads description changed; refresh the exact task text",
+        ));
     }
     if let (Some(notes), Some(sha)) = (append_notes.as_deref(), expected_notes) {
         if digest(&current.notes) != sha {
@@ -614,9 +612,12 @@ fn dependency(
 }
 
 /// FastMCP-declared argument sets, for main.rs's reject_undeclared.
+#[allow(dead_code)]
 pub(super) const DEV_TASKS_ARGUMENTS: &[&str] = &["workspace_id"];
+#[allow(dead_code)]
 pub(super) const DEV_TASK_SEARCH_ARGUMENTS: &[&str] =
     &["workspace_id", "query", "limit", "offset", "brief"];
+#[allow(dead_code)]
 pub(super) const DEV_TASK_CREATE_ARGUMENTS: &[&str] = &[
     "workspace_id",
     "title",
@@ -626,6 +627,7 @@ pub(super) const DEV_TASK_CREATE_ARGUMENTS: &[&str] = &[
     "issue_type",
     "session_token",
 ];
+#[allow(dead_code)]
 pub(super) const DEV_TASK_UPDATE_ARGUMENTS: &[&str] = &[
     "workspace_id",
     "task_id",
@@ -640,6 +642,7 @@ pub(super) const DEV_TASK_UPDATE_ARGUMENTS: &[&str] = &[
     "expected_notes_sha256",
     "session_token",
 ];
+#[allow(dead_code)]
 pub(super) const DEV_TASK_COMPLETE_ARGUMENTS: &[&str] = &[
     "workspace_id",
     "task_id",
@@ -648,6 +651,7 @@ pub(super) const DEV_TASK_COMPLETE_ARGUMENTS: &[&str] = &[
     "expected_assignee",
     "session_token",
 ];
+#[allow(dead_code)]
 pub(super) const DEV_TASK_DEPENDENCY_ARGUMENTS: &[&str] = &[
     "workspace_id",
     "task_id",
@@ -708,7 +712,7 @@ pub(super) fn dev_task_search(
             "task search limit and offset must be nonnegative integers",
         ));
     }
-    let brief = args.get("brief").map_or(false, |v| v == &Value::Bool(true));
+    let brief = args.get("brief").is_some_and(|v| v == &Value::Bool(true));
     let store = Store::load(fixture, &workspace)?;
     Payload::rows(search(&store, &query, limit, offset, brief)?)
 }
@@ -895,9 +899,9 @@ mod tests {
     fn create_is_idempotent_by_key_digest() {
         let mut store = store(Vec::new());
         let first = create(&mut store, "Title", "Desc", "key-1234567", 2, "task").unwrap();
-        assert_eq!(first.structured["created"] == json!(true), true);
+        assert!(first.structured["created"] == json!(true));
         let second = create(&mut store, "Title", "Desc", "key-1234567", 2, "task").unwrap();
-        assert_eq!(second.structured["created"] == json!(false), true);
+        assert!(second.structured["created"] == json!(false));
         assert!(create(&mut store, "Other", "Desc", "key-1234567", 2, "task").is_err());
         assert!(create(&mut store, "T", "D", "short", 2, "task").is_err());
         assert!(create(&mut store, "T", "D", "key-1234567", 5, "task").is_err());

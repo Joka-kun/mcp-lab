@@ -45,6 +45,7 @@ const BACKUP_DIR: &str = "backups";
 const BACKUP_ID_PREFIX: &str = "backup-";
 const MANIFEST: &str = "manifest.json";
 const MAX_MANIFEST: u64 = 1024 * 1024;
+#[allow(dead_code)]
 const MAX_COPY_FILE: u64 = 64 * 1024 * 1024;
 // The spike has no absolute state path; restore compares against this stamp.
 const STATE_DIR_STAMP: &str = "/fixture-state";
@@ -168,7 +169,7 @@ pub(super) fn lab_backup(
                     let first = items
                         .first()
                         .ok_or(LabError("no backups found to verify"))?;
-                    verify_backup(fixture, &first["id"].as_str().unwrap_or_default())?
+                    verify_backup(fixture, first["id"].as_str().unwrap_or_default())?
                 }
             };
             Payload::object(manifest)
@@ -214,12 +215,12 @@ fn new_backup_id() -> Result<String, Failure> {
 
 fn backups_dir(fixture: &Fixture<'_>) -> Result<OwnedFd, Failure> {
     let root = fixture.root().fd();
-    match mkdirat(&root, BACKUP_DIR, Mode::from_raw_mode(0o700)) {
+    match mkdirat(root, BACKUP_DIR, Mode::from_raw_mode(0o700)) {
         Ok(()) | Err(rustix::io::Errno::EXIST) => {}
         Err(error) => return Err(error.into()),
     }
     rustix::fs::openat(
-        &root,
+        root,
         BACKUP_DIR,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),

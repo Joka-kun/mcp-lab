@@ -1,9 +1,4 @@
-#![allow(
-    unused_imports,
-    unused_mut,
-    unused_variables,
-    clippy::unreachable,
-)]
+#![allow(unused_imports, unused_mut, unused_variables, clippy::unreachable)]
 //! Remaining lifecycle tools ported from src/mcp_lab/server.py onto disposable fixtures.
 //!
 //! Each tool keeps the Python contract (fixed argv, bounded output, explicit
@@ -35,7 +30,7 @@ use crate::{
     inventory::{workspace_by_id_or_name, workspace_for_attachment},
     native_process::{Output, bounded},
     openspec::{is_item, select},
-    openspec_native::{ReadError, run as native_run},
+    openspec_native::{ReadError, SandboxRoot, run as native_run},
     project_catalog::{fixture_git_command, git_oid, python_git_lines},
     project_name::name,
 };
@@ -437,11 +432,11 @@ impl Scratch {
             .join(format!("git-lifecycle-{}", Uuid::new_v4().simple()));
         fs::create_dir(&path)?;
         fs::create_dir(path.join(".git"))?;
-        let gitdir = Directory::from_fd(OwnedFd::from(rustix::fs::open(
-            &path.join(".git"),
+        let gitdir = Directory::from_fd(rustix::fs::open(
+            path.join(".git"),
             OFlags::RDONLY | OFlags::DIRECTORY,
             Mode::empty(),
-        )?));
+        )?);
         scratch_checked(&path, &gitdir, &["init", "-q", "-b", "result"])?;
         Ok(Self { path, gitdir })
     }
@@ -570,7 +565,7 @@ pub(super) fn openspec_archive(
         .ok_or("OpenSpec is not initialized")?;
     let output = native_run(
         fixture,
-        selected,
+        SandboxRoot::Selected(selected),
         &["archive".into(), request.change.clone(), "--yes".into()],
     )?;
     Payload::object(output)
@@ -613,7 +608,7 @@ pub(super) fn openspec_create_change(
     }
     let output = native_run(
         fixture,
-        selected,
+        SandboxRoot::Selected(selected),
         &[
             "new".into(),
             "change".into(),
@@ -698,9 +693,11 @@ pub(super) fn openspec_instructions(
     }
     let output = native_run(
         fixture,
-        select(fixture, &request.workspace_id)
-            .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
-            .ok_or("OpenSpec is not initialized")?,
+        SandboxRoot::Selected(
+            select(fixture, &request.workspace_id)
+                .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
+                .ok_or("OpenSpec is not initialized")?,
+        ),
         &words,
     )?;
     Payload::object(output)
@@ -750,16 +747,16 @@ fn open_chain(base: &Directory, parts: &[&str], create_last: bool) -> Result<Dir
     let mut current = Directory::from_fd(base.fd().try_clone_to_owned()?);
     for (index, part) in parts.iter().enumerate() {
         let fd = match openat(
-            &current.fd(),
+            current.fd(),
             *part,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         ) {
             Ok(fd) => fd,
             Err(error) if error == Errno::NOENT && create_last && index == parts.len() - 1 => {
-                mkdirat(&current.fd(), *part, Mode::from_raw_mode(0o700))?;
+                mkdirat(current.fd(), *part, Mode::from_raw_mode(0o700))?;
                 openat(
-                    &current.fd(),
+                    current.fd(),
                     *part,
                     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                     Mode::empty(),
@@ -798,16 +795,13 @@ pub(super) fn openspec_write_artifact(
     {
         return Err("OpenSpec artifact contains unsupported control characters".into());
     }
-    if let Some(expected) = &request.expected_sha256 {
-        if expected.len() != 64
+    if let Some(expected) = &request.expected_sha256
+        && (expected.len() != 64
             || !expected
                 .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(
-                "expected_sha256 must be a lowercase SHA-256 digest or null for create".into(),
-            );
-        }
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    {
+        return Err("expected_sha256 must be a lowercase SHA-256 digest or null for create".into());
     }
     let selected = select(fixture, &request.workspace_id)
         .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
@@ -845,7 +839,7 @@ pub(super) fn openspec_write_artifact(
     }
     let temp = format!(".mcp-lab-{}.tmp", Uuid::new_v4().simple());
     let fd = openat(
-        &parent.fd(),
+        parent.fd(),
         &temp,
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::from_raw_mode(0o600),
@@ -854,7 +848,7 @@ pub(super) fn openspec_write_artifact(
     file.write_all(payload)?;
     file.sync_all()?;
     drop(file);
-    renameat(&parent.fd(), &temp, &parent.fd(), filename)?;
+    renameat(parent.fd(), &temp, parent.fd(), filename)?;
     fdatasync(parent.fd())?;
     let written = parent.read_file(filename, MAX_ARTIFACT)?;
     if written != payload {
@@ -931,10 +925,10 @@ pub(super) fn project_git_inspect(
     let mut size: u64 = 0;
     if let Ok(entries) = fs::read_dir(repo.root.join(".git")) {
         for entry in entries.flatten() {
-            if let Ok(metadata) = entry.metadata() {
-                if metadata.is_file() {
-                    size = size.saturating_add(metadata.len());
-                }
+            if let Ok(metadata) = entry.metadata()
+                && metadata.is_file()
+            {
+                size = size.saturating_add(metadata.len());
             }
         }
     }
@@ -1114,14 +1108,13 @@ pub(super) fn project_git_merge_preview(
         .destination
         .as_deref()
         .map(|d| d.trim_matches('/').to_owned());
-    if let Some(dest) = &destination {
-        if dest.is_empty()
+    if let Some(dest) = &destination
+        && (dest.is_empty()
             || !dest
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
-        {
-            return Err("destination must be a plain relative path".into());
-        }
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-')))
+    {
+        return Err("destination must be a plain relative path".into());
     }
     let target = resolve_repo(fixture, &request.target_workspace_id)?;
     let source = resolve_repo(fixture, &request.source_workspace_id)?;
@@ -1401,7 +1394,7 @@ pub(super) fn project_import(
     let is_git_root = target.join(".git").is_dir() && !target.join(".git").is_symlink();
     let result = if is_git_root {
         let gitdir = Directory::from_fd(rustix::fs::open(
-            &target.join(".git"),
+            target.join(".git"),
             OFlags::RDONLY | OFlags::DIRECTORY,
             Mode::empty(),
         )?);
@@ -1516,13 +1509,13 @@ pub(super) fn project_import(
             return Err(format!("Git clone failed: {}", output.stderr.trim()).into());
         }
         let gitdir = Directory::from_fd(rustix::fs::open(
-            &target.join(".git"),
+            target.join(".git"),
             OFlags::RDONLY | OFlags::DIRECTORY,
             Mode::empty(),
         )?);
         let root_commit =
             sha(
-                &git_checked(&target, &gitdir, &["rev-list", "--max-parents=0", "HEAD"])?
+                git_checked(&target, &gitdir, &["rev-list", "--max-parents=0", "HEAD"])?
                     .split_whitespace()
                     .next()
                     .ok_or("imported repository lost its history")?,
@@ -1577,7 +1570,7 @@ pub(super) fn project_move(
     }
     fs::rename(&repo.root, &target)?;
     let moved_gitdir = Directory::from_fd(rustix::fs::open(
-        &target.join(".git"),
+        target.join(".git"),
         OFlags::RDONLY | OFlags::DIRECTORY,
         Mode::empty(),
     )?);
@@ -1676,7 +1669,7 @@ fn repair_plan(
         return Err("repair requires an ordinary catalog Git root".into());
     }
     let gitdir = Directory::from_fd(rustix::fs::open(
-        &target.join(".git"),
+        target.join(".git"),
         OFlags::RDONLY | OFlags::DIRECTORY,
         Mode::empty(),
     )?);

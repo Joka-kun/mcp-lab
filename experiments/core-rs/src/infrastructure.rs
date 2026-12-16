@@ -27,6 +27,7 @@ use crate::{Failure, Payload};
 
 const REQUEST_LIMIT: usize = 64 * 1024;
 const REPLY_LIMIT: usize = 512 * 1024;
+#[allow(dead_code)]
 const CAPTURE_LIMIT: usize = 32 * 1024;
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_DOCKER_BYTES: usize = 512 * 1024;
@@ -34,6 +35,7 @@ const MAX_CONTAINERS: usize = 512;
 const MAX_NETWORKS: usize = 256;
 const RECOVERY_LIMIT: usize = 8 * 1024;
 const RESULT_ENVELOPE: usize = 8 * 1024;
+#[allow(dead_code)]
 const MAX_ERROR_TEXT: usize = 512;
 
 // ---------------------------------------------------------------------------
@@ -262,7 +264,7 @@ fn sorted(map: &BTreeMap<String, String>) -> Vec<String> {
 
 /// host_call: require write is enforced by the caller profile in main.rs.
 pub(super) fn host_call(target: Option<&str>, payload: &Value) -> Result<Payload, Failure> {
-    Ok(Payload::object(host_request(target, payload)?)?)
+    Payload::object(host_request(target, payload)?)
 }
 
 pub(super) fn host_targets(target: Option<&str>) -> Result<Payload, Failure> {
@@ -626,7 +628,7 @@ pub(super) fn host_diagnostics() -> Result<Payload, Failure> {
             "default_ipv4_routes": default_routes(),
         }),
     );
-    Ok(Payload::object(result)?)
+    Payload::object(result)
 }
 
 // ---------------------------------------------------------------------------
@@ -639,15 +641,16 @@ fn process_environment() -> Vec<(String, String)> {
         ("HOME".to_string(), home_dir()),
         ("LC_ALL".to_string(), "C.UTF-8".to_string()),
     ];
-    if let Ok(config) = std::env::var("DOCKER_CONFIG") {
-        if Path::new(&config).is_absolute() {
-            env.push(("DOCKER_CONFIG".to_string(), config));
-        }
+    if let Ok(config) = std::env::var("DOCKER_CONFIG")
+        && Path::new(&config).is_absolute()
+    {
+        env.push(("DOCKER_CONFIG".to_string(), config));
     }
-    if let Ok(agent) = std::env::var("SSH_AUTH_SOCK") {
-        if Path::new(&agent).is_absolute() && Path::new(&agent).exists() {
-            env.push(("SSH_AUTH_SOCK".to_string(), agent));
-        }
+    if let Ok(agent) = std::env::var("SSH_AUTH_SOCK")
+        && Path::new(&agent).is_absolute()
+        && Path::new(&agent).exists()
+    {
+        env.push(("SSH_AUTH_SOCK".to_string(), agent));
     }
     env
 }
@@ -715,6 +718,7 @@ fn docker_context_endpoint(binary: &str, context: &str) -> Option<String> {
     Some(endpoint.to_string())
 }
 
+#[allow(clippy::type_complexity)]
 fn ssh_endpoint_parts(endpoint: &str) -> Option<(&str, Option<u16>, Option<&str>, Option<&str>)> {
     let rest = endpoint.strip_prefix("ssh://")?;
     let (authority, tail) = rest.split_once('/').unwrap_or((rest, ""));
@@ -783,7 +787,7 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
         } else {
             "ssh_context_required".to_string()
         };
-        return Ok(Payload::object(docker_unavailable(&reason))?);
+        return Payload::object(docker_unavailable(&reason));
     };
     let Some(binary) = ["docker"].iter().find_map(|b| {
         (["/bin", "/usr/bin"]
@@ -792,12 +796,10 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
             .any(|p| p.exists()))
         .then(|| b.to_string())
     }) else {
-        return Ok(Payload::object(docker_unavailable("docker_cli_missing"))?);
+        return Payload::object(docker_unavailable("docker_cli_missing"));
     };
     if docker_context_endpoint(&binary, &context).is_none() {
-        return Ok(Payload::object(docker_unavailable(
-            "ssh_context_unavailable_or_invalid",
-        ))?);
+        return Payload::object(docker_unavailable("ssh_context_unavailable_or_invalid"));
     }
     let host_template =
         "{{.ServerVersion}}\\t{{.OperatingSystem}}\\t{{.Architecture}}\\t{{.NCPU}}\\t{{.MemTotal}}";
@@ -807,9 +809,7 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
         &["info", "--format", host_template],
         16 * 1024,
     ) else {
-        return Ok(Payload::object(docker_unavailable(
-            "ssh_context_unavailable",
-        ))?);
+        return Payload::object(docker_unavailable("ssh_context_unavailable"));
     };
     let host_fields: Vec<&str> = host_output.trim().split('\t').collect();
     if host_fields.len() != 5
@@ -818,16 +818,12 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
             .zip([64, 128, 64])
             .any(|(v, l)| v.len() > l as usize || v.chars().any(|c| (c as u32) < 32))
     {
-        return Ok(Payload::object(docker_unavailable(
-            "docker_response_invalid",
-        ))?);
+        return Payload::object(docker_unavailable("docker_response_invalid"));
     }
     let cpu_count: i64 = host_fields[3].parse().unwrap_or(-1);
     let memory_bytes: i64 = host_fields[4].parse().unwrap_or(-1);
     if cpu_count <= 0 || memory_bytes < 0 {
-        return Ok(Payload::object(docker_unavailable(
-            "docker_response_invalid",
-        ))?);
+        return Payload::object(docker_unavailable("docker_response_invalid"));
     }
     let container_template =
         "{{.ID}}\\t{{.Image}}\\t{{.Names}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}";
@@ -837,18 +833,14 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
         &["ps", "--all", "--no-trunc", "--format", container_template],
         MAX_DOCKER_BYTES,
     ) else {
-        return Ok(Payload::object(docker_unavailable(
-            "ssh_context_unavailable",
-        ))?);
+        return Payload::object(docker_unavailable("ssh_context_unavailable"));
     };
     let mut containers = Vec::new();
     let id = Regex::new(r"^[0-9a-f]{12,64}$").unwrap();
     for row in container_output.lines() {
         let fields: Vec<&str> = row.split('\t').collect();
         if fields.len() != 6 || !id.is_match(fields[0]) {
-            return Ok(Payload::object(docker_unavailable(
-                "docker_response_invalid",
-            ))?);
+            return Payload::object(docker_unavailable("docker_response_invalid"));
         }
         let values = [&fields[1], &fields[2], &fields[3], &fields[4], &fields[5]];
         if values
@@ -856,18 +848,14 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
             .zip([256, 128, 32, 256, 512])
             .any(|(v, l)| v.len() > l as usize || v.chars().any(|c| (c as u32) < 32))
         {
-            return Ok(Payload::object(docker_unavailable(
-                "docker_response_invalid",
-            ))?);
+            return Payload::object(docker_unavailable("docker_response_invalid"));
         }
         containers.push(json!({
             "id": &fields[0][..12], "image": fields[1], "name": fields[2],
             "state": fields[3], "status": fields[4], "ports": fields[5],
         }));
         if containers.len() > MAX_CONTAINERS {
-            return Ok(Payload::object(docker_unavailable(
-                "docker_response_too_large",
-            ))?);
+            return Payload::object(docker_unavailable("docker_response_too_large"));
         }
     }
     let network_template = "{{.ID}}\\t{{.Name}}\\t{{.Driver}}\\t{{.Scope}}\\t{{.IPv6}}";
@@ -877,38 +865,30 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
         &["network", "ls", "--no-trunc", "--format", network_template],
         128 * 1024,
     ) else {
-        return Ok(Payload::object(docker_unavailable(
-            "ssh_context_unavailable",
-        ))?);
+        return Payload::object(docker_unavailable("ssh_context_unavailable"));
     };
     let mut networks = Vec::new();
     for row in network_output.lines() {
         let fields: Vec<&str> = row.split('\t').collect();
         if fields.len() != 5 || !id.is_match(fields[0]) || !matches!(fields[4], "true" | "false") {
-            return Ok(Payload::object(docker_unavailable(
-                "docker_response_invalid",
-            ))?);
+            return Payload::object(docker_unavailable("docker_response_invalid"));
         }
         if [&fields[1], &fields[2], &fields[3]]
             .iter()
             .zip([128, 64, 32])
             .any(|(v, l)| v.len() > l as usize || v.chars().any(|c| (c as u32) < 32))
         {
-            return Ok(Payload::object(docker_unavailable(
-                "docker_response_invalid",
-            ))?);
+            return Payload::object(docker_unavailable("docker_response_invalid"));
         }
         networks.push(json!({
             "id": &fields[0][..12], "name": fields[1], "driver": fields[2],
             "scope": fields[3], "ipv6": fields[4] == "true",
         }));
         if networks.len() > MAX_NETWORKS {
-            return Ok(Payload::object(docker_unavailable(
-                "docker_response_too_large",
-            ))?);
+            return Payload::object(docker_unavailable("docker_response_too_large"));
         }
     }
-    Ok(Payload::object(json!({
+    Payload::object(json!({
         "status": "available",
         "context": context,
         "host": {
@@ -922,7 +902,7 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
         "containers": containers,
         "network_count": networks.len(),
         "networks": networks,
-    }))?)
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -938,6 +918,7 @@ pub struct OperationDefinition {
     pub resource_argument: Option<&'static str>,
     pub timeout_seconds: f64,
     pub max_output_bytes: usize,
+    #[allow(dead_code)]
     pub cancellation_supported: bool,
 }
 
@@ -1487,16 +1468,15 @@ fn network_address(args: &Value, key: &str) -> Result<String, OperationError> {
             "address must be one literal IPv4/IPv6 address or hostname",
         ));
     }
-    if value.matches('.').count() == 3 && value.replace('.', "").chars().all(|c| c.is_ascii_digit())
-    {
-        if value
+    if value.matches('.').count() == 3
+        && value.replace('.', "").chars().all(|c| c.is_ascii_digit())
+        && value
             .split('.')
             .any(|p| p.parse::<u16>().map_or(true, |n| n > 255))
-        {
-            return Err(OperationError(
-                "address must be one literal IPv4/IPv6 address or hostname",
-            ));
-        }
+    {
+        return Err(OperationError(
+            "address must be one literal IPv4/IPv6 address or hostname",
+        ));
     }
     Ok(value.to_string())
 }
@@ -1752,7 +1732,7 @@ fn normalize_operation(
     let resource_key = match definition.resource_argument {
         Some(arg) => {
             let scope = values.get(arg).cloned().unwrap_or(Value::Null);
-            let key = if id.starts_with("docker.container.") {
+            if id.starts_with("docker.container.") {
                 format!(
                     "container/{}",
                     container_id(&json!({"container_id": scope}))?
@@ -1779,8 +1759,7 @@ fn normalize_operation(
                         .as_str()
                         .ok_or(OperationError("resource argument required"))?
                 )
-            };
-            key
+            }
         }
         None => format!("{provider}/*"),
     };
@@ -1796,6 +1775,7 @@ fn normalize_operation(
     Ok((definition, Value::Object(normalized), resource_key))
 }
 
+#[allow(dead_code)]
 fn operation_catalog(
     provider: Option<&str>,
 ) -> Result<Vec<&'static OperationDefinition>, OperationError> {
@@ -1889,6 +1869,7 @@ fn get_target(db: &Connection, id: &str) -> Result<Option<TargetInfo>, Failure> 
     .map_err(Into::into)
 }
 
+#[allow(dead_code)]
 fn get_credential_ref(db: &Connection, id: &str) -> Result<Option<String>, Failure> {
     db.query_row(
         "SELECT credential_ref FROM infrastructure_targets WHERE id = ?1",
@@ -2562,19 +2543,19 @@ pub(super) fn infrastructure_execute(plan_id: &str) -> Result<Payload, Failure> 
     let run_id = uuid::Uuid::new_v4().to_string();
     let lease_expires = expires_at((def.timeout_seconds as i64) + 60);
     let lease: Option<(String, String)> = db.query_row("SELECT run_id, expires_at FROM infrastructure_leases WHERE target_id = ?1 AND resource_key = ?2", params![&target.id, row["resource_key"].as_str().unwrap()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-    if let Some(lease) = &lease {
-        if lease.1 > now {
-            let active: Option<String> = db
-                .query_row(
-                    "SELECT status FROM infrastructure_runs WHERE id = ?1",
-                    [&lease.0],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if active.as_deref() == Some("running") {
-                db.execute("ROLLBACK", [])?;
-                return Err(OperationError("resource is leased by an active run").into());
-            }
+    if let Some(lease) = &lease
+        && lease.1 > now
+    {
+        let active: Option<String> = db
+            .query_row(
+                "SELECT status FROM infrastructure_runs WHERE id = ?1",
+                [&lease.0],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if active.as_deref() == Some("running") {
+            db.execute("ROLLBACK", [])?;
+            return Err(OperationError("resource is leased by an active run").into());
         }
     }
     db.execute("INSERT INTO infrastructure_runs (id, plan_id, attempt, status, started_at, completed_at, result_json, error_code) VALUES (?1, ?2, ?3, 'running', ?4, NULL, NULL, NULL)", params![&run_id, plan_id, attempt, now])?;
@@ -3071,9 +3052,9 @@ fn compose_ps(stdout: &str) -> Vec<Value> {
             }
         }
     }
-    records.iter().filter_map(|r| {
+    records.iter().map(|r| {
         let pick = |names: &[&str]| names.iter().find_map(|n| r.get(*n).and_then(Value::as_str)).unwrap_or("").chars().take(256).collect::<String>();
-        Some(json!({"service": pick(&["Service", "service"]), "name": pick(&["Name", "name"]), "state": pick(&["State", "state", "Status"]), "health": pick(&["Health", "health"])}))
+        json!({"service": pick(&["Service", "service"]), "name": pick(&["Name", "name"]), "state": pick(&["State", "state", "Status"]), "health": pick(&["Health", "health"])})
     }).collect()
 }
 

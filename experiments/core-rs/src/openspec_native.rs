@@ -43,6 +43,7 @@ pub(super) enum Tool {
     List,
     Show,
     Validate,
+    #[allow(dead_code)]
     Instructions,
 }
 

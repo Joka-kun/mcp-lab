@@ -35,6 +35,7 @@ const SCHEMA: i32 = 10;
 const MAX_SNAPSHOT: u64 = 8 * 1024 * 1024;
 
 const BUSY_WAIT: Duration = Duration::from_secs(5);
+#[allow(dead_code)]
 pub(super) const CLOSED_TREE: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_XDEV);
@@ -408,6 +409,7 @@ pub(super) struct Directory(OwnedFd);
 impl Directory {
     // The full-tree status fixture additionally prohibits mount transitions
     // (including same-device bind mounts). No fallback on older kernels.
+    #[allow(dead_code)]
     pub(super) fn closed_subdir(&self, path: &Path) -> Result<Self, Failure> {
         Ok(Self(openat2(
             &self.0,

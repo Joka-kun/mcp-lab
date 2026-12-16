@@ -244,6 +244,7 @@ fn verify_git_root(
 enum ConfigScope {
     GitOnly,
     LiteralPath,
+    #[allow(dead_code)]
     WorktreeStatus,
 }
 
@@ -468,6 +469,7 @@ pub(super) struct RegisteredGit {
 }
 
 impl RegisteredGit {
+    #[allow(dead_code)]
     pub(super) fn check_status_config(&self, timeout: Duration) -> Result<(), Failure> {
         check_git_config(
             &self.path,
