@@ -83,6 +83,10 @@ impl Sessions {
         let Some(token) = token else {
             return Ok(self.default_principal.clone());
         };
+        // Reject noncanonical lengths before scanning attacker-controlled input.
+        if token.len() != 97 {
+            return Err(INVALID);
+        }
         let (nonce, tag) = token.split_once('.').ok_or(INVALID)?;
         if nonce.len() != 32 || !nonce.bytes().all(|b| lower_digit(b).is_some()) {
             return Err(INVALID);
@@ -135,6 +139,11 @@ mod tests {
         };
         // Missing dot separator.
         assert!(sessions.principal(Some("no-dot")).is_err());
+        // Bound work before looking for a separator in oversized capabilities.
+        let oversized = "0".repeat(1024 * 1024);
+        assert_eq!(sessions.principal(Some(&oversized)), Err(INVALID));
+        let malformed = "0".repeat(97);
+        assert_eq!(sessions.principal(Some(&malformed)), Err(INVALID));
         // Nonce of wrong length.
         assert!(sessions.principal(Some("abc.def")).is_err());
         // Nonce with a non-hex character.
