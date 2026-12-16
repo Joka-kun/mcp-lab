@@ -341,6 +341,27 @@ mod tests {
     }
 
     #[test]
+    fn closing_either_pipe_early_preserves_the_other_lane_and_budget() {
+        for (closed, open) in [(1, 2), (2, 1)] {
+            let script = format!(
+                "import os,time; os.write({closed},b'early'); os.close({closed}); time.sleep(.05); os.write({open},b'late')"
+            );
+            let output = bounded(&mut python(&script), &[], Duration::from_secs(3), 9).unwrap();
+            let expected = if closed == 1 {
+                ("early", "late")
+            } else {
+                ("late", "early")
+            };
+            assert_eq!((output.stdout.as_str(), output.stderr.as_str()), expected);
+            assert_eq!(output.returncode, 0);
+            assert!(matches!(
+                bounded(&mut python(&script), &[], Duration::from_secs(3), 8),
+                Err(ProcessError::OutputLimit)
+            ));
+        }
+    }
+
+    #[test]
     fn deadline_is_enforced_even_after_both_pipes_close() {
         let start = Instant::now();
         let mut command = python("import os,time; os.close(1); os.close(2); time.sleep(20)");
