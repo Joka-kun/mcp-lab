@@ -18,7 +18,8 @@ def result(returncode: int = 0, stdout: str = "", stderr: str = "") -> ProcessRe
 
 
 class LauncherTests(unittest.TestCase):
-    def run_launcher(self, *, skip_entrypoint: bool = False, override: bool = True):
+    def run_launcher(self, *, skip_entrypoint: bool = False, override: bool = True,
+                     runtime: str = "missing"):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout with spaces"
             root.mkdir()
@@ -31,6 +32,7 @@ class LauncherTests(unittest.TestCase):
             uv.write_text(
                 '#!/bin/sh\n'
                 'set -eu\n'
+                ': > uv-ran\n'
                 'if [ "$1" = "--version" ]; then echo "uv 0.13.13"; exit 0; fi\n'
                 'test "$1" = sync\n'
                 'test "$SKIP_ENTRYPOINT" != 1 || exit 0\n'
@@ -54,15 +56,51 @@ class LauncherTests(unittest.TestCase):
                 env.pop("MCP_LAB_VENV", None)
                 key = subprocess.check_output(["cksum"], input=os.fsencode(root)).split()[0].decode()
                 expected = data / "mcp-lab" / "venv" / f"{root.name}-{key}"
+            if runtime in {"link", "dangling"}:
+                expected.parent.mkdir(parents=True, exist_ok=True)
+                expected.symlink_to(Path(temp) / "target", target_is_directory=True)
+                if runtime == "link":
+                    expected.readlink().mkdir()
+            if runtime not in {"missing", "dangling"}:
+                (expected / "bin").mkdir(parents=True)
+                (expected / "keep").write_text("user data")
+                if runtime in {"working", "broken"}:
+                    cli = expected / "bin/mcp-lab"
+                    cli.write_text("#!/bin/sh\n" + ("echo existing-$1\n" if runtime == "working" else "exit 1\n"))
+                    cli.chmod(0o755)
             run = subprocess.run(
                 ["/bin/sh", str(launcher), "doctor"],
                 cwd=temp, env=env, capture_output=True, text=True, timeout=10,
             )
             self.assertFalse(external.exists())
             self.assertFalse((root / "checksum-ran").exists())
-            if not skip_entrypoint:
+            if runtime != "missing":
+                self.assertFalse((root / "uv-ran").exists())
+                if runtime in {"link", "dangling"}:
+                    self.assertEqual(expected.readlink(), Path(temp) / "target")
+                if runtime == "dangling":
+                    self.assertFalse(expected.exists())
+                else:
+                    self.assertEqual((expected / "keep").read_text(), "user data")
+            elif not skip_entrypoint:
                 self.assertTrue((expected / "bin/mcp-lab").is_file(), run.stderr)
             return run
+
+    def test_existing_runtime_is_never_replaced_on_failed_probe(self):
+        for override in (True, False):
+            for runtime in ("unmarked", "broken", "link", "dangling"):
+                with self.subTest(override=override, runtime=runtime):
+                    run = self.run_launcher(override=override, runtime=runtime)
+                    self.assertEqual(run.returncode, 1, run.stderr)
+                    self.assertIn("leaving it untouched", run.stderr)
+                    self.assertIn("MCP_LAB_VENV", run.stderr)
+
+    def test_working_runtime_is_reused_without_uv(self):
+        for override in (True, False):
+            with self.subTest(override=override):
+                run = self.run_launcher(override=override, runtime="working")
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout.strip(), "existing-doctor")
 
     def test_bootstrap_ignores_external_project_environment(self):
         run = self.run_launcher()
