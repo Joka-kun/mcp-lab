@@ -852,10 +852,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json([asdict(record) for record in reconcile_interrupted_runs(channel="cli")])
             return 0
         if args.handler == "status":
-            from mcp_lab.status import deployment_present, host_status_snapshot, lab_status_snapshot
+            from mcp_lab.status import active_deployment_env, host_status_snapshot, lab_status_snapshot
 
-            if deployment_present(project_root):
-                snapshot = host_status_snapshot(project_root)
+            env = active_deployment_env(project_root)
+            if env is not None:
+                snapshot = host_status_snapshot(project_root, env=env)
                 _print_json(snapshot)
                 return 0 if snapshot.get("core", {}).get("status") == "healthy" else 1
             snapshot = lab_status_snapshot()

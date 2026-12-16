@@ -125,8 +125,8 @@ def lab_status_snapshot() -> dict[str, Any]:
     }
 
 
-def deployment_present(project_root: Path) -> bool:
-    """True when this invocation operates on a deployed stack's state root.
+def active_deployment_env(project_root: Path, *, env: dict[str, str] | None = None) -> dict[str, str] | None:
+    """Return this host deployment's settings, or None for the runtime view.
 
     Inside the Core container the state root is mounted but there is no
     checkout and no Docker socket, so the layered host view does not apply
@@ -139,12 +139,20 @@ def deployment_present(project_root: Path) -> bool:
     from mcp_lab.infrastructure import _container_scope
 
     if _container_scope():
-        return False
-    deployment_root = deploy.state_root_from_env(project_root)
+        return None
+    if env is None:
+        env = deploy.read_env(project_root)
+    deployment_root = deploy.state_root_from_env(project_root, env=env)
     if not deployment_root.exists():
-        return False
-    invocation = deploy.invocation_state_root(project_root).resolve()
-    return invocation == deployment_root.resolve() or deployment_root.resolve() in invocation.parents
+        return None
+    invocation = deploy.invocation_state_root(project_root, deployment_root=deployment_root)
+    if invocation == deployment_root or invocation.resolve().is_relative_to(deployment_root.resolve()):
+        return env
+    return None
+
+
+def deployment_present(project_root: Path, *, env: dict[str, str] | None = None) -> bool:
+    return active_deployment_env(project_root, env=env) is not None
 
 
 def _compose_probe(project_root: Path, *args: str) -> str | None:
@@ -241,7 +249,7 @@ def _codebase_memory_summary(state_root: Path) -> dict[str, Any]:
     return {"state_present": state_present, "receipt_count": count}
 
 
-def host_status_snapshot(project_root: Path) -> dict[str, Any]:
+def host_status_snapshot(project_root: Path, *, env: dict[str, str] | None = None) -> dict[str, Any]:
     """Layered host view: host environment, container runtime, components.
 
     The three layers are kept separate so a missing host binary is never
@@ -251,7 +259,8 @@ def host_status_snapshot(project_root: Path) -> dict[str, Any]:
     from mcp_lab import deploy
     from mcp_lab.diagnostics import host_snapshot
 
-    env = deploy.read_env(project_root)
+    if env is None:
+        env = deploy.read_env(project_root)
     state_root = deploy.state_root_from_env(project_root, env=env)
     # Match the operator PATH used by deploy.compose, not the isolated MCP adapter.
     host = host_snapshot(docker_path=None)
