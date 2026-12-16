@@ -1,0 +1,36 @@
+{
+  "description": "Use the Bead ID and workspace_id for native status, dependencies and the linked run's handoff.\nA verified run is not a new task. Check handoff.stage and handoff.tool on the same Bead.\nRead a run ID for execution evidence. Page task text without renewing the lease.",
+  "inputSchema": {
+    "properties": {
+      "target": {
+        "type": "string"
+      },
+      "workspace_id": {
+        "type": "string"
+      },
+      "text_field": {
+        "type": "string"
+      },
+      "text_offset": {
+        "type": "integer"
+      },
+      "text_limit": {
+        "type": "integer"
+      },
+      "session_token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "target"
+    ],
+    "type": "object",
+    "title": "dev_contextArguments"
+  },
+  "name": "dev_context",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_contextDictOutput"
+  }
+}

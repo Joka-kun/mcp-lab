@@ -1,0 +1,25 @@
+{
+  "name": "dev_tasks",
+  "description": "List native Beads readiness. Check the original issue with dev_context before starting or resuming.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "workspace_id"
+    ],
+    "type": "object",
+    "title": "dev_tasksArguments"
+  },
+  "outputSchema": {
+    "items": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "type": "array",
+    "title": "dev_tasksListOutput"
+  }
+}

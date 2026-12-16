@@ -1,0 +1,63 @@
+{
+  "description": "Record a Draft PR created through ChatGPT's connected GitHub integration.",
+  "inputSchema": {
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "attempt_id": {
+        "type": "string"
+      },
+      "repository": {
+        "type": "string"
+      },
+      "base": {
+        "type": "string"
+      },
+      "base_commit": {
+        "type": "string"
+      },
+      "branch": {
+        "type": "string"
+      },
+      "commit_sha": {
+        "type": "string"
+      },
+      "tree_sha": {
+        "type": "string"
+      },
+      "pull_request_url": {
+        "type": "string"
+      },
+      "draft": {
+        "type": "boolean"
+      },
+      "confirmed": {
+        "type": "boolean"
+      },
+      "session_token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "attempt_id",
+      "repository",
+      "base",
+      "base_commit",
+      "branch",
+      "commit_sha",
+      "tree_sha",
+      "pull_request_url",
+      "draft"
+    ],
+    "type": "object",
+    "title": "dev_record_publicationArguments"
+  },
+  "name": "dev_record_publication",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_record_publicationDictOutput"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "description": "Start here after workspace_list. Read scoped Git, entry points, ready Beads work,\nunfinished runs, OpenSpec changes, graph status, profiles and next tools. Supply exact coverage_paths\nto check graph navigation for selected files. No provisioning or claiming.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "type": "string"
+      },
+      "coverage_paths": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array"
+      }
+    },
+    "required": [
+      "workspace_id"
+    ],
+    "type": "object",
+    "title": "dev_workspace_contextArguments"
+  },
+  "name": "dev_workspace_context",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_workspace_contextDictOutput"
+  }
+}

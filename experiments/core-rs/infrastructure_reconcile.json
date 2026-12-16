@@ -1,0 +1,34 @@
+{
+  "name": "infrastructure_reconcile",
+  "description": "Reconcile runs orphaned by a restart; never blindly replays destructive work.",
+  "inputSchema": {
+    "properties": {},
+    "title": "infrastructure_reconcileArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "$defs": {
+      "ReconciliationInfo": {
+        "properties": {
+          "plan_id": { "title": "Plan Id", "type": "string" },
+          "run_id": { "title": "Run Id", "type": "string" },
+          "attempt": { "title": "Attempt", "type": "integer" },
+          "operation_id": { "title": "Operation Id", "type": "string" },
+          "risk": { "title": "Risk", "type": "string" },
+          "effect_observed": { "type": ["boolean", "null"] },
+          "run_status": { "title": "Run Status", "type": "string" },
+          "plan_status": { "title": "Plan Status", "type": "string" }
+        },
+        "required": ["plan_id", "run_id", "attempt", "operation_id", "risk", "effect_observed", "run_status", "plan_status"],
+        "title": "ReconciliationInfo",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "result": { "items": { "$ref": "#/$defs/ReconciliationInfo" }, "title": "Result", "type": "array" }
+    },
+    "required": ["result"],
+    "title": "infrastructure_reconcileOutput",
+    "type": "object"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "infrastructure_execute",
+  "description": "Execute one confirmed plan through its registered provider adapter.",
+  "inputSchema": {
+    "properties": {
+      "plan_id": { "title": "Plan Id", "type": "string" }
+    },
+    "required": ["plan_id"],
+    "title": "infrastructure_executeArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "properties": {
+      "plan_id": { "title": "Plan Id", "type": "string" },
+      "run_id": { "type": ["string", "null"] },
+      "attempt": { "title": "Attempt", "type": "integer" },
+      "status": { "title": "Status", "type": "string" },
+      "reused": { "title": "Reused", "type": "boolean" },
+      "result": { "type": ["object", "null"] },
+      "error_code": { "type": ["string", "null"] }
+    },
+    "required": ["plan_id", "run_id", "attempt", "status", "reused", "result", "error_code"],
+    "title": "ExecutionInfo",
+    "type": "object"
+  }
+}

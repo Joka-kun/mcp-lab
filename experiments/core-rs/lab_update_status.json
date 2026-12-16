@@ -1,0 +1,14 @@
+{
+  "name": "lab_update_status",
+  "description": "Compare installed, committed local and GitHub main SHAs. Null means unavailable.",
+  "inputSchema": {
+    "properties": {},
+    "title": "lab_update_statusArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "additionalProperties": true,
+    "title": "lab_update_statusOutput",
+    "type": "object"
+  }
+}

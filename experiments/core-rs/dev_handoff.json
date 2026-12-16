@@ -1,0 +1,58 @@
+{
+  "description": "Checkpoint agent work. Save progress and next_step (1\u20132000 chars each) with expected_revision (initially 0).\nSave renews ownership and retains the previous draft if patch is omitted. Read paged base64 with\npage_offset and expected_payload_sha256. Release with current revision and confirmed=true on a planned stop.",
+  "inputSchema": {
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "attempt_id": {
+        "type": "string"
+      },
+      "action": {
+        "enum": [
+          "save",
+          "read",
+          "release"
+        ],
+        "type": "string"
+      },
+      "session_token": {
+        "type": "string"
+      },
+      "progress": {
+        "type": "string"
+      },
+      "next_step": {
+        "type": "string"
+      },
+      "patch": {
+        "type": "string"
+      },
+      "expected_revision": {
+        "type": "integer"
+      },
+      "confirmed": {
+        "type": "boolean"
+      },
+      "page_offset": {
+        "type": "integer"
+      },
+      "expected_payload_sha256": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "attempt_id",
+      "action"
+    ],
+    "type": "object",
+    "title": "dev_handoffArguments"
+  },
+  "name": "dev_handoff",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_handoffDictOutput"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "host_targets",
+  "description": "List enrolled names, or inspect a specific device's OS, hostname, user and home.",
+  "inputSchema": {
+    "properties": {
+      "target": { "type": ["string", "null"] }
+    },
+    "title": "host_targetsArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "type": "object",
+    "title": "host_targetsOutput"
+  }
+}

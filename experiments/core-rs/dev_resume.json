@@ -1,0 +1,28 @@
+{
+  "description": "Retry the saved candidate or recover an interrupted run with the current attempt token.\nThis can immediately queue verification. For a changed patch, call dev_submit_patch\ndirectly instead of resuming first. Inspect dev_results while verification runs.",
+  "inputSchema": {
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "attempt_id": {
+        "type": "string"
+      },
+      "session_token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "attempt_id"
+    ],
+    "type": "object",
+    "title": "dev_resumeArguments"
+  },
+  "name": "dev_resume",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_resumeDictOutput"
+  }
+}

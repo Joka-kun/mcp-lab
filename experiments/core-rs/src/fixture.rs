@@ -427,6 +427,9 @@ impl Directory {
         )?))
     }
 
+    pub(super) fn from_fd(fd: OwnedFd) -> Self {
+        Self(fd)
+    }
     pub(super) fn entry_fd(&self, name: &str) -> Result<OwnedFd, Failure> {
         Ok(openat(
             &self.0,

@@ -1,0 +1,33 @@
+{
+  "description": "Preview a candidate. With combine_with, combine 2\u20138 approved runs at current HEAD.\nThe paged integration patch requires a new claim, submission, verification and review.",
+  "inputSchema": {
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "page_offset": {
+        "type": "integer"
+      },
+      "expected_payload_sha256": {
+        "type": "string"
+      },
+      "combine_with": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "run_id"
+    ],
+    "type": "object",
+    "title": "dev_publish_previewArguments"
+  },
+  "name": "dev_publish_preview",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_publish_previewDictOutput"
+  }
+}

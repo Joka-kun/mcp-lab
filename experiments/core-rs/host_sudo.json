@@ -1,0 +1,25 @@
+{
+  "name": "host_sudo",
+  "description": "Ask the harness to approve one exact sudo command. System programs only, no passwords.",
+  "inputSchema": {
+    "properties": {
+      "target": { "title": "Target", "type": "string" },
+      "program": { "title": "Program", "type": "string" },
+      "args": { "items": { "type": "string" }, "title": "Args", "type": "array" },
+      "command": { "title": "Command", "type": "object" },
+      "consent": {
+        "properties": { "approved": { "type": "boolean" } },
+        "required": ["approved"],
+        "title": "Consent",
+        "type": "object"
+      }
+    },
+    "required": ["target", "program", "args", "command", "consent"],
+    "title": "host_sudoArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "type": "object",
+    "title": "host_sudoOutput"
+  }
+}

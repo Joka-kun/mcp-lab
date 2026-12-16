@@ -1,0 +1,17 @@
+{
+  "name": "host_add",
+  "description": "Add a Linux device by display name and trusted SSH alias or user@host. Never send credentials.",
+  "inputSchema": {
+    "properties": {
+      "target": { "title": "Target", "type": "string" },
+      "ssh": { "title": "Ssh", "type": "string" }
+    },
+    "required": ["target", "ssh"],
+    "title": "host_addArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "type": "object",
+    "title": "host_addOutput"
+  }
+}

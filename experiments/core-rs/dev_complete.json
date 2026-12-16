@@ -1,0 +1,28 @@
+{
+  "description": "Close the originating Beads task with the verified run receipt; the CAS close is guarded by the current ownership.",
+  "inputSchema": {
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "attempt_id": {
+        "type": "string"
+      },
+      "session_token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "attempt_id"
+    ],
+    "type": "object",
+    "title": "dev_completeArguments"
+  },
+  "name": "dev_complete",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_completeDictOutput"
+  }
+}

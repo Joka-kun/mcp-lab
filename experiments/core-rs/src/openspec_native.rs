@@ -357,7 +357,7 @@ fn system_library(name: &str) -> Result<std::path::PathBuf, ReadError> {
     .ok_or(ReadError::Start)
 }
 
-enum SandboxRoot {
+pub(super) enum SandboxRoot {
     Selected(Selected),
     Scaffold(PathBuf),
 }
@@ -371,7 +371,11 @@ fn disposable_root(fixture: &Fixture<'_>) -> Result<PathBuf, ReadError> {
     Ok(fixture.path().join(leaf))
 }
 
-fn run(fixture: &Fixture<'_>, root: SandboxRoot, words: &[String]) -> Result<Output, ReadError> {
+pub(super) fn run(
+    fixture: &Fixture<'_>,
+    root: SandboxRoot,
+    words: &[String],
+) -> Result<Output, ReadError> {
     if let SandboxRoot::Selected(selected) = &root {
         selected.check_native_layout()?;
     }

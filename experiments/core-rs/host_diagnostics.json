@@ -1,0 +1,13 @@
+{
+  "name": "host_diagnostics",
+  "description": "Return bounded, read-only host and network facts for the current runtime namespace.",
+  "inputSchema": {
+    "properties": {},
+    "title": "host_diagnosticsArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "type": "object",
+    "title": "host_diagnosticsOutput"
+  }
+}

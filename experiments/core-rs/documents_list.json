@@ -1,0 +1,27 @@
+{
+  "name": "documents_list",
+  "description": "List bounded metadata for direct children of an explicitly configured document collection.",
+  "inputSchema": {
+    "properties": {
+      "collection_id": {
+        "title": "Collection Id",
+        "type": "string"
+      },
+      "path": {
+        "default": "",
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "required": [
+      "collection_id"
+    ],
+    "title": "documents_listArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "additionalProperties": true,
+    "title": "documents_listDictOutput",
+    "type": "object"
+  }
+}

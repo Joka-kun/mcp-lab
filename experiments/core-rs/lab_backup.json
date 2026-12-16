@@ -1,0 +1,70 @@
+{
+  "name": "lab_backup",
+  "description": "Create, list, verify or restore an MCP Lab state backup.\n\ncreate snapshots the active state root; list enumerates backups newest\nfirst; verify checks one backup or the newest; restore replaces the\nstate root from a backup ID or absolute path. create and restore are\nwrite operations and are refused on restricted connections. Verify the\nselected reference first. Restore requires explicit consent (confirmed=true).",
+  "inputSchema": {
+    "properties": {
+      "action": {
+        "title": "Action",
+        "type": "string"
+      },
+      "reference": {
+        "anyOf": [{ "type": "string" }, { "type": "null" }],
+        "default": null,
+        "title": "Reference"
+      },
+      "confirmed": {
+        "default": false,
+        "title": "Confirmed",
+        "type": "boolean"
+      }
+    },
+    "required": ["action"],
+    "title": "lab_backupArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "anyOf": [
+      {
+        "properties": {
+          "backups": {
+            "items": {
+              "properties": {
+                "id": { "title": "Id", "type": "string" },
+                "path": { "title": "Path", "type": "string" },
+                "created_at": { "anyOf": [{ "type": "string" }, { "type": "null" }], "title": "Created At" },
+                "state_dir": { "anyOf": [{ "type": "string" }, { "type": "null" }], "title": "State Dir" },
+                "beads_stores": { "title": "Beads Stores", "type": "integer" },
+                "file_count": { "title": "File Count", "type": "integer" },
+                "beads_export_skipped": { "title": "Beads Export Skipped", "type": "integer" }
+              },
+              "required": ["id", "path", "created_at", "state_dir", "beads_stores", "file_count", "beads_export_skipped"],
+              "title": "BackupInfo",
+              "type": "object"
+            },
+            "title": "Backups",
+            "type": "array"
+          }
+        },
+        "required": ["backups"],
+        "title": "LabBackupListOutput",
+        "type": "object"
+      },
+      {
+        "properties": {
+          "id": { "title": "Id", "type": "string" },
+          "path": { "title": "Path", "type": "string" }
+        },
+        "required": ["id", "path"],
+        "title": "LabBackupRefOutput",
+        "type": "object"
+      },
+      {
+        "additionalProperties": true,
+        "title": "LabBackupManifestOutput",
+        "type": "object"
+      }
+    ],
+    "title": "lab_backupOutput",
+    "type": "object"
+  }
+}

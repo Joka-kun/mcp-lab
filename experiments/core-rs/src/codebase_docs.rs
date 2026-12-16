@@ -1,0 +1,1699 @@
+#![allow(
+    dead_code,
+    unused_imports,
+    unused_mut,
+    clippy::unreachable,
+    unreachable_patterns,
+    clippy::all
+)]
+//! Rust port of the Codebase Memory and document-collection MCP tools from
+//! `src/mcp_lab/server.py`. Argument validation mirrors FastMCP; domain checks
+//! mirror `mcp_lab.codebase` and `mcp_lab.documents`. Native work reuses the
+//! shared bounded process runner and the private fixture boundary.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env,
+    io::Read,
+    io::Write,
+    os::unix::io::OwnedFd,
+    path::{Component, Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+use regex_lite::Regex;
+use rustix::{
+    fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, openat, statat},
+    io::Errno,
+    process::getuid,
+};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    Failure, Payload,
+    fixture::{Fixture, check_workspace_id},
+    native_process,
+    project_catalog::registered_git,
+};
+
+/// Fixed domain error for every codebase/documents tool failure.
+#[derive(Debug)]
+pub(super) struct CodebaseDocsError(pub String);
+
+impl std::fmt::Display for CodebaseDocsError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CodebaseDocsError {}
+
+fn fail(message: impl Into<String>) -> Failure {
+    CodebaseDocsError(message.into()).into()
+}
+
+// ---------------------------------------------------------------------------
+// Argument parsing (mirrors FastMCP signatures and Python domain checks).
+// ---------------------------------------------------------------------------
+
+fn string_arg(args: &mut Map<String, Value>, key: &str, required: bool) -> Result<String, Failure> {
+    match args.remove(key) {
+        None | Some(Value::Null) if !required => Ok(String::new()),
+        None | Some(Value::Null) => Err(fail(format!("{key}: Field required"))),
+        Some(Value::String(value)) => Ok(value),
+        _ => Err(fail(format!("{key}: Input should be a valid string"))),
+    }
+}
+
+fn optional_string_list(
+    args: &mut Map<String, Value>,
+    key: &str,
+) -> Result<Option<Vec<String>>, Failure> {
+    match args.remove(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => items
+            .into_iter()
+            .map(|item| match item {
+                Value::String(value) => Ok(value),
+                _ => Err(fail(format!("{key}: Input should be a valid list"))),
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
+        _ => Err(fail(format!("{key}: Input should be a valid list"))),
+    }
+}
+
+fn required_string_list(args: &mut Map<String, Value>, key: &str) -> Result<Vec<String>, Failure> {
+    match args.remove(key) {
+        Some(Value::Array(items)) if !items.is_empty() => items
+            .into_iter()
+            .map(|item| match item {
+                Value::String(value) => Ok(value),
+                _ => Err(fail(format!("{key}: Input should be a valid list"))),
+            })
+            .collect(),
+        Some(Value::Array(_)) => Err(fail(format!(
+            "{key}: at least one coverage path is required"
+        ))),
+        Some(_) | None => Err(fail(format!("{key}: Field required"))),
+    }
+}
+
+fn int_arg(
+    args: &mut Map<String, Value>,
+    key: &str,
+    default: i64,
+    min: i64,
+    max: i64,
+) -> Result<i64, Failure> {
+    match args.remove(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Number(value)) if value.is_i64() || value.is_u64() => {
+            let value = value.as_i64().unwrap_or(i64::MAX);
+            if (min..=max).contains(&value) {
+                Ok(value)
+            } else {
+                Err(fail(format!(
+                    "{key}: expected an integer from {min} to {max}"
+                )))
+            }
+        }
+        _ => Err(fail(format!("{key}: Input should be a valid integer"))),
+    }
+}
+
+fn bool_arg(args: &mut Map<String, Value>, key: &str, default: bool) -> Result<bool, Failure> {
+    match args.remove(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Bool(value)) => Ok(value),
+        _ => Err(fail(format!("{key}: Input should be a valid boolean"))),
+    }
+}
+
+fn enum_arg(
+    args: &mut Map<String, Value>,
+    key: &str,
+    default: &str,
+    allowed: &[&str],
+) -> Result<String, Failure> {
+    match args.remove(key) {
+        None | Some(Value::Null) => Ok(default.to_owned()),
+        Some(Value::String(value)) if allowed.contains(&value.as_str()) => Ok(value),
+        Some(_) | None => Err(fail(format!("{key}: expected {}", allowed.join(", ")))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Document collections (port of mcp_lab.documents).
+// ---------------------------------------------------------------------------
+
+const DOC_ENV: &str = "MCP_LAB_DOCUMENT_COLLECTIONS_JSON";
+const DOC_BASE: &str = "MCP_LAB_DOCUMENT_COLLECTIONS_BASE";
+const DOC_MAX_CONFIG: usize = 16 * 1024;
+const DOC_MAX_FILE: i64 = 256 * 1024;
+const DOC_MAX_PATH: usize = 1024;
+const DOC_MAX_PARTS: usize = 32;
+
+static DOC_ID: once_like::Regex = once_like::Regex::new(r"^[a-z][a-z0-9_-]{0,31}$");
+static DOC_SENSITIVE: once_like::Regex = once_like::Regex::new(
+    r"(?:^|[._-])(?:secrets?|credentials?|passwords?|tokens?|api[_-]?key|private[_-]?key|id_rsa|id_ed25519|kubeconfig)(?:[._-]|$)",
+);
+
+const DOC_SUFFIXES: &[&str] = &[
+    ".md",
+    ".markdown",
+    ".txt",
+    ".rst",
+    ".org",
+    ".csv",
+    ".tsv",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".xml",
+    ".html",
+    ".htm",
+    ".log",
+    ".toml",
+    ".ini",
+    ".conf",
+];
+const DOC_BLOCKED: &[&str] = &[
+    ".git",
+    ".beads",
+    ".state",
+    ".mcp-lab",
+    ".ssh",
+    ".aws",
+    ".azure",
+    ".kube",
+    "secrets",
+    "credentials",
+    "node_modules",
+];
+const DOC_SECRET: &[&str] = &[
+    ".env",
+    ".envrc",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    ".git-credentials",
+    "credentials.json",
+    "secrets.json",
+    "id_rsa",
+    "id_ed25519",
+    "known_hosts",
+];
+const DOC_SECRET_SUFFIX: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".kubeconfig", ".token"];
+
+/// Minimal lazily-compiled regex holder (regex-lite has no built-in OnceLock).
+mod once_like {
+    use std::sync::OnceLock;
+    pub struct Regex(&'static str, OnceLock<regex_lite::Regex>);
+    impl Regex {
+        pub const fn new(pattern: &'static str) -> Self {
+            Self(pattern, OnceLock::new())
+        }
+        pub fn is_match(&self, value: &str) -> bool {
+            self.1
+                .get_or_init(|| regex_lite::Regex::new(self.0).expect("static regex"))
+                .is_match(value)
+        }
+    }
+}
+
+fn doc_root(raw: &str) -> Result<PathBuf, Failure> {
+    if raw.is_empty() || raw.len() > 1024 || raw.contains('\0') || !Path::new(raw).is_absolute() {
+        return Err(fail("collection roots must be explicit absolute paths"));
+    }
+    let path = Path::new(raw);
+    let canonical = path.to_str() == Some(raw)
+        && path.components().count() >= 3
+        && path != Path::new("/home/admin")
+        && !path.components().any(|c| c == Component::ParentDir);
+    if !canonical {
+        return Err(fail("collection root is too broad or non-canonical"));
+    }
+    let stat = statat_at(path).map_err(|_| fail("collection root is unavailable"))?;
+    if !matches!(FileType::from_raw_mode(stat.st_mode), FileType::Directory) {
+        return Err(fail(
+            "collection root must be a real directory without symlink components",
+        ));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn statat_at(path: &Path) -> Result<Stat, Errno> {
+    // Resolve the parent by descriptor and stat the final component no-follow.
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    let name = path.file_name().ok_or(Errno::NOENT)?;
+    let dir = openat_parent(parent)?;
+    statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)
+}
+
+fn openat_parent(path: &Path) -> Result<OwnedFd, Errno> {
+    let mut fd = openat(
+        rustix::fs::CWD,
+        "",
+        OFlags::RDONLY
+            .union(OFlags::DIRECTORY)
+            .union(OFlags::NOFOLLOW),
+        Mode::empty(),
+    )?;
+    for part in path.components().skip(1) {
+        let Component::Normal(part) = part else {
+            return Err(Errno::NOTDIR);
+        };
+        let child = openat(
+            &fd,
+            part,
+            OFlags::RDONLY
+                .union(OFlags::DIRECTORY)
+                .union(OFlags::NOFOLLOW),
+            Mode::empty(),
+        )?;
+        drop(fd);
+        fd = child;
+    }
+    Ok(fd)
+}
+
+fn doc_parts(value: &str, empty: bool) -> Result<Vec<String>, Failure> {
+    if value.len() > DOC_MAX_PATH {
+        return Err(fail("path must be a bounded relative path"));
+    }
+    if value.is_empty() && empty {
+        return Ok(Vec::new());
+    }
+    if value.is_empty() || value.starts_with('/') || value.contains('\\') || value.contains('\0') {
+        return Err(fail("path must stay inside the collection"));
+    }
+    let parts: Vec<&str> = value.split('/').collect();
+    if parts.len() > DOC_MAX_PARTS {
+        return Err(fail("path has too many components"));
+    }
+    for part in &parts {
+        let name = part.to_lowercase();
+        if part.is_empty()
+            || *part == "."
+            || *part == ".."
+            || part.starts_with('.')
+            || DOC_BLOCKED.contains(&name.as_str())
+            || DOC_SECRET.contains(&name.as_str())
+            || part.chars().any(|c| (c as u32) < 32)
+        {
+            return Err(fail(
+                "hidden, credential and metadata paths are not readable",
+            ));
+        }
+        if DOC_SECRET_SUFFIX.iter().any(|s| name.ends_with(s)) || DOC_SENSITIVE.is_match(&name) {
+            return Err(fail("credential and key files are not readable"));
+        }
+    }
+    Ok(parts.into_iter().map(str::to_owned).collect())
+}
+
+fn doc_configured() -> Result<BTreeMap<String, PathBuf>, Failure> {
+    let raw = env::var(DOC_ENV).unwrap_or_default();
+    if raw.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    if raw.len() > DOC_MAX_CONFIG {
+        return Err(fail(
+            "collection configuration must be a bounded JSON object",
+        ));
+    }
+    let values: Value = serde_json::from_str(&raw)
+        .map_err(|_| fail("collection configuration must be a bounded JSON object"))?;
+    let map = values
+        .as_object()
+        .ok_or_else(|| fail("collection configuration must be a bounded JSON object"))?;
+    if map.len() > 16 {
+        return Err(fail("at most 16 named collections are supported"));
+    }
+    let base = env::var(DOC_BASE)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|s| doc_root(&s))
+        .transpose()?;
+    let mut roots: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for (name, value) in map {
+        if !DOC_ID.is_match(name) {
+            return Err(fail("collection names must be lowercase identifiers"));
+        }
+        let path_str = value
+            .as_str()
+            .ok_or_else(|| fail("collection roots must be explicit absolute paths"))?;
+        let path = doc_root(path_str)?;
+        if let Some(base) = &base
+            && !path.starts_with(base)
+        {
+            return Err(fail("collection root is outside its configured base"));
+        }
+        for old in roots.values() {
+            if path == *old || path.starts_with(old) || old.starts_with(&path) {
+                return Err(fail("collection roots must not overlap"));
+            }
+        }
+        roots.insert(name.clone(), path);
+    }
+    Ok(roots)
+}
+
+fn doc_collection(name: &str) -> Result<PathBuf, Failure> {
+    if !DOC_ID.is_match(name) {
+        return Err(fail("invalid collection ID"));
+    }
+    doc_configured()?
+        .get(name)
+        .cloned()
+        .ok_or_else(|| fail("unknown or unconfigured collection"))
+}
+
+/// Open a directory by descriptor relative to the collection root, no-follow.
+fn doc_open_dir(root: &Path, parts: &[String]) -> Result<OwnedFd, Failure> {
+    let mut fd = openat(
+        rustix::fs::CWD,
+        "",
+        OFlags::RDONLY
+            .union(OFlags::DIRECTORY)
+            .union(OFlags::NOFOLLOW),
+        Mode::empty(),
+    )
+    .map_err(|_| fail("collection directory is unavailable or contains a symlink"))?;
+    let walk = root
+        .components()
+        .skip(1)
+        .chain(parts.iter().flat_map(|p| Path::new(p).components()));
+    for part in walk {
+        let Component::Normal(part) = part else {
+            drop(fd);
+            return Err(fail(
+                "collection directory is unavailable or contains a symlink",
+            ));
+        };
+        let child = openat(
+            &fd,
+            part,
+            OFlags::RDONLY
+                .union(OFlags::DIRECTORY)
+                .union(OFlags::NOFOLLOW),
+            Mode::empty(),
+        );
+        match child {
+            Ok(child) => {
+                drop(fd);
+                fd = child;
+            }
+            Err(_) => {
+                drop(fd);
+                return Err(fail(
+                    "collection directory is unavailable or contains a symlink",
+                ));
+            }
+        }
+    }
+    Ok(fd)
+}
+
+pub(super) fn documents_collections() -> Result<Payload, Failure> {
+    let collections: Vec<String> = doc_configured()?.keys().cloned().collect();
+    Payload::object(json!({ "collections": collections }))
+}
+
+pub(super) fn documents_list(collection_id: &str, path: &str) -> Result<Payload, Failure> {
+    let root = doc_collection(collection_id)?;
+    let parts = doc_parts(path, true)?;
+    let max_child_length = if parts.len() < DOC_MAX_PARTS {
+        DOC_MAX_PATH - path.len() - usize::from(!path.is_empty())
+    } else {
+        0
+    };
+    let fd = doc_open_dir(&root, &parts)?;
+    let mut entries: Vec<Value> = Vec::new();
+    let mut truncated = false;
+    let dir = rustix::fs::Dir::read_from(&fd);
+    let dir = match dir {
+        Ok(dir) => dir,
+        Err(_) => {
+            drop(fd);
+            return Err(fail("collection directory is unavailable"));
+        }
+    };
+    let mut scanned = 0;
+    for entry in dir {
+        if scanned >= 5000 || entries.len() >= 200 {
+            truncated = true;
+            break;
+        }
+        let Ok(entry) = entry else {
+            continue;
+        };
+        scanned += 1;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.len() > max_child_length {
+            continue;
+        }
+        if doc_parts(&name, false).is_err() {
+            continue;
+        }
+        let file_type = entry.file_type();
+        let allowed_suffix = DOC_SUFFIXES
+            .iter()
+            .any(|suffix| name.to_lowercase().ends_with(suffix));
+        let is_dir = matches!(file_type, rustix::fs::FileType::Directory);
+        if !allowed_suffix && !is_dir {
+            continue;
+        }
+        let stat = match rustix::fs::statat(&fd, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            Err(_) => {
+                drop(fd);
+                return Err(fail("collection changed while listing"));
+            }
+        };
+        if matches!(FileType::from_raw_mode(stat.st_mode), FileType::Directory) {
+            entries.push(json!({ "name": name, "kind": "directory" }));
+        } else if matches!(FileType::from_raw_mode(stat.st_mode), FileType::RegularFile)
+            && stat.st_nlink == 1
+            && allowed_suffix
+        {
+            entries.push(json!({
+                "name": name,
+                "kind": "file",
+                "size_bytes": stat.st_size,
+                "readable": stat.st_size <= DOC_MAX_FILE,
+            }));
+        }
+    }
+    drop(fd);
+    entries.sort_by(|a, b| {
+        let an = a["name"].as_str().unwrap_or("").to_lowercase();
+        let bn = b["name"].as_str().unwrap_or("").to_lowercase();
+        an.cmp(&bn)
+            .then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
+    });
+    Payload::object(json!({
+        "collection_id": collection_id,
+        "path": path,
+        "entries": entries,
+        "truncated": truncated,
+    }))
+}
+
+pub(super) fn documents_read(collection_id: &str, path: &str) -> Result<Payload, Failure> {
+    let root = doc_collection(collection_id)?;
+    let parts = doc_parts(path, false)?;
+    let name = parts
+        .last()
+        .ok_or_else(|| fail("only allowlisted UTF-8 text formats are readable"))?;
+    let suffix_ok = DOC_SUFFIXES
+        .iter()
+        .any(|suffix| name.to_lowercase().ends_with(suffix));
+    if !suffix_ok {
+        return Err(fail("only allowlisted UTF-8 text formats are readable"));
+    }
+    let parent_parts = &parts[..parts.len() - 1];
+    let parent = doc_open_dir(&root, parent_parts)?;
+    let fd = openat(
+        &parent,
+        name.as_bytes(),
+        OFlags::RDONLY
+            .union(OFlags::NOFOLLOW)
+            .union(OFlags::NONBLOCK),
+        Mode::empty(),
+    )
+    .map_err(|_| fail("document is unavailable, unsafe or unreadable"))?;
+    drop(parent);
+    let before = fstat(&fd).map_err(|_| fail("document is unavailable, unsafe or unreadable"))?;
+    if !matches!(
+        FileType::from_raw_mode(before.st_mode),
+        FileType::RegularFile
+    ) || before.st_nlink != 1
+    {
+        drop(fd);
+        return Err(fail("only regular single-link documents can be read"));
+    }
+    if before.st_size > DOC_MAX_FILE {
+        drop(fd);
+        return Err(fail("document exceeds the 256 KiB read limit"));
+    }
+    let mut data = Vec::with_capacity(before.st_size as usize);
+    let mut file = std::fs::File::from(OwnedFd::from(fd));
+    let read = file.take((DOC_MAX_FILE + 1) as u64).read_to_end(&mut data);
+    if read.is_err() || data.len() as i64 > DOC_MAX_FILE {
+        return Err(fail("document exceeds the 256 KiB read limit"));
+    }
+    if data.contains(&0) {
+        return Err(fail("binary documents are not readable as text"));
+    }
+    let content =
+        String::from_utf8(data.clone()).map_err(|_| fail("document is not valid UTF-8 text"))?;
+    let sha = Sha256::digest(&data);
+    Payload::object(json!({
+        "collection_id": collection_id,
+        "path": path,
+        "size_bytes": data.len(),
+        "sha256": hex(&sha),
+        "content": content,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Codebase Memory (port of mcp_lab.codebase).
+// ---------------------------------------------------------------------------
+
+const CBM_SCHEMA: i64 = 1;
+const CBM_MAX_RECEIPT: i64 = 64 * 1024;
+const CBM_MAX_OUTPUT: usize = 2 * 1024 * 1024;
+const CBM_MODES: &[&str] = &["fast", "moderate", "full"];
+const CBM_TIMEOUT: Duration = Duration::from_secs(90);
+const CBM_INDEX_TIMEOUT: Duration = Duration::from_secs(900);
+
+static CBM_SHA256: once_like::Regex = once_like::Regex::new(r"^[0-9a-f]{64}$");
+static CBM_GIT_SHA: once_like::Regex = once_like::Regex::new(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$");
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {
+    let mut command = Command::new("git");
+    command
+        .arg("-c")
+        .arg("core.fsmonitor=false")
+        .args(["rev-parse", "--show-toplevel", "HEAD"])
+        .current_dir(workspace)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C");
+    let identity =
+        native_process::bounded(&mut command, &[], Duration::from_secs(10), CBM_MAX_OUTPUT)
+            .map_err(|_| fail("Git repository identity failed"))?;
+    let lines: Vec<&str> = identity
+        .stdout
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    if lines.len() != 2 {
+        return Err(fail("Git returned an invalid repository identity"));
+    }
+    let top = Path::new(lines[0]);
+    if top != workspace {
+        return Err(fail(
+            "select the Git repository root, not a nested directory",
+        ));
+    }
+    let head = lines[1];
+    if !CBM_GIT_SHA.is_match(head) {
+        return Err(fail("Git returned an invalid HEAD revision"));
+    }
+    let mut status_cmd = Command::new("git");
+    status_cmd
+        .arg("-c")
+        .arg("core.fsmonitor=false")
+        .args(["status", "--porcelain=v1", "--untracked-files=normal"])
+        .current_dir(workspace)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C");
+    let status = native_process::bounded(
+        &mut status_cmd,
+        &[],
+        Duration::from_secs(20),
+        CBM_MAX_OUTPUT,
+    )
+    .map_err(|_| fail("Git working tree failed"))?;
+    let clean = status.stdout.trim().is_empty();
+    let status_sha = hex(&Sha256::digest(status.stdout.as_bytes()));
+    Ok(json!({
+        "head_sha": head,
+        "clean": clean,
+        "status_sha256": status_sha,
+        "status_preview": status.stdout.chars().take(2000).collect::<String>(),
+    }))
+}
+
+fn project_id_for(workspace: &Path) -> String {
+    let digest = Sha256::digest(workspace.to_string_lossy().as_bytes());
+    format!("mcp-lab-{}", &hex(&digest)[..16])
+}
+
+fn cbm_state(product: &Path, workspace: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let state = product.join(".state").join("codebase-memory");
+    let receipts = state.join("receipts");
+    let project_id = project_id_for(workspace);
+    (
+        state,
+        receipts.join(format!("{project_id}.json")),
+        receipts.join(format!("{project_id}.lock")),
+    )
+}
+
+fn validate_receipt(data: &Value) -> Result<(), Failure> {
+    let required: &[&str] = &[
+        "schema_version",
+        "project_id",
+        "canonical_root",
+        "git_head_sha",
+        "working_tree_clean",
+        "working_tree_status_sha256",
+        "codebase_memory_version",
+        "codebase_memory_artifact_sha256",
+        "codebase_memory_binary_sha256",
+        "index_mode",
+        "indexed_at",
+        "coverage",
+    ];
+    let map = data
+        .as_object()
+        .ok_or_else(|| fail("Codebase Memory receipt fields do not match schema version 1"))?;
+    if map.len() != required.len() || !required.iter().all(|k| map.contains_key(*k)) {
+        return Err(fail(
+            "Codebase Memory receipt fields do not match schema version 1",
+        ));
+    }
+    if map["schema_version"].as_i64() != Some(CBM_SCHEMA) {
+        return Err(fail("Codebase Memory receipt has an unsupported schema"));
+    }
+    let project_id = map["project_id"]
+        .as_str()
+        .ok_or_else(|| fail("Codebase Memory receipt has an invalid project identity"))?;
+    if !Regex::new(r"^mcp-lab-[0-9a-f]{16}$")
+        .unwrap()
+        .is_match(project_id)
+    {
+        return Err(fail(
+            "Codebase Memory receipt has an invalid project identity",
+        ));
+    }
+    let root = map["canonical_root"]
+        .as_str()
+        .ok_or_else(|| fail("Codebase Memory receipt has an invalid canonical root"))?;
+    if !Path::new(root).is_absolute() {
+        return Err(fail(
+            "Codebase Memory receipt has an invalid canonical root",
+        ));
+    }
+    let head = map["git_head_sha"]
+        .as_str()
+        .ok_or_else(|| fail("Codebase Memory receipt has an invalid Git HEAD"))?;
+    if !CBM_GIT_SHA.is_match(head) {
+        return Err(fail("Codebase Memory receipt has an invalid Git HEAD"));
+    }
+    if map["working_tree_clean"].as_bool() != Some(true) {
+        return Err(fail(
+            "Codebase Memory receipt does not describe a clean working tree",
+        ));
+    }
+    let empty_sha = hex(&Sha256::digest([]));
+    if map["working_tree_status_sha256"].as_str() != Some(empty_sha.as_str()) {
+        return Err(fail(
+            "clean Codebase Memory receipt has an invalid working-tree digest",
+        ));
+    }
+    for key in [
+        "codebase_memory_artifact_sha256",
+        "codebase_memory_binary_sha256",
+    ] {
+        let value = map[key]
+            .as_str()
+            .ok_or_else(|| fail(format!("Codebase Memory receipt has an invalid {key}")))?;
+        if !CBM_SHA256.is_match(value) {
+            return Err(fail(format!(
+                "Codebase Memory receipt has an invalid {key}"
+            )));
+        }
+    }
+    let version = map["codebase_memory_version"]
+        .as_str()
+        .ok_or_else(|| fail("Codebase Memory receipt has an invalid component version"))?;
+    if version.is_empty() || version.len() > 64 {
+        return Err(fail(
+            "Codebase Memory receipt has an invalid component version",
+        ));
+    }
+    let mode = map["index_mode"]
+        .as_str()
+        .ok_or_else(|| fail("Codebase Memory receipt has an invalid index mode"))?;
+    if !CBM_MODES.contains(&mode) {
+        return Err(fail("Codebase Memory receipt has an invalid index mode"));
+    }
+    let indexed_at = map["indexed_at"]
+        .as_str()
+        .ok_or_else(|| fail("Codebase Memory receipt has an invalid index timestamp"))?;
+    if !indexed_at.ends_with('Z') && !indexed_at.contains('+') {
+        return Err(fail(
+            "Codebase Memory receipt timestamp must include a timezone",
+        ));
+    }
+    let coverage = map["coverage"]
+        .as_object()
+        .ok_or_else(|| fail("Codebase Memory receipt must contain verified coverage"))?;
+    if coverage.is_empty() {
+        return Err(fail(
+            "Codebase Memory receipt must contain verified coverage",
+        ));
+    }
+    for (path, result) in coverage {
+        if path.is_empty() || path.contains('\0') || path.contains('\\') || path.starts_with('-') {
+            return Err(fail(
+                "Codebase Memory receipt contains unsafe or unverified coverage",
+            ));
+        }
+        if result.as_str() != Some("metadata_match") {
+            return Err(fail(
+                "Codebase Memory receipt contains unsafe or unverified coverage",
+            ));
+        }
+        let relative = Path::new(path);
+        if relative.is_absolute()
+            || relative.components().any(|c| c == Component::ParentDir)
+            || relative.to_string_lossy().into_owned() != *path
+        {
+            return Err(fail(
+                "Codebase Memory receipt contains unsafe coverage path",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_receipt(path: &Path) -> Result<Option<Value>, Failure> {
+    let stat = match statat_at(path) {
+        Ok(stat) => stat,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(_) => {
+            return Err(fail(
+                "Codebase Memory receipt cannot be safely opened (symlink or permission error)",
+            ));
+        }
+    };
+    if !matches!(FileType::from_raw_mode(stat.st_mode), FileType::RegularFile) {
+        return Err(fail("Codebase Memory receipt is not a regular file"));
+    }
+    if stat.st_uid != getuid().as_raw() {
+        return Err(fail(
+            "Codebase Memory receipt is not owned by the current user",
+        ));
+    }
+    if stat.st_mode & 0o777 != 0o600 {
+        return Err(fail(
+            "Codebase Memory receipt must have exact owner-only mode 0600",
+        ));
+    }
+    if stat.st_size > CBM_MAX_RECEIPT {
+        return Err(fail("Codebase Memory receipt exceeds its size limit"));
+    }
+    let fd =
+        openat_at(path).map_err(|_| fail("Codebase Memory receipt cannot be safely opened"))?;
+    let mut data = Vec::with_capacity(stat.st_size as usize);
+    let mut file = std::fs::File::from(fd);
+    file.read_to_end(&mut data)
+        .map_err(|_| fail("Codebase Memory receipt cannot be safely read"))?;
+    if data.len() as i64 > CBM_MAX_RECEIPT {
+        return Err(fail("Codebase Memory receipt exceeds its size limit"));
+    }
+    let value: Value = serde_json::from_slice(&data)
+        .map_err(|_| fail("Codebase Memory receipt is malformed UTF-8 JSON"))?;
+    validate_receipt(&value)?;
+    Ok(Some(value))
+}
+
+fn openat_at(path: &Path) -> Result<OwnedFd, Errno> {
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    let name = path.file_name().ok_or(Errno::NOENT)?;
+    let dir = openat_parent(parent)?;
+    openat(
+        &dir,
+        name,
+        OFlags::RDONLY
+            .union(OFlags::NOFOLLOW)
+            .union(OFlags::NONBLOCK),
+        Mode::empty(),
+    )
+}
+
+fn coverage_path(workspace: &Path, value: &str) -> Result<String, Failure> {
+    if value.trim().is_empty() || value.contains('\0') || value.contains('\\') {
+        return Err(fail("coverage paths must be repository-relative"));
+    }
+    let relative = Path::new(value);
+    if relative.is_absolute()
+        || relative.components().any(|c| c == Component::ParentDir)
+        || value.starts_with('-')
+    {
+        return Err(fail(format!("unsafe coverage path: {value}")));
+    }
+    let mut current = workspace.to_path_buf();
+    for part in relative.components() {
+        let Component::Normal(part) = part else {
+            return Err(fail(format!("unsafe coverage path: {value}")));
+        };
+        current.push(part);
+        if current
+            .symlink_metadata()
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(fail(format!("coverage path crosses a symlink: {value}")));
+        }
+    }
+    if !current.exists() {
+        return Err(fail(format!(
+            "coverage path does not exist or cannot resolve safely: {value}"
+        )));
+    }
+    Ok(relative.to_string_lossy().into_owned().to_owned())
+}
+
+fn dedup_coverage(paths: Vec<String>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    paths
+        .into_iter()
+        .filter(|p| seen.insert(p.clone()))
+        .collect()
+}
+
+fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String), Failure> {
+    let manifest = product.join("versions").join("components.lock.json");
+    let manifest: Value = std::fs::read_to_string(&manifest)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .ok_or_else(|| {
+            fail("Codebase Memory is not installed; run mcp-lab components install codebase-memory")
+        })?;
+    let components = manifest["components"]
+        .as_array()
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    let component = components
+        .iter()
+        .find(|c| c["id"].as_str() == Some("codebase-memory"))
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    let version = component["version"]
+        .as_str()
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    let arch = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "linux/amd64",
+        ("linux", "aarch64") => "linux/arm64",
+        _ => return Err(fail("unsupported host platform")),
+    };
+    let artifacts = component["artifacts"]
+        .as_object()
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    let artifact = artifacts
+        .get(arch)
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    let artifact_sha = artifact["sha256"]
+        .as_str()
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    let target = product
+        .join(".state")
+        .join("components")
+        .join("codebase-memory")
+        .join(version)
+        .join(arch.replace('/', "_"));
+    let binary = target.join("bin").join("codebase-memory-mcp");
+    let receipt = target.join("install.json");
+    let receipt: Value = std::fs::read_to_string(&receipt)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    let expected = json!({
+        "schema_version": 2,
+        "component_id": "codebase-memory",
+        "version": version,
+        "platform": arch,
+        "artifact_sha256": artifact_sha,
+        "binary_path": "bin/codebase-memory-mcp",
+    });
+    let obj = receipt
+        .as_object()
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    for (k, v) in expected.as_object().unwrap() {
+        if obj.get(k) != Some(v) {
+            return Err(fail("Codebase Memory is not installed"));
+        }
+    }
+    let binary_sha = receipt["binary_sha256"]
+        .as_str()
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    if !CBM_SHA256.is_match(binary_sha) {
+        return Err(fail("Codebase Memory is not installed"));
+    }
+    let binary_data = std::fs::read(&binary)
+        .ok()
+        .filter(|d| !d.is_empty() && d.len() <= 512 * 1024 * 1024)
+        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    if hex(&Sha256::digest(&binary_data)) != binary_sha {
+        return Err(fail("Codebase Memory is not installed"));
+    }
+    Ok((
+        binary,
+        version.to_owned(),
+        artifact_sha.to_owned(),
+        binary_sha.to_owned(),
+    ))
+}
+
+fn cbm_run(
+    binary: &Path,
+    workspace: &Path,
+    tool: &str,
+    arguments: Value,
+    timeout: Duration,
+) -> Result<Value, Failure> {
+    let profile = match tool {
+        "index_repository" => "all",
+        "index_status" | "check_index_coverage" | "search_graph" | "trace_path" => "scout",
+        _ => {
+            return Err(fail(format!(
+                "unsupported Codebase Memory operation: {tool}"
+            )));
+        }
+    };
+    let mut command = Command::new(binary);
+    command
+        .arg(format!("--tool-profile={profile}"))
+        .args(["cli", "--quiet", "--json", tool])
+        .arg(serde_json::to_string(&arguments).unwrap())
+        .current_dir(workspace)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    let output = native_process::bounded(&mut command, &[], timeout, CBM_MAX_OUTPUT)
+        .map_err(|_| fail(format!("Codebase Memory {tool} failed")))?;
+    if output.returncode != 0 {
+        return Err(fail(format!(
+            "Codebase Memory {tool} failed (exit {})",
+            output.returncode
+        )));
+    }
+    serde_json::from_str(&output.stdout)
+        .map_err(|_| fail(format!("Codebase Memory {tool} returned invalid JSON")))
+}
+
+fn validate_coverage_response(paths: &[String], raw: &Value) -> Result<(), Failure> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    if paths.len() > 128 {
+        return Err(fail(
+            "at most 128 exact coverage paths can be checked in one request",
+        ));
+    }
+    let requested: BTreeSet<&String> = paths.iter().collect();
+    if requested.len() != paths.len() {
+        return Err(fail(
+            "requested Codebase Memory coverage paths must be unique",
+        ));
+    }
+    if raw["paths"].as_array().is_none() {
+        return Err(fail(
+            "Codebase Memory coverage response has no path results",
+        ));
+    }
+    let metadata = &raw["metadata"];
+    if metadata["generation_matches"].as_bool() != Some(true)
+        || metadata["hash_records_complete"].as_bool() != Some(true)
+        || raw["path_total"].as_i64() != Some(paths.len() as i64)
+        || raw["path_returned"].as_i64() != Some(paths.len() as i64)
+        || raw["path_has_more"].as_bool() != Some(false)
+    {
+        return Err(fail(
+            "Codebase Memory coverage metadata or exact path totals are incomplete or do not match the request",
+        ));
+    }
+    let rows = raw["paths"].as_array().unwrap();
+    if rows.len() != paths.len() {
+        return Err(fail(
+            "Codebase Memory coverage must return exactly one row per requested path",
+        ));
+    }
+    for item in rows {
+        let path = item["path"]
+            .as_str()
+            .ok_or_else(|| fail("Codebase Memory coverage contains a malformed path row"))?;
+        if !requested.contains(&path.to_owned()) {
+            return Err(fail(format!(
+                "Codebase Memory coverage returned an unrequested path: {path}"
+            )));
+        }
+        if item["requested_path"].as_str() != Some(path) {
+            return Err(fail(format!(
+                "Codebase Memory coverage request/path mismatch for {path}"
+            )));
+        }
+        if item["freshness"].as_str() != Some("metadata_match")
+            || item["status"].as_str() != Some("no_recorded_issue")
+        {
+            return Err(fail(format!(
+                "Codebase Memory coverage is not fresh and complete for {path}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn coverage_status_map(
+    binary: &Path,
+    workspace: &Path,
+    project_id: &str,
+    paths: &[String],
+) -> Result<(), Failure> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    if paths.len() > 128 {
+        return Err(fail(
+            "at most 128 exact coverage paths can be checked in one request",
+        ));
+    }
+    if BTreeSet::<&String>::from_iter(paths.iter()).len() != paths.len() {
+        return Err(fail(
+            "requested Codebase Memory coverage paths must be unique",
+        ));
+    }
+    let raw = cbm_run(
+        binary,
+        workspace,
+        "check_index_coverage",
+        json!({
+            "project": project_id,
+            "paths": paths,
+            "path_limit": paths.len(),
+            "format": "json",
+        }),
+        CBM_TIMEOUT,
+    )?;
+    validate_coverage_response(paths, &raw)
+}
+
+fn index_status_resolved(
+    product: &Path,
+    workspace: &Path,
+    coverage_paths: &[String],
+) -> Result<(Value, Option<PathBuf>), Failure> {
+    let receipt_path = cbm_state(product, workspace).1;
+    let receipt = read_receipt(&receipt_path)?;
+    let receipt = match receipt {
+        None => {
+            return Ok((
+                json!({ "status": "missing", "fresh": false, "reasons": ["no_index_receipt"] }),
+                None,
+            ));
+        }
+        Some(receipt) => receipt,
+    };
+    let mut reasons: Vec<String> = Vec::new();
+    let installed = installed_binary(product).ok();
+    let (binary, version, artifact_sha, binary_sha) = match installed {
+        Some(t) => t,
+        None => {
+            reasons.push("component_unavailable".to_owned());
+            (PathBuf::new(), String::new(), String::new(), String::new())
+        }
+    };
+    let project_id = project_id_for(workspace);
+    if receipt["canonical_root"].as_str() != Some(workspace.to_string_lossy().as_ref()) {
+        reasons.push("workspace_root_mismatch".to_owned());
+    }
+    if receipt["project_id"].as_str() != Some(project_id.as_str()) {
+        reasons.push("project_id_mismatch".to_owned());
+    }
+    if receipt["working_tree_clean"].as_bool() != Some(true) {
+        reasons.push("receipt_not_clean".to_owned());
+    }
+    if !binary.as_os_str().is_empty() {
+        if receipt["codebase_memory_version"].as_str() != Some(version.as_str()) {
+            reasons.push("component_version_mismatch".to_owned());
+        }
+        if receipt["codebase_memory_artifact_sha256"].as_str() != Some(artifact_sha.as_str()) {
+            reasons.push("component_artifact_mismatch".to_owned());
+        }
+        if receipt["codebase_memory_binary_sha256"].as_str() != Some(binary_sha.as_str()) {
+            reasons.push("component_binary_mismatch".to_owned());
+        }
+    }
+    let snapshot = git_snapshot(workspace)?;
+    if snapshot["clean"].as_bool() != Some(true) {
+        reasons.push("working_tree_dirty".to_owned());
+    }
+    if receipt["git_head_sha"].as_str() != snapshot["head_sha"].as_str() {
+        reasons.push("git_revision_mismatch".to_owned());
+    }
+    if receipt["working_tree_status_sha256"].as_str() != snapshot["status_sha256"].as_str() {
+        reasons.push("working_tree_state_mismatch".to_owned());
+    }
+    let requested = dedup_coverage(coverage_paths.to_vec());
+    if requested.len() > 128 {
+        return Err(fail(
+            "at most 128 exact coverage paths can be checked in one request",
+        ));
+    }
+    if !requested.is_empty() && reasons.is_empty() {
+        for path in &requested {
+            if receipt["coverage"][path].as_str() != Some("metadata_match") {
+                reasons.push(format!("coverage_not_recorded:{path}"));
+            }
+        }
+        if reasons.is_empty() {
+            let _ =
+                coverage_status_map(&binary, workspace, &project_id, &requested).map_err(|_| {
+                    reasons.extend(requested.iter().map(|p| format!("coverage_stale:{p}")))
+                });
+        }
+    }
+    let fresh = reasons.is_empty();
+    Ok((
+        json!({
+            "status": if fresh { "fresh" } else { "stale" },
+            "fresh": fresh,
+            "reasons": reasons,
+            "receipt": receipt,
+        }),
+        binary.as_os_str().is_empty().then_some(binary),
+    ))
+}
+
+pub(super) fn codebase_status(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    coverage_paths: Option<Vec<String>>,
+) -> Result<Payload, Failure> {
+    check_workspace_id(workspace_id)
+        .map_err(|_| fail("unknown or unavailable registered workspace"))?;
+    let path = registered_git(fixture, workspace_id)?.path;
+    let requested = coverage_paths
+        .map(|paths| {
+            paths
+                .iter()
+                .map(|p| coverage_path(&path, p))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?
+        .map(dedup_coverage)
+        .unwrap_or_default();
+    let (status, _) = index_status_resolved(fixture.path(), &path, &requested)?;
+    Payload::object(status)
+}
+
+pub(super) fn codebase_index(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    expected_head_sha: &str,
+    coverage_paths: Vec<String>,
+    mode: &str,
+    reuse_fresh: bool,
+) -> Result<Payload, Failure> {
+    check_workspace_id(workspace_id)
+        .map_err(|_| fail("unknown or unavailable registered workspace"))?;
+    if !CBM_MODES.contains(&mode) {
+        return Err(fail(format!("unsupported index mode: {mode}")));
+    }
+    if !CBM_GIT_SHA.is_match(expected_head_sha) {
+        return Err(fail("expected_head_sha must be a full Git object ID"));
+    }
+    let workspace = registered_git(fixture, workspace_id)?.path;
+    let paths = coverage_paths
+        .iter()
+        .map(|p| coverage_path(&workspace, p))
+        .collect::<Result<Vec<_>, _>>()?;
+    let paths = dedup_coverage(paths);
+    if paths.is_empty() {
+        return Err(fail("at least one coverage path is required"));
+    }
+    if paths.len() > 128 {
+        return Err(fail(
+            "at most 128 exact coverage paths can be indexed in one request",
+        ));
+    }
+    let product = fixture.path();
+    let (_, receipt_path, _) = cbm_state(product, &workspace);
+    let project_id = project_id_for(&workspace);
+    let before = git_snapshot(&workspace)?;
+    if before["clean"].as_bool() != Some(true) {
+        return Err(fail(format!(
+            "refusing to index a dirty Git working tree: {}",
+            before["status_preview"].as_str().unwrap_or("")
+        )));
+    }
+    if before["head_sha"].as_str() != Some(expected_head_sha) {
+        return Err(fail(
+            "Git HEAD differs from expected_head_sha; refresh the workspace context before indexing",
+        ));
+    }
+    if reuse_fresh {
+        let (status, _) = index_status_resolved(product, &workspace, &paths)?;
+        if status["fresh"].as_bool() == Some(true) {
+            let receipt = &status["receipt"];
+            if receipt["index_mode"].as_str() == Some(mode) {
+                let after = git_snapshot(&workspace)?;
+                if after["head_sha"].as_str() != before["head_sha"].as_str()
+                    || after["clean"].as_bool() != Some(true)
+                    || after["status_sha256"].as_str() != before["status_sha256"].as_str()
+                    || receipt["git_head_sha"].as_str() != before["head_sha"].as_str()
+                {
+                    return Err(fail(
+                        "Git changed during index reuse; refresh workspace context",
+                    ));
+                }
+                return Payload::object(receipt.clone());
+            }
+        }
+    }
+    let (binary, version, artifact_sha, binary_sha) = installed_binary(product)?;
+    let indexed = cbm_run(
+        &binary,
+        &workspace,
+        "index_repository",
+        json!({ "repo_path": workspace.to_string_lossy(), "name": project_id, "mode": mode, "persistence": false }),
+        CBM_INDEX_TIMEOUT,
+    )?;
+    if indexed["status"].as_str() != Some("indexed") {
+        return Err(fail("Codebase Memory did not confirm a completed index"));
+    }
+    if indexed["project"].as_str().is_some_and(|p| p != project_id) {
+        return Err(fail("Codebase Memory indexed an unexpected project"));
+    }
+    let status = cbm_run(
+        &binary,
+        &workspace,
+        "index_status",
+        json!({ "project": project_id, "verbose": true, "format": "json" }),
+        CBM_TIMEOUT,
+    )?;
+    let status_text = status.to_string();
+    if !status_text.contains(project_id.as_str())
+        || !status_text.contains(workspace.to_string_lossy().as_ref())
+        || !status_text.contains(before["head_sha"].as_str().unwrap_or(""))
+    {
+        return Err(fail(
+            "Codebase Memory status did not confirm the exact workspace and Git revision",
+        ));
+    }
+    coverage_status_map(&binary, &workspace, &project_id, &paths)?;
+    let coverage: Map<String, Value> = paths
+        .iter()
+        .map(|p| (p.clone(), json!("metadata_match")))
+        .collect();
+    let after = git_snapshot(&workspace)?;
+    if after["head_sha"].as_str() != before["head_sha"].as_str()
+        || after["clean"].as_bool() != Some(true)
+        || after["status_sha256"].as_str() != before["status_sha256"].as_str()
+    {
+        return Err(fail(
+            "Git changed during indexing; no freshness receipt was published",
+        ));
+    }
+    let receipt = json!({
+        "schema_version": CBM_SCHEMA,
+        "project_id": project_id,
+        "canonical_root": workspace.to_string_lossy(),
+        "git_head_sha": before["head_sha"],
+        "working_tree_clean": true,
+        "working_tree_status_sha256": before["status_sha256"],
+        "codebase_memory_version": version,
+        "codebase_memory_artifact_sha256": artifact_sha,
+        "codebase_memory_binary_sha256": binary_sha,
+        "index_mode": mode,
+        "indexed_at": chrono_now_z(),
+        "coverage": coverage,
+    });
+    write_receipt(&receipt_path, &receipt)?;
+    Payload::object(receipt)
+}
+
+fn chrono_now_z() -> String {
+    // Second-precision UTC ISO-8601 with Z suffix, matching Python isoformat.
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let days = secs / 86_400;
+    let time = secs % 86_400;
+    let (year, month, day) = civil_from_days(days as i64);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        time / 3600,
+        (time % 3600) / 60,
+        time % 60
+    )
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (y + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+fn write_receipt(path: &Path, receipt: &Value) -> Result<(), Failure> {
+    validate_receipt(receipt)?;
+    let mut encoded =
+        serde_json::to_string(receipt).map_err(|_| fail("receipt serialization failed"))?;
+    encoded.push('\n');
+    if encoded.len() as i64 > CBM_MAX_RECEIPT {
+        return Err(fail("Codebase Memory receipt exceeds its size limit"));
+    }
+    let parent = path.parent().ok_or_else(|| fail("invalid receipt path"))?;
+    let dir = openat_parent(parent)
+        .map_err(|_| fail("cannot inspect existing Codebase Memory receipt"))?;
+    let temp = openat(
+        &dir,
+        format!(".index-receipt-{}", std::process::id()).as_bytes(),
+        OFlags::WRONLY.union(OFlags::CREATE).union(OFlags::EXCL),
+        Mode::from_bits_truncate(0o600),
+    )
+    .map_err(|_| fail("cannot create Codebase Memory receipt"))?;
+    rustix::fs::fchmod(&temp, Mode::from_bits_truncate(0o600)).ok();
+    let mut file = std::fs::File::from(OwnedFd::from(temp));
+    file.write_all(encoded.as_bytes())
+        .map_err(|_| fail("cannot write Codebase Memory receipt"))?;
+    drop(dir);
+    Ok(())
+}
+
+pub(super) fn graph_read(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    operation: &str,
+    coverage_paths: Vec<String>,
+    query: &str,
+    function_name: &str,
+    direction: &str,
+    depth: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<Payload, Failure> {
+    check_workspace_id(workspace_id)
+        .map_err(|_| fail("unknown or unavailable registered workspace"))?;
+    let registered = registered_git(fixture, workspace_id)?;
+    let workspace = registered.path.clone();
+    let paths = coverage_paths
+        .iter()
+        .map(|p| coverage_path(&workspace, p))
+        .collect::<Result<Vec<_>, _>>()?;
+    let paths = dedup_coverage(paths);
+    if paths.is_empty() || paths.len() > 128 {
+        return Err(fail("one to 128 verified coverage paths are required"));
+    }
+    match operation {
+        "search_graph" => {
+            if query.trim().is_empty() || query.len() > 512 {
+                return Err(fail("search query must contain 1-512 characters"));
+            }
+            if query.chars().any(|c| (c as u32) < 32 || c as u32 == 127) {
+                return Err(fail("search query must not contain control characters"));
+            }
+            if !(1..=500).contains(&limit) {
+                return Err(fail("search limit must be an integer from 1 to 500"));
+            }
+            if offset < 0 || offset > i64::MAX - limit {
+                return Err(fail("invalid Scout page offset"));
+            }
+        }
+        "trace_path" => {
+            if function_name.trim().is_empty() || function_name.len() > 256 {
+                return Err(fail("function name must contain 1-256 characters"));
+            }
+            if function_name
+                .chars()
+                .any(|c| (c as u32) < 32 || c as u32 == 127)
+            {
+                return Err(fail("function name must not contain control characters"));
+            }
+            if !["inbound", "outbound", "both"].contains(&direction) {
+                return Err(fail("trace direction must be inbound, outbound or both"));
+            }
+            if offset != 0 {
+                return Err(fail("offset applies only to graph search"));
+            }
+            if !(1..=15).contains(&depth) {
+                return Err(fail("trace depth must be an integer from 1 to 15"));
+            }
+            if !(1..=5000).contains(&limit) {
+                return Err(fail("trace limit must be an integer from 1 to 5000"));
+            }
+        }
+        _ => return Err(fail(format!("unsupported graph operation: {operation}"))),
+    }
+    let (status, binary) = index_status_resolved(fixture.path(), &workspace, &[])?;
+    if status["fresh"].as_bool() != Some(true) {
+        let reasons = status["reasons"]
+            .as_array()
+            .map(|r| {
+                r.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        return Err(fail(format!(
+            "Codebase Memory evidence is stale: {reasons}"
+        )));
+    }
+    let binary = binary.ok_or_else(|| fail("verified Codebase Memory binary is unavailable"))?;
+    let receipt = &status["receipt"];
+    let project_id = receipt["project_id"]
+        .as_str()
+        .ok_or_else(|| fail("receipt lacks project id"))?;
+    let missing: Vec<&String> = paths
+        .iter()
+        .filter(|p| receipt["coverage"][p.as_str()].as_str() != Some("metadata_match"))
+        .collect();
+    if !missing.is_empty() {
+        let reasons = missing
+            .iter()
+            .map(|p| format!("coverage_not_recorded:{p}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(fail(format!(
+            "Codebase Memory evidence is stale: {reasons}"
+        )));
+    }
+    let arguments = match operation {
+        "search_graph" => json!({
+            "project": project_id, "format": "json", "query": query, "limit": limit, "offset": offset,
+        }),
+        _ => json!({
+            "project": project_id, "format": "json", "function_name": function_name,
+            "direction": direction, "depth": depth, "limit": limit,
+        }),
+    };
+    // Coverage validation then the graph operation, mirroring _scout_query.
+    coverage_status_map(&binary, &workspace, project_id, &paths)?;
+    let result = cbm_run(&binary, &workspace, operation, arguments, CBM_TIMEOUT)?;
+    let mut result = result;
+    if operation == "search_graph" {
+        let columns = result["cols"]
+            .as_array()
+            .ok_or_else(|| fail("Codebase Memory search returned an unsupported row schema"))?;
+        let rows = result["rows"]
+            .as_array()
+            .ok_or_else(|| fail("Codebase Memory search returned an unsupported row schema"))?;
+        let file_column = ["file", "file_path", "path"]
+            .iter()
+            .find(|name| columns.iter().any(|c| c.as_str() == Some(name)))
+            .ok_or_else(|| fail("Codebase Memory search result has no file-path column"))?;
+        let upstream_has_more = result["has_more"]
+            .as_bool()
+            .ok_or_else(|| fail("Codebase Memory search returned invalid pagination metadata"))?;
+        let file_index = columns
+            .iter()
+            .position(|c| c.as_str() == Some(*file_column))
+            .unwrap();
+        let allowed: BTreeSet<&String> = paths.iter().collect();
+        let mut verified = Vec::new();
+        for row in rows {
+            let row = row.as_array().ok_or_else(|| fail("malformed row"))?;
+            let value = row
+                .get(file_index)
+                .and_then(Value::as_str)
+                .ok_or_else(|| fail("malformed row"))?;
+            let candidate = Path::new(value);
+            let relative = if candidate.is_absolute() {
+                candidate
+                    .strip_prefix(&workspace)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            } else {
+                candidate
+                    .to_string_lossy()
+                    .trim_start_matches("./")
+                    .to_owned()
+            };
+            if allowed.contains(&relative) {
+                verified.push(row.clone());
+            }
+        }
+        if upstream_has_more && rows.is_empty() {
+            return Err(fail("Codebase Memory returned a non-advancing page"));
+        }
+        let next_offset = if upstream_has_more {
+            Some(offset + rows.len() as i64)
+        } else {
+            None
+        };
+        let total = result.get("total").cloned();
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("next_offset".into(), next_offset.into());
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("unfiltered_total".into(), total.unwrap_or(Value::Null));
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("unfiltered_has_more".into(), json!(upstream_has_more));
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("rows".into(), json!(verified));
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("total".into(), json!(verified.len()));
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("returned".into(), json!(verified.len()));
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("count".into(), json!(verified.len()));
+        result.as_object_mut().unwrap().insert(
+            "total_relation".into(),
+            json!(if upstream_has_more { "gte" } else { "eq" }),
+        );
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("has_more".into(), json!(upstream_has_more));
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("truncated".into(), json!(upstream_has_more));
+        result
+            .as_object_mut()
+            .unwrap()
+            .insert("verified_only".into(), json!(true));
+        result.as_object_mut().unwrap().insert(
+            "verified_results_complete".into(),
+            json!(offset == 0 && !upstream_has_more),
+        );
+    }
+    Payload::object(json!({
+        "workspace_id": registered.workspace_id,
+        "workspace_name": registered.workspace_id,
+        "project_id": project_id,
+        "git_head_sha": receipt["git_head_sha"],
+        "verified_coverage": paths,
+        "navigation_only": operation == "trace_path",
+        "graph_result": result,
+    }))
+}
+
+pub(super) fn codebase_search(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    query: &str,
+    coverage_paths: Vec<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<Payload, Failure> {
+    graph_read(
+        fixture,
+        workspace_id,
+        "search_graph",
+        coverage_paths,
+        query,
+        "",
+        "both",
+        3,
+        limit,
+        offset,
+    )
+}
+
+pub(super) fn codebase_trace(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    function_name: &str,
+    coverage_paths: Vec<String>,
+    direction: &str,
+    depth: i64,
+    limit: i64,
+) -> Result<Payload, Failure> {
+    graph_read(
+        fixture,
+        workspace_id,
+        "trace_path",
+        coverage_paths,
+        "",
+        function_name,
+        direction,
+        depth,
+        limit,
+        0,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doc_parts_reject_hidden_and_credential_paths() {
+        assert!(doc_parts(".env", false).is_err());
+        assert!(doc_parts("secrets/key.pem", false).is_err());
+        assert!(doc_parts("a/../b", false).is_err());
+        assert!(doc_parts("", true).is_ok());
+        assert!(doc_parts("notes.md", false).is_ok());
+    }
+
+    #[test]
+    fn doc_id_regex_matches_lowercase_identifiers() {
+        assert!(DOC_ID.is_match("notes"));
+        assert!(DOC_ID.is_match("a-b_c"));
+        assert!(!DOC_ID.is_match("Notes"));
+        assert!(!DOC_ID.is_match(""));
+    }
+
+    #[test]
+    fn coverage_path_rejects_traversal_and_absolute() {
+        let ws = Path::new("/tmp/ws");
+        assert!(coverage_path(ws, "../src").is_err());
+        assert!(coverage_path(ws, "/abs").is_err());
+        assert!(coverage_path(ws, "-flag").is_err());
+    }
+
+    #[test]
+    fn int_and_bool_arg_enforce_bounds() {
+        let mut args = Map::new();
+        args.insert("limit".into(), json!(0));
+        assert!(int_arg(&mut args, "limit", 20, 1, 500).is_err());
+        args.insert("limit".into(), json!(20));
+        assert!(int_arg(&mut args, "limit", 20, 1, 500).is_ok());
+        args.insert("flag".into(), json!("yes"));
+        assert!(bool_arg(&mut args, "flag", false).is_err());
+    }
+}

@@ -1,0 +1,32 @@
+{
+  "description": "Submit a new UTF-8 unified diff directly using the ownership attempt_id from dev_claim.\nKeep that token when verification returns attempt.id. If verification is running,\ncheck dev_results before submitting a changed patch; do not call dev_resume first.",
+  "inputSchema": {
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "attempt_id": {
+        "type": "string"
+      },
+      "patch": {
+        "type": "string"
+      },
+      "session_token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "attempt_id",
+      "patch"
+    ],
+    "type": "object",
+    "title": "dev_submit_patchArguments"
+  },
+  "name": "dev_submit_patch",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_submit_patchDictOutput"
+  }
+}

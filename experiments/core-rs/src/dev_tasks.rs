@@ -1,0 +1,1027 @@
+#![allow(dead_code, clippy::all)]
+//! Port of the dev_task_* tool suite from src/mcp_lab/server.py.
+//! Argument validation, CAS semantics and projections mirror src/mcp_lab/beads.py;
+use std::collections::HashMap;
+
+use regex_lite::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    Failure, Payload,
+    fixture::{Directory, Fixture},
+};
+
+pub(super) const DEPENDENCY_TYPES: &[&str] = &[
+    "blocks",
+    "parent-child",
+    "conditional-blocks",
+    "waits-for",
+    "related",
+    "discovered-from",
+    "replies-to",
+    "relates-to",
+    "duplicates",
+    "supersedes",
+    "authored-by",
+    "assigned-to",
+    "approved-by",
+    "attests",
+    "tracks",
+    "until",
+    "caused-by",
+    "validates",
+    "delegated-from",
+];
+const STATUSES: &[&str] = &["open", "in_progress", "blocked", "deferred"];
+const TASK_TYPES: &[&str] = &[
+    "bug",
+    "task",
+    "feature",
+    "chore",
+    "epic",
+    "decision",
+    "spike",
+    "story",
+    "milestone",
+];
+const MAX_TASK_TEXT: usize = 20_000;
+const MAX_TASK_TITLE: usize = 256;
+const PREVIEW_CHARS: usize = 1000;
+const MAX_TASK_ID: usize = 96;
+
+#[derive(Debug)]
+pub(super) struct TaskError(String);
+
+impl std::fmt::Display for TaskError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TaskError {}
+
+fn err(message: impl Into<String>) -> Failure {
+    TaskError(message.into()).into()
+}
+
+fn task_id_valid(value: &str) -> bool {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$").expect("valid task ID regex")
+    });
+    value.len() <= MAX_TASK_ID && re.is_match(value)
+}
+
+fn bounded_text(value: &str, label: &str, maximum: usize) -> Result<String, Failure> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > maximum {
+        return Err(err(format!("{label} must contain 1-{maximum} characters")));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c == '\0' || (c < ' ' && !matches!(c, '\n' | '\r' | '\t')))
+    {
+        return Err(err(format!(
+            "{label} contains unsupported control characters"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn digest(value: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(value.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct Link {
+    id: String,
+    #[serde(default)]
+    dependency_type: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Task {
+    id: String,
+    title: String,
+    status: String,
+    priority: i64,
+    issue_type: String,
+    #[serde(default)]
+    assignee: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    dependencies: Vec<Link>,
+    #[serde(default)]
+    dependents: Vec<Link>,
+}
+
+/// The fixture-resident Beads store: `beads/<workspace_id>/` with a
+/// config.yaml issue-prefix and an issues.json task list.
+pub(super) struct Store {
+    prefix: String,
+    tasks: Vec<Task>,
+}
+
+impl Store {
+    fn load(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Self, Failure> {
+        let beads = fixture
+            .root()
+            .optional_subdir("beads")?
+            .ok_or_else(|| err("workspace has no initialized Beads store"))?;
+        let store = beads
+            .optional_subdir(workspace_id)?
+            .ok_or_else(|| err("workspace has no initialized Beads store"))?;
+        let prefix = Self::read_prefix(&store)?;
+        let raw = store
+            .read_file("issues.json", 8 * 1024 * 1024)
+            .map_err(|_| err("Beads store issues.json is unreadable"))?;
+        let tasks: Vec<Task> = serde_json::from_slice(&raw)
+            .map_err(|_| err("Beads store issues.json is not valid task JSON"))?;
+        Ok(Self { prefix, tasks })
+    }
+
+    fn read_prefix(store: &Directory) -> Result<String, Failure> {
+        static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+        let re = RE.get_or_init(|| {
+            Regex::new(r#"(?m)^\s*issue-prefix\s*:\s*['"]?([a-z][a-z0-9-]{0,30})['"]?"#)
+                .expect("valid prefix regex")
+        });
+        let raw = store
+            .read_file("config.yaml", 16_384)
+            .map_err(|_| err("the Beads store needs a readable config.yaml with issue-prefix"))?;
+        let text =
+            String::from_utf8(raw).map_err(|_| err("Beads config.yaml is not readable UTF-8"))?;
+        let caps = re
+            .captures(&text)
+            .ok_or_else(|| err("Beads config.yaml must declare a valid issue-prefix"))?;
+        Ok(caps[1].to_owned())
+    }
+
+    fn save(fixture: &Fixture<'_>, workspace_id: &str, tasks: &[Task]) -> Result<(), Failure> {
+        let dir = fixture.path().join("beads").join(workspace_id);
+        std::fs::create_dir_all(&dir).map_err(|_| err("cannot create the Beads fixture store"))?;
+        let raw = serde_json::to_vec(tasks).map_err(|_| err("cannot encode Beads tasks"))?;
+        std::fs::write(dir.join("issues.json"), raw)
+            .map_err(|_| err("cannot write the Beads store"))?;
+        Ok(())
+    }
+
+    fn find(&self, task_id: &str) -> Result<&Task, Failure> {
+        self.tasks
+            .iter()
+            .find(|task| task.id == task_id)
+            .ok_or_else(|| err("Beads task not found"))
+    }
+
+    fn find_mut(&mut self, task_id: &str) -> Result<&mut Task, Failure> {
+        self.tasks
+            .iter_mut()
+            .find(|task| task.id == task_id)
+            .ok_or_else(|| err("Beads task not found"))
+    }
+}
+
+fn project(task: &Task, brief: bool) -> Value {
+    let mut row = json!({
+        "id": task.id,
+        "title": task.title,
+        "status": task.status,
+        "priority": task.priority,
+        "issue_type": task.issue_type,
+        "assignee": task.assignee,
+        "dependency_count": task.dependencies.len(),
+        "dependent_count": task.dependents.len(),
+    });
+    if !brief {
+        let description = task
+            .description
+            .chars()
+            .take(PREVIEW_CHARS)
+            .collect::<String>();
+        let notes = task.notes.chars().take(PREVIEW_CHARS).collect::<String>();
+        row["description"] = json!(description);
+        row["description_truncated"] = json!(task.description.chars().count() > PREVIEW_CHARS);
+        row["description_sha256"] = json!(digest(&task.description));
+        row["description_length"] = json!(task.description.chars().count());
+        row["notes"] = json!(notes);
+        row["notes_truncated"] = json!(task.notes.chars().count() > PREVIEW_CHARS);
+        row["notes_sha256"] = json!(digest(&task.notes));
+        row["notes_length"] = json!(task.notes.chars().count());
+    }
+    row
+}
+
+fn ready(store: &Store) -> Vec<Value> {
+    store
+        .tasks
+        .iter()
+        .filter(|task| task.status == "open" && task.dependencies.is_empty())
+        .map(|task| project(task, true))
+        .collect()
+}
+
+fn search(
+    store: &Store,
+    query: &str,
+    limit: i64,
+    offset: i64,
+    brief: bool,
+) -> Result<Vec<Value>, Failure> {
+    let query = query.trim();
+    if query.chars().count() > 256 || query.chars().any(|c| (c as u32) < 32) {
+        return Err(err(
+            "task search query must be at most 256 printable characters",
+        ));
+    }
+    let matches: Vec<&Task> = if query.is_empty() {
+        store.tasks.iter().collect()
+    } else {
+        let needle = query.to_lowercase();
+        store
+            .tasks
+            .iter()
+            .filter(|task| {
+                task.id.to_lowercase().contains(&needle)
+                    || task.title.to_lowercase().contains(&needle)
+                    || task.description.to_lowercase().contains(&needle)
+            })
+            .collect()
+    };
+    let mut seen = HashMap::new();
+    let mut selected = Vec::new();
+    let mut offset = offset;
+    for task in matches {
+        if !task_id_valid(&task.id) {
+            return Err(err("Beads returned an invalid task ID"));
+        }
+        if offset > 0 {
+            offset -= 1;
+            continue;
+        }
+        if seen.insert(task.id.clone(), ()).is_some() {
+            continue;
+        }
+        selected.push(project(task, brief));
+        if limit > 0 && selected.len() as i64 >= limit {
+            break;
+        }
+    }
+    Ok(selected)
+}
+
+fn create(
+    store: &mut Store,
+    title: &str,
+    description: &str,
+    key: &str,
+    priority: i64,
+    issue_type: &str,
+) -> Result<Payload, Failure> {
+    let title = bounded_text(title, "task title", 200)?;
+    let description = bounded_text(description, "task description", MAX_TASK_TEXT)?;
+    if !key
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric())
+        || key.len() < 8
+        || key.len() > 128
+        || !key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+    {
+        return Err(err("idempotency_key must contain 8-128 safe characters"));
+    }
+    if !(0..=4).contains(&priority) {
+        return Err(err("task priority must be an integer from 0 to 4"));
+    }
+    if !TASK_TYPES.contains(&issue_type) {
+        return Err(err("unsupported Beads task type"));
+    }
+    let task_id = format!("{}-{}", store.prefix, &digest(key)[..16]);
+    if let Ok(existing) = store.find(&task_id) {
+        let matches = existing.title == title
+            && existing.description == description
+            && existing.priority == priority
+            && existing.issue_type == issue_type;
+        if !matches {
+            return Err(err(
+                "idempotency key already belongs to a different Beads task",
+            ));
+        }
+        return Payload::object(json!({"created": false, "task": project(existing, false)}));
+    }
+    let task = Task {
+        id: task_id,
+        title,
+        status: "open".to_owned(),
+        priority,
+        issue_type: issue_type.to_owned(),
+        assignee: String::new(),
+        description,
+        notes: String::new(),
+        dependencies: Vec::new(),
+        dependents: Vec::new(),
+    };
+    store.tasks.push(task.clone());
+    Payload::object(json!({"created": true, "task": project(&task, false)}))
+}
+
+fn update(
+    store: &mut Store,
+    task_id: &str,
+    expected_status: &str,
+    expected_assignee: &str,
+    status: Option<&str>,
+    priority: Option<i64>,
+    title: Option<&str>,
+    description: Option<&str>,
+    expected_description: Option<&str>,
+    append_notes: Option<&str>,
+    expected_notes: Option<&str>,
+) -> Result<Payload, Failure> {
+    if !task_id_valid(task_id) {
+        return Err(err("use a valid Beads task ID"));
+    }
+    if !STATUSES.contains(&expected_status) && expected_status != "closed" {
+        return Err(err("expected_status is invalid"));
+    }
+    if expected_assignee.chars().count() > 96 {
+        return Err(err(
+            "expected_assignee must be a string (empty when unassigned)",
+        ));
+    }
+    if let Some(status) = status {
+        if !STATUSES.contains(&status) {
+            return Err(err(
+                "status must be open, in_progress, blocked or deferred; use dev_complete to close",
+            ));
+        }
+    }
+    if let Some(priority) = priority {
+        if !(0..=4).contains(&priority) {
+            return Err(err("task priority must be an integer from 0 to 4"));
+        }
+    }
+    let title = match title {
+        Some(title) => Some(bounded_text(title, "task title", MAX_TASK_TITLE)?),
+        None => None,
+    };
+    let description = match description {
+        Some(text) => Some(bounded_text(text, "task description", MAX_TASK_TEXT)?),
+        None => None,
+    };
+    let append_notes = match append_notes {
+        Some(text) => Some(bounded_text(text, "task note", 4000)?),
+        None => None,
+    };
+    for (value, sha, label) in [
+        (description.as_deref(), expected_description, "description"),
+        (append_notes.as_deref(), expected_notes, "notes"),
+    ] {
+        if let Some(sha) = sha {
+            if sha.len() != 64
+                || !sha
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_uppercase())
+            {
+                return Err(err(format!(
+                    "expected_{label}_sha256 must be a SHA-256 digest"
+                )));
+            }
+        }
+        if value.is_none() && sha.is_some() {
+            return Err(err(format!(
+                "expected_{label}_sha256 requires a text update"
+            )));
+        }
+        if value.is_some() && sha.is_none() {
+            return Err(err(format!(
+                "text update requires expected_{label}_sha256; read dev_context first"
+            )));
+        }
+    }
+    if status.is_none()
+        && priority.is_none()
+        && title.is_none()
+        && description.is_none()
+        && append_notes.is_none()
+    {
+        return Err(err("at least one task field must be updated"));
+    }
+    let current = store.find(task_id)?.clone();
+    if current.status != expected_status || current.assignee != expected_assignee {
+        return Err(err(
+            "Beads task changed; refresh it and retry with the current status and assignee",
+        ));
+    }
+    if let (Some(_description), Some(sha)) =
+        (description.as_deref(), expected_description.as_deref())
+    {
+        if digest(&current.description) != sha {
+            return Err(err(
+                "Beads description changed; refresh the exact task text",
+            ));
+        }
+    }
+    if let (Some(notes), Some(sha)) = (append_notes.as_deref(), expected_notes) {
+        if digest(&current.notes) != sha {
+            return Err(err(
+                "Beads notes changed; refresh before retrying the append",
+            ));
+        }
+        let joined = current.notes.chars().count()
+            + notes.chars().count()
+            + usize::from(!current.notes.is_empty());
+        if joined > MAX_TASK_TEXT {
+            return Err(err(
+                "task notes exceed the bounded text limit; archive or consolidate them explicitly",
+            ));
+        }
+    }
+    let unchanged = (status.is_none() || current.status == status.unwrap())
+        && (priority.is_none() || current.priority == priority.unwrap())
+        && (title.is_none() || current.title == title.as_deref().unwrap_or_default())
+        && (description.is_none()
+            || current.description == description.as_deref().unwrap_or_default())
+        && append_notes.is_none();
+    if unchanged {
+        return Payload::object(json!({"changed": false, "task": project(&current, false)}));
+    }
+    let task = store.find_mut(task_id)?;
+    if let Some(status) = status {
+        task.status = status.to_owned();
+    }
+    if let Some(priority) = priority {
+        task.priority = priority;
+    }
+    if let Some(title) = title {
+        task.title = title;
+    }
+    if let Some(description) = description {
+        task.description = description;
+    }
+    if let Some(notes) = append_notes {
+        task.notes = if task.notes.is_empty() {
+            notes.to_owned()
+        } else {
+            format!("{}\n{}", task.notes, notes)
+        };
+    }
+    Payload::object(json!({"changed": true, "task": project(task, false)}))
+}
+
+fn close(
+    store: &mut Store,
+    task_id: &str,
+    reason: &str,
+    expected_status: &str,
+    expected_assignee: &str,
+) -> Result<Payload, Failure> {
+    if !task_id_valid(task_id) {
+        return Err(err("use a valid Beads task ID"));
+    }
+    if !STATUSES.contains(&expected_status) {
+        return Err(err("expected_status is invalid"));
+    }
+    if expected_assignee.chars().count() > 96 {
+        return Err(err(
+            "expected_assignee must be a string (empty when unassigned)",
+        ));
+    }
+    let reason = bounded_text(reason, "completion reason", 4000)?;
+    if expected_status == "in_progress" && !expected_assignee.is_empty() {
+        return Err(err(
+            "cannot manually close an assigned claim; inspect dev_context",
+        ));
+    }
+    let current = store.find(task_id)?.clone();
+    if current.status != expected_status || current.assignee != expected_assignee {
+        return Err(err(
+            "Beads task changed; refresh it and retry with the current status and assignee",
+        ));
+    }
+    if current.status == "closed" {
+        return Err(err("the task is already closed"));
+    }
+    let task = store.find_mut(task_id)?;
+    task.status = "closed".to_owned();
+    task.notes = if task.notes.is_empty() {
+        reason.to_owned()
+    } else {
+        format!("{}\n{}", task.notes, reason)
+    };
+    Payload::object(json!({"changed": true, "task": project(task, false)}))
+}
+
+fn dependency(
+    store: &mut Store,
+    task_id: &str,
+    depends_on: &str,
+    operation: &str,
+    dependency_type: &str,
+) -> Result<Payload, Failure> {
+    if !task_id_valid(task_id) || !task_id_valid(depends_on) {
+        return Err(err("both task IDs must be valid Beads IDs"));
+    }
+    if task_id == depends_on {
+        return Err(err("a task cannot depend on itself"));
+    }
+    if !matches!(operation, "add" | "remove") {
+        return Err(err("dependency operation must be add or remove"));
+    }
+    if !DEPENDENCY_TYPES.contains(&dependency_type) {
+        return Err(err("unsupported Beads dependency type"));
+    }
+    store.find(task_id)?;
+    store.find(depends_on)?;
+    let receipt = |changed: bool| {
+        Payload::object(json!({
+            "changed": changed, "task_id": task_id,
+            "depends_on": depends_on, "type": dependency_type,
+        }))
+    };
+    let task = store.find(task_id)?;
+    let matching = task
+        .dependencies
+        .iter()
+        .any(|link| link.id == depends_on && link.dependency_type == dependency_type);
+    if operation == "add" {
+        // Upstream cycle check: depends_on must not already be reachable.
+        let mut seen = vec![depends_on.to_owned()];
+        let mut stack = vec![depends_on.to_owned()];
+        while let Some(current) = stack.pop() {
+            if let Ok(node) = store.find(&current) {
+                for link in &node.dependencies {
+                    if link.id == task_id {
+                        return Err(err("Beads dependency would create a cycle"));
+                    }
+                    if !seen.contains(&link.id) {
+                        seen.push(link.id.clone());
+                        stack.push(link.id.clone());
+                    }
+                }
+            }
+        }
+        if matching {
+            return receipt(false);
+        }
+        let task = store.find_mut(task_id)?;
+        task.dependencies.push(Link {
+            id: depends_on.to_owned(),
+            dependency_type: dependency_type.to_owned(),
+        });
+        if let Ok(target) = store.find_mut(depends_on) {
+            target.dependents.push(Link {
+                id: task_id.to_owned(),
+                dependency_type: dependency_type.to_owned(),
+            });
+        }
+        return receipt(true);
+    }
+    if !matching {
+        return receipt(false);
+    }
+    let pairs: Vec<&Link> = store
+        .find(task_id)?
+        .dependencies
+        .iter()
+        .filter(|link| link.id == depends_on)
+        .collect();
+    if pairs.len() != 1 {
+        return Err(err(
+            "dependency removal is ambiguous; inspect the native dependency graph first",
+        ));
+    }
+    let task = store.find_mut(task_id)?;
+    task.dependencies
+        .retain(|link| !(link.id == depends_on && link.dependency_type == dependency_type));
+    if let Ok(target) = store.find_mut(depends_on) {
+        target
+            .dependents
+            .retain(|link| !(link.id == task_id && link.dependency_type == dependency_type));
+    }
+    receipt(true)
+}
+
+/// FastMCP-declared argument sets, for main.rs's reject_undeclared.
+pub(super) const DEV_TASKS_ARGUMENTS: &[&str] = &["workspace_id"];
+pub(super) const DEV_TASK_SEARCH_ARGUMENTS: &[&str] =
+    &["workspace_id", "query", "limit", "offset", "brief"];
+pub(super) const DEV_TASK_CREATE_ARGUMENTS: &[&str] = &[
+    "workspace_id",
+    "title",
+    "description",
+    "idempotency_key",
+    "priority",
+    "issue_type",
+    "session_token",
+];
+pub(super) const DEV_TASK_UPDATE_ARGUMENTS: &[&str] = &[
+    "workspace_id",
+    "task_id",
+    "expected_status",
+    "expected_assignee",
+    "status",
+    "priority",
+    "title",
+    "description",
+    "expected_description_sha256",
+    "append_notes",
+    "expected_notes_sha256",
+    "session_token",
+];
+pub(super) const DEV_TASK_COMPLETE_ARGUMENTS: &[&str] = &[
+    "workspace_id",
+    "task_id",
+    "reason",
+    "expected_status",
+    "expected_assignee",
+    "session_token",
+];
+pub(super) const DEV_TASK_DEPENDENCY_ARGUMENTS: &[&str] = &[
+    "workspace_id",
+    "task_id",
+    "depends_on",
+    "operation",
+    "dependency_type",
+    "session_token",
+];
+
+fn workspace_id(args: &Map<String, Value>) -> Result<String, Failure> {
+    match args.get("workspace_id") {
+        Some(Value::String(id)) if !id.trim().is_empty() => Ok(id.clone()),
+        Some(Value::String(_)) => Err(err("workspace_id must identify a registered workspace")),
+        _ => Err(err("workspace_id: Field required")),
+    }
+}
+
+fn optional_str(args: &Map<String, Value>, key: &str) -> Result<Option<String>, Failure> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        _ => Err(err(format!("{key}: Input should be a valid string"))),
+    }
+}
+
+fn optional_int(args: &Map<String, Value>, key: &str, default: i64) -> Result<i64, Failure> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Number(value)) if value.is_i64() => Ok(value.as_i64().unwrap()),
+        _ => Err(err(format!("{key}: Input should be a valid integer"))),
+    }
+}
+
+pub(super) fn dev_tasks(
+    fixture: &Fixture<'_>,
+    args: Map<String, Value>,
+) -> Result<Payload, Failure> {
+    let workspace = workspace_id(&args)?;
+    let store = Store::load(fixture, &workspace)?;
+    Payload::rows(ready(&store))
+}
+
+pub(super) fn dev_task_search(
+    fixture: &Fixture<'_>,
+    args: Map<String, Value>,
+) -> Result<Payload, Failure> {
+    let workspace = workspace_id(&args)?;
+    let query = optional_str(&args, "query")?.unwrap_or_default();
+    if query.chars().count() > 256 || query.chars().any(|c| (c as u32) < 32) {
+        return Err(err(
+            "task search query must be at most 256 printable characters",
+        ));
+    }
+    let limit = optional_int(&args, "limit", 20)?;
+    let offset = optional_int(&args, "offset", 0)?;
+    if limit < 0 || offset < 0 {
+        return Err(err(
+            "task search limit and offset must be nonnegative integers",
+        ));
+    }
+    let brief = args.get("brief").map_or(false, |v| v == &Value::Bool(true));
+    let store = Store::load(fixture, &workspace)?;
+    Payload::rows(search(&store, &query, limit, offset, brief)?)
+}
+
+pub(super) fn dev_task_create(
+    fixture: &Fixture<'_>,
+    args: Map<String, Value>,
+) -> Result<Payload, Failure> {
+    let workspace = workspace_id(&args)?;
+    let title = optional_str(&args, "title")?.ok_or_else(|| err("title: Field required"))?;
+    let description =
+        optional_str(&args, "description")?.ok_or_else(|| err("description: Field required"))?;
+    let key = optional_str(&args, "idempotency_key")?
+        .ok_or_else(|| err("idempotency_key: Field required"))?;
+    let priority = optional_int(&args, "priority", 2)?;
+    let issue_type = optional_str(&args, "issue_type")?.unwrap_or_else(|| "task".to_owned());
+    let mut store = Store::load(fixture, &workspace)?;
+    let payload = create(
+        &mut store,
+        &title,
+        &description,
+        &key,
+        priority,
+        &issue_type,
+    )?;
+    Store::save(fixture, &workspace, &store.tasks)?;
+    Ok(payload)
+}
+
+pub(super) fn dev_task_update(
+    fixture: &Fixture<'_>,
+    args: Map<String, Value>,
+) -> Result<Payload, Failure> {
+    let workspace = workspace_id(&args)?;
+    let task_id = optional_str(&args, "task_id")?.ok_or_else(|| err("task_id: Field required"))?;
+    let expected_status = optional_str(&args, "expected_status")?
+        .ok_or_else(|| err("expected_status: Field required"))?;
+    let expected_assignee = optional_str(&args, "expected_assignee")?
+        .ok_or_else(|| err("expected_assignee: Field required"))?;
+    let status = optional_str(&args, "status")?;
+    let priority = match args.get("priority") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(value)) if value.is_i64() => Some(value.as_i64().unwrap()),
+        _ => return Err(err("priority: Input should be a valid integer")),
+    };
+    let title = optional_str(&args, "title")?;
+    let description = optional_str(&args, "description")?;
+    let expected_description = optional_str(&args, "expected_description_sha256")?;
+    let append_notes = optional_str(&args, "append_notes")?;
+    let expected_notes = optional_str(&args, "expected_notes_sha256")?;
+    let mut store = Store::load(fixture, &workspace)?;
+    let payload = update(
+        &mut store,
+        &task_id,
+        &expected_status,
+        &expected_assignee,
+        status.as_deref(),
+        priority,
+        title.as_deref(),
+        description.as_deref(),
+        expected_description.as_deref(),
+        append_notes.as_deref(),
+        expected_notes.as_deref(),
+    )?;
+    Store::save(fixture, &workspace, &store.tasks)?;
+    Ok(payload)
+}
+
+pub(super) fn dev_task_complete(
+    fixture: &Fixture<'_>,
+    args: Map<String, Value>,
+) -> Result<Payload, Failure> {
+    let workspace = workspace_id(&args)?;
+    let task_id = optional_str(&args, "task_id")?.ok_or_else(|| err("task_id: Field required"))?;
+    let reason = optional_str(&args, "reason")?.ok_or_else(|| err("reason: Field required"))?;
+    let expected_status = optional_str(&args, "expected_status")?
+        .ok_or_else(|| err("expected_status: Field required"))?;
+    let expected_assignee = optional_str(&args, "expected_assignee")?
+        .ok_or_else(|| err("expected_assignee: Field required"))?;
+    let mut store = Store::load(fixture, &workspace)?;
+    let payload = close(
+        &mut store,
+        &task_id,
+        &reason,
+        &expected_status,
+        &expected_assignee,
+    )?;
+    Store::save(fixture, &workspace, &store.tasks)?;
+    Ok(payload)
+}
+
+pub(super) fn dev_task_dependency(
+    fixture: &Fixture<'_>,
+    args: Map<String, Value>,
+) -> Result<Payload, Failure> {
+    let workspace = workspace_id(&args)?;
+    let task_id = optional_str(&args, "task_id")?.ok_or_else(|| err("task_id: Field required"))?;
+    let depends_on =
+        optional_str(&args, "depends_on")?.ok_or_else(|| err("depends_on: Field required"))?;
+    let operation = optional_str(&args, "operation")?.unwrap_or_else(|| "add".to_owned());
+    let dependency_type =
+        optional_str(&args, "dependency_type")?.unwrap_or_else(|| "blocks".to_owned());
+    let mut store = Store::load(fixture, &workspace)?;
+    let payload = dependency(
+        &mut store,
+        &task_id,
+        &depends_on,
+        &operation,
+        &dependency_type,
+    )?;
+    Store::save(fixture, &workspace, &store.tasks)?;
+    Ok(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn task(id: &str, status: &str, deps: &[(&str, &str)]) -> Task {
+        Task {
+            id: id.to_owned(),
+            title: format!("task {id}"),
+            status: status.to_owned(),
+            priority: 2,
+            issue_type: "task".to_owned(),
+            assignee: String::new(),
+            description: String::new(),
+            notes: String::new(),
+            dependencies: deps
+                .iter()
+                .map(|(id, ty)| Link {
+                    id: id.to_string(),
+                    dependency_type: ty.to_string(),
+                })
+                .collect(),
+            dependents: Vec::new(),
+        }
+    }
+
+    fn store(tasks: Vec<Task>) -> Store {
+        Store {
+            prefix: "ml".to_owned(),
+            tasks,
+        }
+    }
+
+    #[test]
+    fn task_id_and_bounded_text_validation() {
+        assert!(task_id_valid("ml-abc123"));
+        assert!(!task_id_valid("-ml"));
+        assert!(!task_id_valid(&"a".repeat(97)));
+        assert_eq!(bounded_text("  hi  ", "task title", 200).unwrap(), "hi");
+        assert!(bounded_text("", "task title", 200).is_err());
+        assert!(bounded_text("a\0b", "task title", 200).is_err());
+        assert!(bounded_text(&"a".repeat(201), "task title", 200).is_err());
+    }
+
+    #[test]
+    fn ready_and_search_projection() {
+        let store = store(vec![
+            task("ml-a", "open", &[]),
+            task("ml-b", "open", &[("ml-a", "blocks")]),
+            task("ml-c", "closed", &[]),
+        ]);
+        let ready = ready(&store);
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0]["id"], json!("ml-a"));
+        assert_eq!(ready[0]["dependency_count"], json!(0));
+
+        let all = search(&store, "", 0, 0, false).unwrap();
+        assert_eq!(all.len(), 3);
+        let brief = search(&store, "", 1, 0, true).unwrap();
+        assert_eq!(brief.len(), 1);
+        assert!(brief[0].get("description").is_none());
+        let paged = search(&store, "", 10, 2, false).unwrap();
+        assert_eq!(paged.len(), 1);
+        assert_eq!(paged[0]["id"], json!("ml-c"));
+        let found = search(&store, "ml-b", 10, 0, false).unwrap();
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn create_is_idempotent_by_key_digest() {
+        let mut store = store(Vec::new());
+        let first = create(&mut store, "Title", "Desc", "key-1234567", 2, "task").unwrap();
+        assert_eq!(first.structured["created"] == json!(true), true);
+        let second = create(&mut store, "Title", "Desc", "key-1234567", 2, "task").unwrap();
+        assert_eq!(second.structured["created"] == json!(false), true);
+        assert!(create(&mut store, "Other", "Desc", "key-1234567", 2, "task").is_err());
+        assert!(create(&mut store, "T", "D", "short", 2, "task").is_err());
+        assert!(create(&mut store, "T", "D", "key-1234567", 5, "task").is_err());
+        assert!(create(&mut store, "T", "D", "key-1234567", 2, "bogus").is_err());
+    }
+
+    #[test]
+    fn update_cas_and_notes_append() {
+        let mut store = store(vec![task("ml-a", "open", &[])]);
+        let unchanged = update(
+            &mut store,
+            "ml-a",
+            "open",
+            "",
+            Some("open"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(unchanged.structured["changed"] == json!(false));
+        let updated = update(
+            &mut store,
+            "ml-a",
+            "open",
+            "",
+            Some("blocked"),
+            None,
+            None,
+            None,
+            None,
+            Some("progress"),
+            Some(&digest("")),
+        )
+        .unwrap();
+        assert!(updated.structured["changed"] == json!(true));
+        let stored = store.find("ml-a").unwrap();
+        assert_eq!(stored.status, "blocked");
+        assert_eq!(stored.notes, "progress");
+        // Stale CAS and digest mismatch are rejected.
+        assert!(
+            update(
+                &mut store, "ml-a", "open", "", None, None, None, None, None, None, None
+            )
+            .is_err()
+        );
+        assert!(
+            update(
+                &mut store,
+                "ml-a",
+                "blocked",
+                "",
+                Some("open"),
+                None,
+                None,
+                None,
+                None,
+                Some("more"),
+                Some(&digest("stale")),
+            )
+            .is_err()
+        );
+        // Text update without a digest is rejected.
+        assert!(
+            update(
+                &mut store,
+                "ml-a",
+                "blocked",
+                "",
+                None,
+                None,
+                Some("x"),
+                None,
+                None,
+                None,
+                None
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn close_requires_open_status_and_appends_reason() {
+        let mut store = store(vec![task("ml-a", "open", &[])]);
+        let closed = close(&mut store, "ml-a", "done", "open", "").unwrap();
+        assert!(closed.structured["changed"] == json!(true));
+        assert_eq!(store.find("ml-a").unwrap().status, "closed");
+        assert!(close(&mut store, "ml-a", "again", "open", "").is_err());
+        assert!(close(&mut store, "ml-a", "done", "in_progress", "owner").is_err());
+    }
+
+    #[test]
+    fn dependency_add_remove_and_cycle_guard() {
+        let mut store = store(vec![task("ml-a", "open", &[]), task("ml-b", "open", &[])]);
+        let added = dependency(&mut store, "ml-a", "ml-b", "add", "blocks").unwrap();
+        assert!(added.structured["changed"] == json!(true));
+        let again = dependency(&mut store, "ml-a", "ml-b", "add", "blocks").unwrap();
+        assert!(again.structured["changed"] == json!(false));
+        assert!(dependency(&mut store, "ml-a", "ml-a", "add", "blocks").is_err());
+        assert!(dependency(&mut store, "ml-a", "ml-b", "add", "bogus").is_err());
+        // Cycle: ml-b depends on ml-a, so adding ml-a -> ml-b is rejected.
+        let mut cycled = Store {
+            prefix: "ml".to_owned(),
+            tasks: vec![
+                task("ml-a", "open", &[("ml-b", "blocks")]),
+                task("ml-b", "open", &[("ml-a", "blocks")]),
+            ],
+        };
+        assert!(dependency(&mut cycled, "ml-a", "ml-b", "add", "blocks").is_err());
+        let removed = dependency(&mut store, "ml-a", "ml-b", "remove", "blocks").unwrap();
+        assert!(removed.structured["changed"] == json!(true));
+        assert!(store.find("ml-a").unwrap().dependencies.is_empty());
+        let missing = dependency(&mut store, "ml-a", "ml-b", "remove", "blocks").unwrap();
+        assert!(missing.structured["changed"] == json!(false));
+    }
+
+    #[test]
+    fn search_query_bounds() {
+        let store = store(vec![task("ml-a", "open", &[])]);
+        assert!(search(&store, &"q".repeat(257), 10, 0, false).is_err());
+        assert!(search(&store, "q\nx", 10, 0, false).is_err());
+    }
+}

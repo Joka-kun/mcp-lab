@@ -1,0 +1,21 @@
+{
+  "name": "lab_update_preview",
+  "description": "Preview an exact production change. Show the baseline, target and plan_id for operator approval.",
+  "inputSchema": {
+    "properties": {
+      "source": {
+        "enum": ["local", "github", "rollback"],
+        "title": "Source",
+        "type": "string"
+      }
+    },
+    "required": ["source"],
+    "title": "lab_update_previewArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "additionalProperties": true,
+    "title": "lab_update_previewOutput",
+    "type": "object"
+  }
+}

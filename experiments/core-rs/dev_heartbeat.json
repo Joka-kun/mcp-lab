@@ -1,0 +1,28 @@
+{
+  "description": "Explicitly renew the native ownership lease for long agent work; the authorized owner only.",
+  "inputSchema": {
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "attempt_id": {
+        "type": "string"
+      },
+      "session_token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "attempt_id"
+    ],
+    "type": "object",
+    "title": "dev_heartbeatArguments"
+  },
+  "name": "dev_heartbeat",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_heartbeatDictOutput"
+  }
+}

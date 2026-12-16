@@ -1,0 +1,48 @@
+{
+  "name": "dev_task_search",
+  "description": "Search the original Beads tasks across statuses, with linked run ID/status where present.\n        Use limit=0 for all, brief=true for large lists, or page by offset.\n        Read dev_context with the Bead ID for typed dependencies and the next step on the same task.\n        ",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      },
+      "query": {
+        "default": "",
+        "maxLength": 256,
+        "title": "Query",
+        "type": "string"
+      },
+      "limit": {
+        "default": 20,
+        "minimum": 0,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "offset": {
+        "default": 0,
+        "minimum": 0,
+        "title": "Offset",
+        "type": "integer"
+      },
+      "brief": {
+        "default": false,
+        "title": "Brief",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "workspace_id"
+    ],
+    "type": "object",
+    "title": "dev_task_searchArguments"
+  },
+  "outputSchema": {
+    "items": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "type": "array",
+    "title": "dev_task_searchListOutput"
+  }
+}

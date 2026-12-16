@@ -1,0 +1,65 @@
+{
+  "name": "lab_status",
+  "description": "Return Core, workspace and worker status with the current component integrity summary.",
+  "inputSchema": {
+    "properties": {},
+    "title": "lab_statusArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "properties": {
+      "access_profile": {
+        "enum": ["full", "read_only", "project_management"],
+        "title": "Access Profile",
+        "type": "string"
+      },
+      "product": { "title": "Product", "type": "string" },
+      "version": { "title": "Version", "type": "string" },
+      "core_status": { "title": "Core Status", "type": "string" },
+      "state_status": { "title": "State Status", "type": "string" },
+      "product_stage": { "title": "Product Stage", "type": "string" },
+      "developer_profile_status": { "title": "Developer Profile Status", "type": "string" },
+      "developer_component_count": { "title": "Developer Component Count", "type": "integer" },
+      "installed_developer_component_count": { "title": "Installed Developer Component Count", "type": "integer" },
+      "component_integrity_status": { "title": "Component Integrity Status", "type": "string" },
+      "agent_side_developer_component_count": { "title": "Agent Side Developer Component Count", "type": "integer" },
+      "qualified_developer_component_count": { "title": "Qualified Developer Component Count", "type": "integer" },
+      "registered_workspace_count": { "title": "Registered Workspace Count", "type": "integer" },
+      "schema_version": { "title": "Schema Version", "type": "integer" },
+      "mcp_interface_version": { "title": "Mcp Interface Version", "type": "integer" },
+      "build_git_sha": { "title": "Build Git Sha", "type": "string" },
+      "workflow_queued_runs": { "anyOf": [{ "type": "integer" }, { "type": "null" }], "title": "Workflow Queued Runs" },
+      "workflow_running_runs": { "anyOf": [{ "type": "integer" }, { "type": "null" }], "title": "Workflow Running Runs" },
+      "worker_capacity": { "title": "Worker Capacity", "type": "integer" },
+      "host_resource_slots": { "title": "Host Resource Slots", "type": "integer" },
+      "broker_capacity": { "anyOf": [{ "additionalProperties": true, "type": "object" }, { "type": "null" }], "title": "Broker Capacity" },
+      "effective_worker_capacity": { "title": "Effective Worker Capacity", "type": "integer" }
+    },
+    "required": [
+      "access_profile",
+      "product",
+      "version",
+      "core_status",
+      "state_status",
+      "product_stage",
+      "developer_profile_status",
+      "developer_component_count",
+      "installed_developer_component_count",
+      "component_integrity_status",
+      "agent_side_developer_component_count",
+      "qualified_developer_component_count",
+      "registered_workspace_count",
+      "schema_version",
+      "mcp_interface_version",
+      "build_git_sha",
+      "workflow_queued_runs",
+      "workflow_running_runs",
+      "worker_capacity",
+      "host_resource_slots",
+      "broker_capacity",
+      "effective_worker_capacity"
+    ],
+    "title": "lab_statusOutput",
+    "type": "object"
+  }
+}

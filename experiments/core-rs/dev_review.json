@@ -1,0 +1,28 @@
+{
+  "description": "Review the verified tree using the ownership attempt_id from dev_claim. The verification attempt.id identifies evidence only.",
+  "inputSchema": {
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "attempt_id": {
+        "type": "string"
+      },
+      "session_token": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "attempt_id"
+    ],
+    "type": "object",
+    "title": "dev_reviewArguments"
+  },
+  "name": "dev_review",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_reviewDictOutput"
+  }
+}
