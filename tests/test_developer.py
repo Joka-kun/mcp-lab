@@ -956,6 +956,47 @@ class DeveloperServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "restart paging"):
             developer.queue_view(self.workspace, cursor, view="unfinished")
 
+    def test_unfinished_queue_uses_latest_event_and_all_scoped_activity_for_cursor(self):
+        def save(index, **extra):
+            run_id = f"{index:032x}"
+            run_store.save({
+                "id": run_id, "workspace_id": self.workspace, "status": "failed",
+                "attempts": [], "beads_task": f"test-{index}",
+                **extra,
+            })
+            return run_id
+
+        first_id = save(1)
+        second_id = save(2)
+        save(1, checkpoint={"revision": 7, "saved_at": "fixture-time", "sha256": "a" * 64})
+        legacy = save(3)
+        closed = save(4, beads_outcome={"status": "closed"})
+        foreign = save(5, workspace_id="other")
+        with run_store._database() as db:
+            db.execute("DELETE FROM workflow_events WHERE run_id=?", (legacy,))
+            db.execute("UPDATE workflow_events SET sequence=9000 WHERE run_id=?", (closed,))
+            db.execute("UPDATE workflow_events SET sequence=9001 WHERE run_id=?", (foreign,))
+
+        sequence, rows = run_store.unfinished_page(self.workspace, None, 0, 10)
+        self.assertEqual(sequence, 9000)
+        self.assertEqual([row["id"] for row in rows], [first_id, second_id])
+        self.assertEqual(run_store.unfinished_page("empty", 0, 0, 10), (0, []))
+
+        first = developer.queue_view(self.workspace, view="unfinished", limit=1)
+        item, = first["runs"]
+        self.assertEqual((item["run_id"], item["revision"], item["saved_at"], item["has_draft"]),
+                         (first_id, 7, "fixture-time", True))
+        cursor = first["next_cursor"]
+        self.assertIsNotNone(cursor)
+        save(5, workspace_id="other")
+        second = developer.queue_view(self.workspace, cursor, view="unfinished", limit=1)
+        self.assertEqual([row["run_id"] for row in second["runs"]], [second_id])
+        self.assertIsNone(second["next_cursor"])
+
+        save(4, beads_outcome={"status": "closed"})
+        with self.assertRaisesRegex(ValueError, "queue changed since the cursor was issued; restart paging"):
+            developer.queue_view(self.workspace, cursor, view="unfinished", limit=1)
+
     def test_scoped_queue_is_verified_inventory_and_excludes_run_secrets(self):
         head = self.git("rev-parse", "HEAD")
 

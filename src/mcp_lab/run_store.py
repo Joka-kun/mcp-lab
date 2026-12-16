@@ -224,31 +224,36 @@ _DELIVERY_STATUS = """CASE WHEN json_type(payload, '$.delivery') = 'object'
      THEN 'published' END"""
 
 
+# The run_id, sequence index can seek to the final event, without walking a run's history.
+_LATEST_RUN_EVENT = "SELECT MAX(sequence) FROM workflow_events WHERE run_id=r.id"
+
+
 def unfinished_page(
     workspace_id: str, expected_sequence: int | None, offset: int, limit: int,
 ) -> tuple[int, list[Any]]:
     """Page task runs by last activity. Never project the private checkpoint body."""
     with _database() as db:
         db.execute("BEGIN")
+        # Include activity from hidden runs when validating a cursor.
         sequence = db.execute(
-            """SELECT COALESCE(MAX(e.sequence), 0) FROM workflow_events e
-               JOIN workflow_runs r ON r.id=e.run_id
-               WHERE json_extract(r.payload,'$.workspace_id')=?""", (workspace_id,),
+            f"""SELECT COALESCE(MAX(({_LATEST_RUN_EVENT})), 0) FROM workflow_runs r
+                WHERE json_extract(r.payload,'$.workspace_id')=?""", (workspace_id,),
         ).fetchone()[0]
         if expected_sequence is not None and sequence != expected_sequence:
             raise ValueError("queue changed since the cursor was issued; restart paging")
         rows = db.execute(
-            """SELECT r.id, r.status, json_extract(payload,'$.base_commit') AS base,
-                      json_extract(payload,'$.beads_task') AS task,
-                      json_extract(payload,'$.checkpoint.revision') AS revision,
-                      json_extract(payload,'$.checkpoint.saved_at') AS saved_at,
-                      json_extract(payload,'$.checkpoint.sha256') IS NOT NULL AS has_draft
-               FROM workflow_runs r JOIN workflow_events e ON e.run_id=r.id
-               WHERE json_extract(payload,'$.workspace_id')=?
-                 AND json_type(payload,'$.beads_task')='text'
-                 AND json_extract(payload,'$.beads_outcome') IS NULL
-                 AND r.status IN ('awaiting_candidate','queued','running','interrupted','failed','verified')
-               GROUP BY r.id ORDER BY MAX(e.sequence) DESC LIMIT ? OFFSET ?""",
+            f"""SELECT r.id, r.status, json_extract(payload,'$.base_commit') AS base,
+                       json_extract(payload,'$.beads_task') AS task,
+                       json_extract(payload,'$.checkpoint.revision') AS revision,
+                       json_extract(payload,'$.checkpoint.saved_at') AS saved_at,
+                       json_extract(payload,'$.checkpoint.sha256') IS NOT NULL AS has_draft
+                FROM workflow_runs r
+                JOIN workflow_events e ON e.sequence=({_LATEST_RUN_EVENT})
+                WHERE json_extract(payload,'$.workspace_id')=?
+                  AND json_type(payload,'$.beads_task')='text'
+                  AND json_extract(payload,'$.beads_outcome') IS NULL
+                  AND r.status IN ('awaiting_candidate','queued','running','interrupted','failed','verified')
+                ORDER BY e.sequence DESC LIMIT ? OFFSET ?""",
             (workspace_id, limit + 1, offset),
         ).fetchall()
         return sequence, rows
