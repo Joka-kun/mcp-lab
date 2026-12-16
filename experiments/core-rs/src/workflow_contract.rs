@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -27,42 +27,15 @@ fn lower_oid(value: &str, lengths: &[usize]) -> bool {
 }
 
 fn read_run(fixture: &Fixture<'_>, run_id: &str) -> Result<(Value, Option<String>), Failure> {
-    if !lower_oid(run_id, &[32]) {
-        return Err("use a valid workflow run ID".into());
-    }
-    // Project fields from one recorded row, not private run payloads.
-    let row = fixture
-        .database()?
-        .query_row(
-            "SELECT status, json_extract(payload, '$.id'), json_extract(payload, '$.status'),
-                    json_extract(payload, '$.beads_task'), json_extract(payload, '$.review.decision'),
-                    json_extract(payload, '$.review.verified_tree'), json_extract(payload, '$.dispatch_wait.reason')
-             FROM workflow_runs WHERE id = ?1",
-            [run_id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, Option<String>>(6)?,
-                ))
-            },
-        )
-        .optional()?
-        .ok_or("unknown local run")?;
-    let (status, payload_id, payload_status, task_id, decision, tree, dispatch_wait) = row;
-    if payload_id != run_id || status != payload_status {
-        return Err("inconsistent workflow identity in closed fixture".into());
-    }
+    let run = crate::workflow_runs::stored_run(&fixture.database()?, run_id)?
+        .ok_or(crate::workflow_runs::RunError::Unknown)?;
+    let value = run.data();
     Ok((
         json!({
-            "run_id": run_id, "status": status, "task_id": task_id,
-            "review_decision": decision, "review_verified_tree": tree,
+            "run_id": run_id, "status": run.status(), "task_id": value["beads_task"],
+            "review_decision": value["review"]["decision"], "review_verified_tree": value["review"]["verified_tree"],
         }),
-        dispatch_wait,
+        value["dispatch_wait"]["reason"].as_str().map(str::to_owned),
     ))
 }
 

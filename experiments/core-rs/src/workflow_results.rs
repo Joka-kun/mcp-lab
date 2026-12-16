@@ -1,0 +1,340 @@
+//! Evidence for one fixture run. Never start, resume, claim or renew a workflow.
+use std::{
+    io::{Read, Seek, SeekFrom},
+    os::unix::fs::MetadataExt,
+    sync::LazyLock,
+};
+
+use regex_lite::Regex;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    Failure, Payload,
+    fixture::{Directory, Fixture},
+    workflow_runs::{self, Run, RunError},
+};
+
+const EXCERPT: usize = 512;
+const TAIL: usize = 16_384;
+pub(super) const ARGUMENTS: [&str; 2] = ["run_id", "session_token"];
+
+#[derive(Deserialize)]
+pub(super) struct Request {
+    pub(super) run_id: String,
+    pub(super) session_token: Option<String>,
+}
+
+fn pattern(source: &str) -> Regex {
+    Regex::new(source).expect("fixed workflow log pattern")
+}
+
+static UNIT_COUNTS: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?m)^FAILED \((([a-z ]+=[0-9]{1,6})(?:, [a-z ]+=[0-9]{1,6})*)\)$"));
+static UNIT_FAILURE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?m)^(?:FAIL|ERROR):\s+[^\n]*?\(([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)+)\)\s*$",
+    )
+});
+static RUST_COUNTS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?m)^test result: FAILED\. ([0-9]{1,6}) passed; ([0-9]{1,6}) failed;")
+});
+static RUST_CODE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^error\[(E[0-9]{4})\]:"));
+static PYTEST_COUNTS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?m)^=+ ([0-9]{1,6}) failed(?:, [0-9]{1,6} passed)?(?:, [0-9]{1,6} skipped)? in [0-9.]+s =+$",
+    )
+});
+static CAPABILITY_SHAPE: LazyLock<Regex> = LazyLock::new(|| pattern(r"[a-f0-9]{32}\.[a-f0-9]{64}"));
+static NPM_CODE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?m)^npm (?:ERR!|error) code (E[A-Z0-9]{1,24})$"));
+
+fn excerpt(value: &Value) -> String {
+    value.as_str().unwrap_or("").chars().take(EXCERPT).collect()
+}
+
+fn step_active(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        Value::Number(n) => n.as_f64() != Some(0.0),
+    }
+}
+
+fn bounded_attempt(value: &Value) -> Value {
+    let mut result = json!({"id": value["id"]});
+    if let Some(base) = value.get("base_commit") {
+        result["base_commit"] = base.clone();
+    }
+    result["status"] = value["status"].clone();
+    result["check_exit_code"] = value["check_exit_code"].clone();
+    result["verified_tree"] = value["verified_tree"].clone();
+    result["error"] = Value::String(excerpt(&value["error"]));
+    result
+}
+
+fn unit_failure(code: i64, tail: &str) -> Option<String> {
+    // Match Python splitlines for the exact discovery-sentinel lines.
+    for line in tail.split(|c| {
+        matches!(
+            c,
+            '\r' | '\n' | '\x0b' | '\x0c' | '\x1c'..='\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}'
+        )
+    }) {
+        let reason = match line {
+            "MCP_LAB_CHECK_DISCOVERY_FAILED" => {
+                "test discovery failed; select a matching operator-approved profile"
+            }
+            "MCP_LAB_CHECK_NO_TESTS" => "no tests discovered",
+            "MCP_LAB_CHECK_ALL_SKIPPED" => "all tests skipped",
+            "MCP_LAB_CHECK_NO_SUCCESSFUL_TESTS" => "no successful tests",
+            _ => continue,
+        };
+        return Some(format!("Check failed (exit code {code}): {reason}."));
+    }
+    let counts = UNIT_COUNTS.captures(tail)?;
+    let (mut failed, mut errors) = (0_u32, 0_u32);
+    for field in counts[1].split(", ") {
+        let (key, value) = field.split_once('=')?;
+        match key {
+            "failures" => failed = value.parse().ok()?,
+            "errors" => errors = value.parse().ok()?,
+            _ => (),
+        }
+    }
+    if failed == 0 && errors == 0 {
+        return None;
+    }
+    let mut result =
+        format!("Check failed (exit code {code}): {failed} failures, {errors} errors.");
+    let mut ids = Vec::new();
+    for found in UNIT_FAILURE.captures_iter(tail) {
+        let id = found.get(1)?.as_str();
+        if id.len() <= 128 && id.rsplit('.').next()?.starts_with("test") && !ids.contains(&id) {
+            ids.push(id);
+            if ids.len() == 3 {
+                break;
+            }
+        }
+    }
+    if !ids.is_empty() {
+        result.push_str(&format!(" Tests: {}.", ids.join(", ")));
+    }
+    Some(result)
+}
+
+fn portable_failure(code: i64, tail: &str) -> Option<String> {
+    match code {
+        124 => return Some("Check failed (exit code 124): execution timeout.".into()),
+        137 => {
+            return Some(
+                "Check failed (exit code 137): process killed (resource limit or signal).".into(),
+            );
+        }
+        _ => (),
+    }
+    let prefix = format!("Check failed (exit code {code}):");
+    if let Some(found) = RUST_COUNTS.captures(tail) {
+        return Some(format!(
+            "{prefix} Rust tests: {} passed, {} failed.",
+            &found[1], &found[2]
+        ));
+    }
+    let mut codes = Vec::new();
+    for found in RUST_CODE.captures_iter(tail) {
+        let compiler = found.get(1)?.as_str();
+        if !codes.contains(&compiler) {
+            codes.push(compiler);
+            if codes.len() == 3 {
+                break;
+            }
+        }
+    }
+    if !codes.is_empty() {
+        return Some(format!(
+            "{prefix} Rust compiler codes: {}.",
+            codes.join(", ")
+        ));
+    }
+    if let Some(found) = PYTEST_COUNTS.captures(tail) {
+        return Some(format!("{prefix} pytest: {} failed.", &found[1]));
+    }
+    if let Some(found) = NPM_CODE.captures(tail)
+        && matches!(
+            &found[1],
+            "ERESOLVE"
+                | "ENOENT"
+                | "EACCES"
+                | "ENOSPC"
+                | "ETIMEDOUT"
+                | "ECONNRESET"
+                | "EINTEGRITY"
+                | "ELIFECYCLE"
+        )
+    {
+        return Some(format!("{prefix} npm code {}.", &found[1]));
+    }
+    None
+}
+
+fn logs_directory(
+    fixture: &Fixture<'_>,
+    directory: Option<&Directory>,
+    run_id: &str,
+    attempt: usize,
+    stored: &str,
+) -> Option<Directory> {
+    let leaf = format!("attempt-{attempt}");
+    let expected = fixture.path().join("runs").join(run_id).join(&leaf);
+    // Compare the exact lexical location, then open the attempt from the
+    // selected run FD. Never open a path taken from persisted metadata.
+    if expected.to_str()? != stored {
+        return None;
+    }
+    directory?.optional_private_subdir(&leaf).ok()?
+}
+
+fn read_log(directory: &Directory, name: &str, tail: bool) -> Option<String> {
+    let mut file = directory.open_file(name, u64::MAX).ok()?;
+    let info = file.metadata().ok()?;
+    if info.uid() != rustix::process::getuid().as_raw() {
+        return None;
+    }
+    let limit = if tail { TAIL } else { EXCERPT * 4 };
+    if tail {
+        file.seek(SeekFrom::Start(info.len().saturating_sub(limit as u64)))
+            .ok()?;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit as u64).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    Some(if tail {
+        text.into_owned()
+    } else {
+        text.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .chars()
+            .take(EXCERPT)
+            .collect()
+    })
+}
+
+fn check_excerpt(
+    fixture: &Fixture<'_>,
+    directory: Option<&Directory>,
+    run_id: &str,
+    run: &Run,
+) -> String {
+    let value = run.data();
+    let attempts = run.attempts();
+    if step_active(&value["rebase_check"]) {
+        // Old generation logs are not proof for a rebased candidate.
+        if run.status() != "failed" {
+            return String::new();
+        }
+        let error = excerpt(&value["error"]);
+        return if error.is_empty() {
+            attempts
+                .last()
+                .map(|a| excerpt(&a["error"]))
+                .unwrap_or_default()
+        } else {
+            error
+        };
+    }
+    let Some(attempt) = attempts.last() else {
+        return String::new();
+    };
+    let code = attempt["check_exit_code"]
+        .as_i64()
+        .filter(|code| *code != 0);
+    let fallback = code.map_or_else(String::new, |code| {
+        portable_failure(code, "").unwrap_or_else(|| format!("Check failed (exit code {code})."))
+    });
+    if matches!(code, Some(124 | 137)) {
+        return fallback;
+    }
+    let Some(directory) = attempt["directory"]
+        .as_str()
+        .and_then(|path| logs_directory(fixture, directory, run_id, attempts.len(), path))
+    else {
+        return fallback;
+    };
+    for name in ["check.stderr.txt", "check.stdout.txt"] {
+        let Some(text) = read_log(&directory, name, code.is_some()) else {
+            continue;
+        };
+        if let Some(code) = code {
+            if let Some(summary) =
+                unit_failure(code, &text).or_else(|| portable_failure(code, &text))
+            {
+                return summary;
+            }
+        } else if !text.is_empty() {
+            return text;
+        }
+    }
+    fallback
+}
+
+fn has_private(value: &Value, known: &[Option<&str>]) -> bool {
+    let private = |text: &str| {
+        CAPABILITY_SHAPE.is_match(text)
+            || known
+                .iter()
+                .flatten()
+                .any(|token| !token.is_empty() && text.contains(token))
+    };
+    match value {
+        Value::String(text) => private(text),
+        Value::Array(items) => items.iter().any(|v| has_private(v, known)),
+        Value::Object(items) => items
+            .iter()
+            .any(|(k, v)| private(k) || has_private(v, known)),
+        _ => false,
+    }
+}
+
+pub(super) fn results(
+    fixture: &Fixture<'_>,
+    request: &Request,
+    principal: &str,
+    full: bool,
+    writable: bool,
+) -> Result<Payload, Failure> {
+    let directory = workflow_runs::directory(fixture, &request.run_id)?;
+    let run = workflow_runs::read(fixture, directory.as_ref(), &request.run_id, full, writable)?;
+    let value = run.data();
+    let ownership = value["beads_principal"].as_str().map(|owner| {
+        json!({"agent_id": owner, "label": value["beads_label"], "current": principal == owner})
+    });
+    let attempts = run.attempts();
+    let result = json!({
+        "run_id": request.run_id,
+        "status": run.status(),
+        "task_id": value["beads_task"],
+        "attempts": attempts[attempts.len().saturating_sub(5)..].iter().map(bounded_attempt).collect::<Vec<_>>(),
+        "review_decision": value["review"]["decision"],
+        "review_verified_tree": value["review"]["verified_tree"],
+        "pull_request": value["delivery"]["pull_request"],
+        "local_publication": value["local_publication"],
+        "beads_outcome": value["beads_outcome"],
+        "ownership": ownership,
+        "check_excerpt": check_excerpt(fixture, directory.as_ref(), &request.run_id, &run),
+    });
+    // These capabilities must never cross the results boundary, even if a
+    // malformed fixture duplicated one in a nominally public field or log.
+    if has_private(
+        &result,
+        &[
+            value["beads_attempt"].as_str(),
+            request.session_token.as_deref(),
+        ],
+    ) {
+        return Err(RunError::PrivateEvidence.into());
+    }
+    Payload::object(result)
+}

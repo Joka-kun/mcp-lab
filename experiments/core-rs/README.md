@@ -1,10 +1,10 @@
-# Rust: 13 инструментов MCP stdio на фикстуре
+# Rust: 15 инструментов MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
 `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
-`openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`, `developer_skills_list` и
-`developer_skill_read`.
+`openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
+`developer_skills_list`, `developer_skill_read`, `dev_session_open` и `dev_results`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
 `null` и `structuredContent`.
@@ -20,6 +20,7 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/check_workspace_rename.py -v
 .venv/bin/python experiments/core-rs/check_workspace_lifecycle.py -v
 .venv/bin/python experiments/core-rs/check_workflow_contract.py -v
+.venv/bin/python experiments/core-rs/check_dev_results.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
 .venv/bin/python experiments/core-rs/check_openspec.py -v
 # Только для отдельной квалификации нативных чтений на Linux amd64:
@@ -35,8 +36,8 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   ключом SQLite NOCASE, пользовательское имя remote и отсутствующий локальный
   checkout. Только для закрытой копии с отдельным именем допустим режим SQLite
   `immutable=1`; не подставляйте рабочую БД. Лимиты: 8 МиБ и 1000 строк, при
-  превышении отказ. Rust не использует `MCP_LAB_STATE_DIR`, не выполняет
-  миграции. Списки не открывают каталоги проектов.
+  превышении отказ. Rust не использует `MCP_LAB_STATE_DIR` и не меняет схему.
+  Списки не открывают каталоги проектов.
 - `workspace_unregister_preview` по полному ID считает ссылки на проекты и
   задания в `queued`, `running`, `awaiting_candidate` в той же закрытой копии.
   Он проверяет наличие только выбранного каталога внутри временной фикстуры,
@@ -134,12 +135,28 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   view и event watermark; скрытое событие делает старый курсор непригодным.
   Git-HEAD и сырой `base64`-курсор здесь проверяет Python, Rust получает
   уже разобранный курсор. Снимок не сообщает живую вместимость Broker.
-  `dev_results`, `dev_queue` и `dev_session_open` не объявлены в Rust:
-  Python `dev_results` проверяется на legacy `run.json` только в профиле
-  `full` и одноразовой базе. После исправления Python нужна отдельная
-  проверка, что `read_only` и `project_management` не создают строки run/event
-  и не меняют каталоги. Этот тест не закрепляет старое поведение ограниченных
-  профилей. Обычная сборка не включает тестовый адаптер.
+  Тестовая проекция использует тот же reader строки run, что и `dev_results`.
+  Обычная сборка не включает page/cursor-адаптер. `dev_queue` не объявлен.
+- `dev_session_open` выдаёт capability только в `full`, не открывая фикстуру.
+  Как у Python, токен HMAC-SHA256 действителен только в выдавшем его процессе,
+  без отдельного таймера. Перезапуск отзывает прежние токены. Токен выбирает
+  логического владельца, но не расширяет права MCP-профиля.
+- `dev_results` работает с приватной временной v10 фикстурой под `/tmp`. Он
+  возвращает результат одного run, не обновляя lease и не читая входные
+  данные воркера. `read_only` и `project_management` читают ограниченный
+  legacy `run.json` без записи; `full` импортирует его только при
+  `MCP_LAB_SPIKE_WRITABLE=1`. При двух конкурентных вызовах сохраняются ровно
+  один run и один event в общей транзакции. Проверены откат и чтение после
+  перезапуска уже без legacy-файла.
+- Для `check_excerpt` разрешены только `check.stderr.txt` и
+  `check.stdout.txt` последней попытки под конкретным run. Файлы открываются
+  по дескриптору без ссылок. Успешная проверка отдаёт максимум 512 символов;
+  ошибка разбирает последние 16 КиБ и возвращает только краткую сводку из
+  разрешённых шаблонов. Неверный путь не открывается; если результат содержит
+  токен попытки или строку формата bearer capability, вызов отклоняется без её вывода. Как и в тестах Python,
+  timeout и kill не открывают логи. Legacy receipt и payload ограничены 1 МиБ,
+  а каталог фикстуры и legacy-файл должны быть приватными. Это стенд,
+  не проверка действующего реестра или логов.
 - Общая граница временных файлов находится в `src/fixture.rs`: приватный корень
   открывается без переходов по симлинкам, режим по умолчанию только для чтения.
   `inventory.rs` проецирует строки, `skills.rs` читает закреплённые файлы и
@@ -155,8 +172,8 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   `project_list`, второй весь каталог из 15 навыков. Время в мс включает
   stdio и разбор ответа клиентом. RSS в КиБ из /proc сразу после первого
   вызова, не пик. p50 — медиана, p95 — ближайший верхний ранг.
-- Оба стенда читают одну и ту же фикстуру. Rust объявляет 13 инструментов;
-  контрольный Python сохраняет прежние 12 (без операции `workspace_rename`),
+- Оба стенда читают одну и ту же фикстуру. Rust объявляет 15 инструментов;
+  контрольный Python сохраняет прежние 12 (без `workspace_rename`, `dev_session_open` и `dev_results`),
   не объявляет смену каталога и не повторяет часть дополнительных проверок Rust.
   Поэтому каталог замера не равноразмерен. Полный Python Core используется как эталон
   ответа; в skill-тесте его неизменённый читатель направлен на временную копию.
@@ -178,7 +195,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 | Домен | Python | Rust на фикстуре | Осталось |
 | --- | ---: | ---: | ---: |
 | `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 7 | 17 |
-| Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 0 | 20 |
+| Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 2 | 18 |
 | `dev_task*`: нативное хранилище и переходы Beads | 6 | 0 | 6 |
 | `openspec_*`: нативные чтения, записи и валидация | 8 | 4 | 4 |
 | `codebase_*`: индекс, подтверждение ревизии и границы покрытия | 4 | 0 | 4 |
@@ -186,7 +203,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 | `lab_*`: статус, backup/restore, обновление | 7 | 0 | 7 |
 | `host_*`, `infrastructure_*`, `docker_*`: доступ и подтверждения | 14 | 0 | 14 |
 | `documents_*`: явно подключённые коллекции | 3 | 0 | 3 |
-| **Всего** | **89** | **13** | **76** |
+| **Всего** | **89** | **15** | **74** |
 
 Перед заменой Core нужны доказательства на одном точном SHA и образе:
 

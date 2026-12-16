@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
+getrandom = "=0.4.4"
+hmac = "=0.13.0"
+regex-lite = "=0.1.9"
 percent-encoding = "2"
 rmcp = { version = "=3.15.0", default-features = false, features = ["server", "transport-io"] }
 rusqlite = { version = "=0.44.0", features = ["bundled"] }

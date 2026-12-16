@@ -1,0 +1,34 @@
+{
+  "description": "Execution and review results for one run; a pure read that never discloses the attempt token.",
+  "inputSchema": {
+    "properties": {
+      "run_id": {
+        "title": "Run Id",
+        "type": "string"
+      },
+      "session_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Session Token"
+      }
+    },
+    "required": [
+      "run_id"
+    ],
+    "type": "object",
+    "title": "dev_resultsArguments"
+  },
+  "name": "dev_results",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_resultsDictOutput"
+  }
+}

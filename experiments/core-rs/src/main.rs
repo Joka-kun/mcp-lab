@@ -9,7 +9,10 @@ mod openspec;
 mod openspec_native;
 mod project_catalog;
 mod project_name;
+mod sessions;
 mod skills;
+mod workflow_results;
+mod workflow_runs;
 
 use std::{env, error::Error, path::PathBuf};
 
@@ -39,10 +42,12 @@ enum FixtureTool {
     ProjectDiscover,
     ProjectAttach,
     WorkspaceRename,
+    DevSessionOpen,
+    DevResults,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 13] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 15] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -117,6 +122,16 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 13] = [
         },
         "Error executing tool developer_skill_read",
     ),
+    (
+        include_str!("../dev_session_open.json"),
+        FixtureTool::DevSessionOpen,
+        "Error executing tool dev_session_open",
+    ),
+    (
+        include_str!("../dev_results.json"),
+        FixtureTool::DevResults,
+        "Error executing tool dev_results",
+    ),
 ];
 
 // Keep old clients' text and structured representations without leaking MCP
@@ -169,6 +184,7 @@ struct Spike {
     dir: PathBuf,
     writable: bool,
     profile: Profile,
+    sessions: sessions::Sessions,
     tools: Vec<Entry>,
 }
 
@@ -225,14 +241,75 @@ impl ServerHandler for Spike {
         let permitted = match read {
             FixtureTool::ProjectAttach => writable && self.profile != Profile::ReadOnly,
             FixtureTool::WorkspaceRename => writable && self.profile == Profile::Full,
+            FixtureTool::DevSessionOpen => self.profile == Profile::Full,
             _ => true,
         };
         // Permission must be checked before processing arguments or touching the fixture.
         if !permitted {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+            let message = if matches!(read, FixtureTool::DevSessionOpen) {
+                format!("{unavailable}: this connection does not authorize the requested operation")
+            } else {
+                unavailable.into()
+            };
+            return Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into());
         }
         let dir = self.dir.clone();
         let task = match read {
+            FixtureTool::DevSessionOpen => {
+                if params.arguments.is_some_and(|args| !args.is_empty()) {
+                    return Err(ErrorData::invalid_params(
+                        "dev_session_open takes no arguments",
+                        None,
+                    ));
+                }
+                let result = self.sessions.issue().and_then(Payload::object).map_or_else(
+                    |_| CallToolResult::error(vec![ContentBlock::text(unavailable)]),
+                    Payload::into_result,
+                );
+                return Ok(result.into());
+            }
+            FixtureTool::DevResults => {
+                let args = params.arguments.unwrap_or_default();
+                if args
+                    .keys()
+                    .any(|key| !workflow_results::ARGUMENTS.contains(&key.as_str()))
+                {
+                    return Err(ErrorData::invalid_params(
+                        "dev_results accepts only declared arguments",
+                        None,
+                    ));
+                }
+                let Ok(request) = serde_json::from_value::<workflow_results::Request>(
+                    serde_json::Value::Object(args),
+                ) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                };
+                let principal = match self.sessions.principal(request.session_token.as_deref()) {
+                    Ok(principal) => principal,
+                    Err(message) => {
+                        return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                            "{unavailable}: {message}"
+                        ))])
+                        .into());
+                    }
+                };
+                if let Err(error) = workflow_runs::validate_id(&request.run_id) {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                        "{unavailable}: {error}"
+                    ))])
+                    .into());
+                }
+                let full = self.profile == Profile::Full;
+                tokio::task::spawn_blocking(move || {
+                    workflow_results::results(
+                        &Fixture::open_disposable(&dir, writable)?,
+                        &request,
+                        &principal,
+                        full,
+                        writable,
+                    )
+                })
+            }
             FixtureTool::ProjectDiscover | FixtureTool::ProjectAttach => {
                 let attach = matches!(read, FixtureTool::ProjectAttach);
                 let keys: &[&str] = if attach {
@@ -352,6 +429,8 @@ impl ServerHandler for Spike {
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {
                     format!("{unavailable}: {domain}")
+                } else if let Some(domain) = error.downcast_ref::<workflow_runs::RunError>() {
+                    format!("{unavailable}: {domain}")
                 } else {
                     unavailable.into()
                 };
@@ -386,6 +465,7 @@ async fn main() -> Result<(), Failure> {
             .into(),
         writable,
         profile,
+        sessions: sessions::Sessions::new()?,
         tools: DESCRIPTORS
             .iter()
             .map(|(descriptor, read, unavailable)| {

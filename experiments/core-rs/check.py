@@ -140,9 +140,9 @@ def server(kind, env, command=None, *, stderr=None):
         session.send("notifications/initialized", {})
         tools = session.list_tools()
         listed = perf_counter_ns()
-        # Keep new writes out of the small Python timing control. The real
-        # server is used for descriptor and call parity of workspace_rename.
-        expected = TOOLS if kind != "python" else {k: v for k, v in TOOLS.items() if k != "workspace_rename"}
+        # The small timing control is not a registry writer or issuer.
+        timing_excluded = {"workspace_rename", "dev_session_open", "dev_results"}
+        expected = TOOLS if kind != "python" else {k: v for k, v in TOOLS.items() if k not in timing_excluded}
         if any(tools.get(name) != descriptor for name, descriptor in expected.items()):
             raise AssertionError("inventory tool descriptor drift")
         if [name for name in tools if name in expected] != list(expected):

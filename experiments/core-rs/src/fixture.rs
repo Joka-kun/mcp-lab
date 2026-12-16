@@ -37,12 +37,20 @@ pub(super) struct Fixture<'a> {
 
 impl<'a> Fixture<'a> {
     pub(super) fn open(path: &'a Path, writable: bool) -> Result<Self, Failure> {
+        Self::open_scoped(path, writable, writable)
+    }
+
+    pub(super) fn open_disposable(path: &'a Path, writable: bool) -> Result<Self, Failure> {
+        Self::open_scoped(path, writable, true)
+    }
+
+    fn open_scoped(path: &'a Path, writable: bool, under_tmp: bool) -> Result<Self, Failure> {
         if !path.is_absolute() || path == Path::new("/") {
             return Err("expected a private fixture directory".into());
         }
-        if writable {
+        if under_tmp {
             if path == Path::new("/tmp") || !path.starts_with("/tmp") {
-                return Err("writable fixtures must be below /tmp".into());
+                return Err("disposable fixtures must be below /tmp".into());
             }
             checked_path(
                 path.to_str()
@@ -56,11 +64,11 @@ impl<'a> Fixture<'a> {
                 return Err("invalid fixture path".into());
             };
             root = root.subdir(part)?;
-            if writable {
+            if under_tmp {
                 let stat = fstat(&root.0)?;
                 if index == 0 {
                     if stat.st_uid != 0 || stat.st_mode & 0o1000 == 0 {
-                        return Err("writable fixtures require a protected /tmp directory".into());
+                        return Err("disposable fixtures require a protected /tmp directory".into());
                     }
                 } else {
                     // SQLite needs a stable directory entry for its rollback journal.
