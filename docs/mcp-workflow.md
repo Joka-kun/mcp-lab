@@ -4,6 +4,13 @@ Begin with [workspace orientation](agent-navigation.md) and check the returned p
 
 Keep the ownership `attempt_id` from `dev_claim` for every subsequent mutation. The `attempt.id` in the verification result identifies evidence only.
 
+Start ready work with `dev_claim`, not a manual `in_progress` status. Follow
+`handoff.tool`: `awaiting_candidate` means the agent must prepare and submit
+the diff with `dev_submit_patch`. No Worker is running at this stage.
+`dev_resume` does not submit a draft. Inspect stale bases, exhausted attempts
+and cancelled runs rather than retrying them. A completed check is not review,
+publication or task closure.
+
 Use the same authenticated stdio endpoint for all registered workspaces with `mcp-lab server run`. Configure the worker once in the trusted launch environment.
 
 | Variable | Example or requirement |

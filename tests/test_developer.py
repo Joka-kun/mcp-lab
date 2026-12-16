@@ -88,6 +88,11 @@ class FakeBeads:
                     "count": 1, "reclaimed": [{"id": self.TASK, "assignee": released}],
                 }))
             return SimpleNamespace(returncode=0, stdout=json.dumps({"count": 0, "reclaimed": []}))
+        if "unclaim" in argv:
+            if self.owner != self._actor(argv) or self.owner != argv[argv.index("--if-assignee") + 1]:
+                return SimpleNamespace(returncode=1, stdout="")
+            self.owner = None
+            return SimpleNamespace(returncode=0, stdout="{}")
         if "heartbeat" in argv:
             actor = self._actor(argv)
             if self.owner == actor and not self.closed_reason:
@@ -472,19 +477,91 @@ class DeveloperServiceTests(unittest.TestCase):
                 principal="mcplab-session-a", attempt_id="0" * 32,
             )
 
-    def test_crash_between_claim_and_run_recovers_by_reclaim(self):
+    def test_failed_first_admission_releases_only_the_new_claim(self):
+        for stage in ("beads_service.owned_request", "start_run"):
+            with self.subTest(stage=stage), patch("mcp_lab.developer." + stage, side_effect=OSError("failure")):
+                with self.assertRaisesRegex(OSError, "failure"):
+                    self.claim()
+                self.assertIsNone(self.beads.owner)
+                self.assertIsNone(run_store.find_submission(self.workspace, f"beads:{self.TASK}"))
+        self.assertEqual(len(self.beads.commands("unclaim", "--if-assignee", "mcplab-session-a")), 2)
+        self.assertEqual(self.claim("mcplab-session-b")["status"], "claimed")
+
+    def test_failed_admission_never_releases_an_existing_or_transferred_lease(self):
+        self.beads.owner = "mcplab-session-a"
+        with patch("mcp_lab.developer.start_run", side_effect=ValueError("invalid input")):
+            with self.assertRaisesRegex(ValueError, "invalid input"):
+                self.claim()
+        self.assertEqual(self.beads.owner, "mcplab-session-a")
+        self.beads.owner = None
+
+        def transferred(*args, **kwargs):
+            self.beads.owner = "mcplab-session-b"
+            raise OSError("failure")
+
+        with patch("mcp_lab.developer.start_run", side_effect=transferred):
+            with self.assertRaisesRegex(OSError, "failure"):
+                self.claim()
+        self.assertEqual(self.beads.owner, "mcplab-session-b")
+        self.assertFalse(self.beads.commands("unclaim"))
+
+    def test_lost_start_response_does_not_release_a_durable_run(self):
         real_start = developer.start_run
-        calls = {"n": 0}
 
-        def flaky_start(*args, **kwargs):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise OSError("crash after the claim")
-            return real_start(*args, **kwargs)
+        def lost(*args, **kwargs):
+            real_start(*args, **kwargs)
+            raise OSError("response lost")
 
-        with patch("mcp_lab.developer.start_run", side_effect=flaky_start):
-            with self.assertRaises(OSError):
+        with patch("mcp_lab.developer.start_run", side_effect=lost):
+            with self.assertRaisesRegex(OSError, "response lost"):
+                self.claim()
+        self.assertFalse(self.beads.commands("unclaim"))
+        stored = run_store.find_submission(self.workspace, f"beads:{self.TASK}")
+        self.assertEqual(self.claim()["run_id"], stored["id"])
+
+    def test_failed_release_preserves_the_original_admission_error(self):
+        with (
+            patch("mcp_lab.developer.start_run", side_effect=ValueError("invalid input")),
+            patch("mcp_lab.beads.release", side_effect=OSError("cleanup error")),
+        ):
+            with self.assertRaisesRegex(ValueError, "invalid input") as error:
+                self.claim()
+        self.assertIn("dev_context", error.exception.__notes__[0])
+
+    def test_transfer_before_initial_token_prevents_grant(self):
+        with patch("mcp_lab.beads.owner_of", return_value="another"):
+            with self.assertRaisesRegex(ValueError, "ownership transferred"):
+                self.claim()
+        stored = run_store.find_submission(self.workspace, f"beads:{self.TASK}")
+        self.assertNotIn("beads_attempt", stored)
+        self.assertFalse(self.beads.commands("unclaim"))
+
+    def test_maximum_native_task_preserves_all_requirements(self):
+        request = "T" * 256 + "\n\n" + "Ж" * 20_000
+        with patch("mcp_lab.beads.owned_request", return_value=request):
+            run = self.claim()
+        self.assertEqual(get_run(run["run_id"])["request"], request)
+        with self.assertRaisesRegex(ValueError, "16000"):
+            developer.start_run(self.workspace, request, ["/usr/bin/python"], worker_image="fixture")
+
+    def test_concurrent_same_session_retry_cannot_rotate_an_inflight_token(self):
+        real_record = developer._record_ownership
+
+        def record(*args, **kwargs):
+            stored, checkpoint = real_record(*args, **kwargs)
+            with self.assertRaisesRegex(ValueError, "dev_claim already in progress"):
+                self.claim()
+            return stored, checkpoint
+
+        with patch("mcp_lab.developer._record_ownership", side_effect=record):
+            result = self.claim()
+        self.assertEqual(get_run(result["run_id"])["beads_attempt"], result["attempt_id"])
+
+    def test_crash_between_claim_and_run_recovers_by_reclaim(self):
+        with patch("mcp_lab.developer.start_run", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
                 self.claim("mcplab-session-a")
+
         # The task stays owned in Beads with no run record; after the native
         # lease expires, the next claim reclaims it and the idempotent
         # submission creates the missing run.
@@ -558,10 +635,14 @@ class DeveloperServiceTests(unittest.TestCase):
             ({"status": "queued"}, "dev_results", "dev_results"),
             ({"status": "running"}, "dev_results", "dev_results"),
             ({"status": "failed"}, "dev_resume", "dev_claim"),
+            ({"status": "failed", "attempts": [{}, {}, {}]}, "dev_results", "dev_results"),
+            ({"status": "failed", "attempts": [], "error": "resource impossible"}, "dev_results", "dev_results"),
             ({"status": "interrupted"}, "dev_resume", "dev_claim"),
             ({"status": "unknown"}, "dev_results", "dev_results"),
             ({"status": "verified", "review": {"decision": "approved"}}, "dev_results", "dev_results"),
             (verified, "dev_review", "dev_claim"),
+            ({**verified, "review": {"decision": "changes_requested", "verified_tree": tree}},
+             "dev_submit_patch", "dev_claim"),
             ({**approved, "attempts": [{"verified_tree": "e" * 64}]}, "dev_review", "dev_claim"),
             (approved, "dev_publish_preview", "dev_publish_preview"),
             (published, "dev_complete", "dev_claim"),
@@ -751,11 +832,40 @@ class DeveloperServiceTests(unittest.TestCase):
         )
         self.assertEqual(first["status"], "claimed")
         self.assertEqual(first["run_status"], "awaiting_candidate")
+        self.assertEqual(first["handoff"]["tool"], "dev_submit_patch")
+        self.assertFalse(first["handoff"]["stale_base"])
+        with self.assertRaisesRegex(ValueError, "dev_submit_patch"):
+            developer.resume_work(first["run_id"], principal=first["agent_id"], attempt_id=first["attempt_id"])
         self.assertRegex(first["attempt_id"], r"[0-9a-f]{32}")
         stored = get_run(first["run_id"])
         self.assertEqual(stored["status"], "awaiting_candidate")
         self.assertEqual(stored["beads_principal"], "mcplab-session-a")
         self.assertEqual(stored["beads_task"], self.TASK)
+
+    def test_stale_reclaim_directs_both_surfaces_to_evidence(self):
+        def claim():
+            return developer.claim_task(self.TASK, self.workspace, "owner", "fixture", ["/usr/bin/python"])
+
+        first = claim()
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "move")
+        again = claim()
+        self.assertEqual(first["run_id"], again["run_id"])
+        for result in (again, developer.run_context(first["run_id"], principal="owner")):
+            self.assertTrue(result["handoff"]["stale_base"])
+            self.assertEqual(result["handoff"]["tool"], "dev_results")
+
+    def test_cancelled_and_closed_runs_do_not_gain_fresh_ownership_or_heartbeats(self):
+        first = self.claim()
+        before = len(self.beads.calls)
+        for fields in ({"status": "cancelled"}, {"status": "verified", "beads_outcome": {"task_id": self.TASK}}):
+            with _locked_run(first["run_id"]) as (_, run):
+                run.update(fields)
+                run_store.save(run)
+            with self.assertRaisesRegex(ValueError, "dev_results"):
+                self.claim()
+            with self.assertRaisesRegex(ValueError, "dev_results"):
+                developer.heartbeat_work(first["run_id"], principal=first["agent_id"], attempt_id=first["attempt_id"])
+        self.assertEqual(len(self.beads.calls), before)
 
     def test_complete_work_requires_the_current_owner(self):
         verified = self.verified_run()

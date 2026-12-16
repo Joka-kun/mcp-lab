@@ -1163,7 +1163,8 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         expected_notes_sha256: str | None = None,
         session_token: str | None = None,
     ) -> dict[str, Any]:
-        """CAS-update task text with full SHA-256 and append progress. Close run-bound work via dev_complete."""
+        """CAS-update task text with full SHA-256 and append progress. Start work via dev_claim,
+        release ownership via dev_handoff, and close run-bound work via dev_complete."""
         require_write()
         from mcp_lab import developer
 
@@ -1300,7 +1301,8 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     ) -> dict[str, Any]:
         """Claim a Beads task using an operator-approved profile.
 
-        Resume the same task automatically from its returned checkpoint if present. If busy, work on
+        Follow handoff.tool. A new claim awaits your dev_submit_patch; it does not launch a Worker.
+        Inspect saved drafts and reconcile stale_base before reuse. If busy, work on
         independent tasks and retry after lease_expires_at. Never copy session or attempt tokens.
         Retain the ownership attempt_id for mutations. The verification attempt.id identifies evidence only."""
         require_write()

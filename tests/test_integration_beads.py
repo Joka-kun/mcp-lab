@@ -224,6 +224,17 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "depends_on": task_id, "operation": "add", "dependency_type": "blocks",
             }))
             self.assertFalse(duplicate_edge["changed"])
+            selected = {"workspace_id": workspace_id, "task_id": agent_task_id}
+            manual = await client.call_tool("dev_task_update", {
+                **selected, "expected_status": "open", "expected_assignee": "", "status": "in_progress",
+            })
+            self.assertTrue(manual.is_error)
+            self.assertIn("dev_claim", manual.content[0].text)
+            # Native --claim by itself accepts an open task with a live blocker.
+            blocked = await client.call_tool("dev_claim", selected)
+            self.assertTrue(blocked.is_error)
+            self.assertIn("not ready", blocked.content[0].text)
+            self.assertIsNone(beads.owner_of(root, workspace_id, agent_task_id))
             removed_edge = unwrap(await client.call_tool("dev_task_dependency", {
                 "workspace_id": workspace_id, "task_id": agent_task_id,
                 "depends_on": task_id, "operation": "remove", "dependency_type": "blocks",
@@ -240,8 +251,29 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         for _ in range(2)]
             task = {"task_id": agent_task_id, "workspace_id": workspace_id,
                     "profile_id": "python-tests", "project_id": project.id}
+            invalid = await client.call_tool("dev_claim", {
+                **task, "session_token": one, "spec_change": "invalid/name",
+            })
+            self.assertTrue(invalid.is_error)
+            failed = unwrap(await client.call_tool("dev_context", {
+                "workspace_id": workspace_id, "target": agent_task_id,
+            }))
+            self.assertEqual(failed["task"]["status"], "open")
+            self.assertFalse(failed["task"].get("assignee"))
+            self.assertIsNone(failed["run"])
             owner = unwrap(await client.call_tool("dev_claim", {**task, "session_token": one}))
+            self.assertEqual(owner["handoff"]["tool"], "dev_submit_patch")
             auth = {"run_id": owner["run_id"], "attempt_id": owner["attempt_id"], "session_token": one}
+            empty_resume = await client.call_tool("dev_resume", auth)
+            self.assertTrue(empty_resume.is_error)
+            self.assertIn("dev_submit_patch", empty_resume.content[0].text)
+            claimed_state = {**selected, "expected_status": "in_progress", "expected_assignee": owner["agent_id"]}
+            self.assertTrue((await client.call_tool("dev_task_update", {
+                **claimed_state, "session_token": two, "status": "open",
+            })).is_error)
+            self.assertTrue((await client.call_tool("dev_task_complete", {
+                **claimed_state, "session_token": one, "reason": "No verified evidence",
+            })).is_error)
             saved = unwrap(await client.call_tool("dev_handoff", {
                 **auth, "action": "save", "progress": "Draft only", "next_step": "Run tests", "patch": PATCH,
             }))
