@@ -533,8 +533,8 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         arguments = [
             "start", "--workspace-id", self.workspace, "--next-beads",
             "--worker-image", "fixture", "--queue", "--executor", "/opt/fixture",
-            "--check", "/usr/local/bin/python",
         ]
+        check = ["--check", "/usr/local/bin/python"]
         rows = [
             {"id": "mcplab-late", "priority": 2},
             {"id": "mcplab-b", "priority": 1},
@@ -549,11 +549,39 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             patch("mcp_lab.artifacts.component_install_status", return_value=Path(sys.executable)),
             patch("mcp_lab.beads.run_bounded_process", side_effect=read) as native,
         ):
-            self.assertEqual(self.call(*arguments)[1]["beads_task"], "mcplab-a")
-            self.assertEqual(self.call(*arguments)[1]["beads_task"], "mcplab-b")
-            self.assertEqual(self.call(*arguments)[1]["beads_task"], "mcplab-late")
-            self.assertEqual(self.call(*arguments), (0, {"status": "idle"}))
+            code, first = self.call(
+                *arguments, "--resource-cpus", "0.25", "--resource-memory-mb", "384",
+                "--resource-timeout-seconds", "240", *check,
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(first["beads_task"], "mcplab-a")
+            _, saved = self.call("status", first["id"])
+            self.assertEqual(saved["resource_cpus"], 0.25)
+            self.assertEqual(saved["resource_memory_bytes"], 384 * 1024**2)
+            self.assertEqual(saved["resource_timeout_seconds"], 240)
+
+            _, default = self.call(*arguments, *check)
+            self.assertEqual(default["beads_task"], "mcplab-b")
+            self.assertFalse(any(key.startswith("resource_") for key in default))
+            self.assertEqual(self.call(*arguments, *check)[1]["beads_task"], "mcplab-late")
+            self.assertEqual(self.call(*arguments, *check), (0, {"status": "idle"}))
             self.assertEqual(native.call_count, 7)
+
+    def test_next_beads_rejects_invalid_cpu_without_a_submission(self):
+        argv = [
+            "workflow", "start", "--workspace-id", self.workspace, "--next-beads", "--queue",
+            "--worker-image", "fixture", "--executor", "/opt/fixture", "--resource-cpus=nan",
+            "--check", "/usr/local/bin/python",
+        ]
+        with (
+            patch("mcp_lab.beads.next_request", return_value=("mcplab-abc", "Update the value")),
+            redirect_stderr(StringIO()) as stderr,
+            redirect_stdout(StringIO()) as stdout,
+        ):
+            self.assertEqual(main(argv), 1)
+        self.assertIn("resource_cpus must be a positive finite number", stderr.getvalue())
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(self.call("list"), (0, []))
 
     def test_explicit_inline_patch_is_not_deferred_as_implicit_recovery(self):
         from mcp_lab.orchestrator import resume_run

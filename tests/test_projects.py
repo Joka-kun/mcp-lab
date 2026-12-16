@@ -67,6 +67,28 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.git("remote"), "")
 
+    def test_discovery_limits_lookup_to_catalog_paths(self):
+        from contextlib import nullcontext
+        from mcp_lab import projects, state
+
+        with patch.dict(os.environ, {"MCP_LAB_PROJECTS_ROOT": str(self.repo.parent)}):
+            attached = projects.attach_project("My Alias", path=self.repo, repository=None, remote=None)
+            with state._database() as db:
+                db.execute("BEGIN")
+                db.executemany(
+                    "INSERT INTO projects(id,name,repository) VALUES (?,?,?)",
+                    ((f"p{i}", f"name{i}", f"owner/repo{i}") for i in range(1000)),
+                )
+                db.commit()
+                db.execute("PRAGMA query_only=ON")
+                # One path lookup is cheap. Abort an accidental full scan or sort.
+                db.set_progress_handler(lambda: 1, 1000)
+                with patch.object(projects, "_database", return_value=nullcontext(db)):
+                    self.assertEqual(projects.discover_local_projects("my alias"), [{
+                        "name": "My Alias", "path": str(self.repo),
+                        "project_id": attached.id, "workspace_id": attached.workspace_id,
+                    }])
+
     def test_attaching_a_plain_folder_is_refused_with_explicit_git_guidance(self):
         plain = self.repo.parent / "plain"
         plain.mkdir()

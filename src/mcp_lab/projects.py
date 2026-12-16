@@ -1,6 +1,7 @@
 """Explicit connections to local Git roots and optional GitHub repositories."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
@@ -124,14 +125,8 @@ def _verify_git_root(root: Path, *, trust_catalog_path: bool = False) -> None:
         raise ValueError("attach the Git repository root")
 
 
-def discover_local_projects(query: str = "") -> list[dict[str, str | None]]:
-    """Find eligible local Git roots under the configured catalog on demand."""
-    catalog = _catalog_root()
-    if len(query) > 160:
-        raise ValueError("project query must be at most 160 characters")
-    query = query.strip().casefold()
-    known = {project.path: project for project in list_projects() if project.path}
-    discovered = []
+def _catalog_git_roots(catalog: Path) -> list[Path]:
+    roots = []
     directories = [(catalog, 0)]
     visited = 0
     while directories:
@@ -159,21 +154,45 @@ def discover_local_projects(query: str = "") -> list[dict[str, str | None]]:
                     if depth == 0 and not os.path.lexists(path / ".git"):
                         directories.append((path, 1))
                     continue
-                relative = path.relative_to(catalog).as_posix()
-                project = known.get(str(path))
-                name = project.name if project else relative
-                if query not in relative.casefold() and query not in name.casefold():
-                    continue
-                try:
-                    _validate_name(name)
-                    _verify_git_root(path, trust_catalog_path=True)
-                except (OSError, ValueError):
-                    continue
-                discovered.append({
-                    "name": name, "path": str(path),
-                    "project_id": project.id if project else None,
-                    "workspace_id": project.workspace_id if project else None,
-                })
+                roots.append(path)
+    return roots
+
+
+def discover_local_projects(query: str = "") -> list[dict[str, str | None]]:
+    """Find eligible local Git roots under the configured catalog on demand."""
+    catalog = _catalog_root()
+    if len(query) > 160:
+        raise ValueError("project query must be at most 160 characters")
+    query = query.strip().casefold()
+    roots = _catalog_git_roots(catalog)
+    with _database() as connection:
+        rows = connection.execute(
+            """SELECT w.root_path, p.id, p.name, p.workspace_id
+               FROM workspaces w JOIN projects p ON p.workspace_id = w.id
+               WHERE w.root_path IN (SELECT value FROM json_each(?))""",
+            (json.dumps([str(path) for path in roots]),),
+        )
+        known = {row["root_path"]: row for row in rows}
+    discovered = []
+    for path in roots:
+        relative = path.relative_to(catalog).as_posix()
+        project = known.get(str(path))
+        name = project["name"] if project else relative
+        if query not in relative.casefold() and query not in name.casefold():
+            continue
+        try:
+            # Recheck the candidate before trusting a Git root after the registry lookup.
+            if path.resolve(strict=True) != path or not _is_catalog_git_root(path):
+                continue
+            _validate_name(name)
+            _verify_git_root(path, trust_catalog_path=True)
+        except (OSError, ValueError):
+            continue
+        discovered.append({
+            "name": name, "path": str(path),
+            "project_id": project["id"] if project else None,
+            "workspace_id": project["workspace_id"] if project else None,
+        })
     return sorted(discovered, key=lambda project: str(project["path"]))
 
 

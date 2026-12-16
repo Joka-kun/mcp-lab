@@ -1238,6 +1238,8 @@ def enqueue_next_beads(
     project_root: Path, workspace_id: str, check: list[str], *,
     project_id: str | None, worker_image: str, executor: str,
     spec_change: str | None = None, manifest_path: Path | None = None,
+    resource_memory_bytes: int | None = None, resource_cpus: float | None = None,
+    resource_timeout_seconds: int | None = None,
 ) -> dict[str, Any] | None:
     from mcp_lab.beads import next_request
 
@@ -1249,6 +1251,8 @@ def enqueue_next_beads(
         workspace_id, request, check, project_id=project_id, worker_image=worker_image,
         queue=True, executor=executor, beads_task=task_id, spec_change=spec_change,
         beads_root=project_root, beads_manifest=manifest_path,
+        resource_memory_bytes=resource_memory_bytes, resource_cpus=resource_cpus,
+        resource_timeout_seconds=resource_timeout_seconds,
     )
 
 

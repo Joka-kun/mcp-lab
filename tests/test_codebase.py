@@ -27,9 +27,9 @@ BINARY_SHA = "2" * 64
 
 class CodebaseReceiptTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        base = Path(self.temporary.name)
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.product = base / "mcp-lab"
+        self._track_scout_fallback(self.product)
         self.workspace = base / "workspace"
         self.product.mkdir()
         source = self.workspace / "src" / "mcp_lab"
@@ -52,8 +52,18 @@ class CodebaseReceiptTests(unittest.TestCase):
             "status_preview": "",
         }
 
-    def tearDown(self):
-        self.temporary.cleanup()
+    def _track_scout_fallback(self, product: Path) -> Path:
+        # Scout puts long-path runtimes outside the temporary product root.
+        identity = hashlib.sha256(os.fsencode(str(product))).hexdigest()[:16]
+        runtime = Path("/tmp") / f"mcp-lab-cbm-{os.getuid()}-{identity}"
+        self.assertFalse(os.path.lexists(runtime), "Scout test fallback must be new")
+
+        def cleanup():
+            if os.path.lexists(runtime):
+                shutil.rmtree(runtime)
+
+        self.addCleanup(cleanup)
+        return runtime
 
     def identity(self):
         return self.binary, "0.12.1", ARTIFACT_SHA, BINARY_SHA
@@ -61,9 +71,9 @@ class CodebaseReceiptTests(unittest.TestCase):
     def test_long_product_path_uses_private_short_runtime_without_relocating_cache(self):
         product = self.product / ("nested-" * 12)
         product.mkdir()
+        runtime = self._track_scout_fallback(product)
         env = _env(product, self.workspace)
-        runtime = Path(env["CBM_RUNTIME_DIR"])
-        self.addCleanup(shutil.rmtree, runtime)
+        self.assertEqual(env["CBM_RUNTIME_DIR"], str(runtime))
         self.assertEqual(runtime.parent, Path("/tmp"))
         self.assertLess(len(os.fsencode(runtime)), 48)
         self.assertEqual(runtime.stat().st_mode & 0o777, 0o700)
@@ -774,8 +784,6 @@ class CodebaseReceiptTests(unittest.TestCase):
 
     def remove_scout_reap_lock(self):
         runtime = Path(_env(self.product, self.workspace)["CBM_RUNTIME_DIR"])
-        if not runtime.is_relative_to(self.product):
-            self.addCleanup(shutil.rmtree, runtime)
         path = runtime / ".mcp-lab-reap.lock"
         path.unlink()
         return path
