@@ -177,7 +177,7 @@ fn latest_ids(db: &Connection) -> Result<(Vec<String>, i32), Error> {
             }
             ids.clear();
         }
-        let mut query = db.prepare(sql)?;
+        let mut query = db.prepare_cached(sql)?;
         let mut rows = query.query([])?;
         let mut scanned = 0;
         while ids.len() < RECENT_RUNS {

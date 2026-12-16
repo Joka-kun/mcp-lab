@@ -1850,7 +1850,7 @@ fn list_targets(db: &Connection, include_disabled: bool) -> Result<Vec<TargetInf
             " WHERE enabled = 1"
         }
     );
-    let mut query = db.prepare(&sql)?;
+    let mut query = db.prepare_cached(&sql)?;
     let mut rows = query.query([])?;
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
@@ -2634,7 +2634,7 @@ pub(super) fn infrastructure_reconcile() -> Result<Payload, Failure> {
     let now = now_utc();
     db.execute("BEGIN IMMEDIATE", [])?;
     let orphans: Vec<Value> = {
-        let mut query = db.prepare("SELECT r.id AS run_id, r.plan_id, r.attempt, p.target_id, p.operation_id, p.risk, p.resource_key, p.arguments_json FROM infrastructure_runs r JOIN infrastructure_plans p ON p.id = r.plan_id LEFT JOIN infrastructure_leases l ON l.run_id = r.id WHERE r.status = 'running' AND (l.run_id IS NULL OR l.expires_at <= ?1)")?;
+        let mut query = db.prepare_cached("SELECT r.id AS run_id, r.plan_id, r.attempt, p.target_id, p.operation_id, p.risk, p.resource_key, p.arguments_json FROM infrastructure_runs r JOIN infrastructure_plans p ON p.id = r.plan_id LEFT JOIN infrastructure_leases l ON l.run_id = r.id WHERE r.status = 'running' AND (l.run_id IS NULL OR l.expires_at <= ?1)")?;
         let mut rows = query.query([&now])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {

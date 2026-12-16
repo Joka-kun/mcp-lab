@@ -44,7 +44,7 @@ use rmcp::{
         Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
         Tool,
     },
-    service::{NotificationContext, RequestContext},
+    service::RequestContext,
     transport::stdio,
 };
 use serde::Serialize;
@@ -942,6 +942,8 @@ struct Spike {
     sessions: sessions::Sessions,
     blocking: Arc<Semaphore>,
     tools: Vec<Entry>,
+    /// Memoized tools/list payload: tools are immutable after construction.
+    tool_list: Vec<Tool>,
 }
 
 impl Spike {
@@ -965,18 +967,12 @@ impl ServerHandler for Spike {
         .with_instructions("Experimental MCP on private fixtures only; writes require explicit fixture write access.")
     }
 
-    async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
-        let _ = context.peer.notify_tool_list_changed().await;
-    }
-
     async fn list_tools(
         &self,
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(
-            self.tools.iter().map(|entry| entry.tool.clone()).collect(),
-        ))
+        Ok(ListToolsResult::with_all_items(self.tool_list.clone()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
@@ -1836,6 +1832,18 @@ async fn main() -> Result<(), Failure> {
         Some(value) if value == "1" => true,
         Some(_) => return Err("MCP_LAB_SPIKE_WRITABLE must be explicitly 1 or unset".into()),
     };
+    let tools: Vec<Entry> = DESCRIPTORS
+        .iter()
+        .map(|(descriptor, read, unavailable)| {
+            Ok(Entry {
+                tool: serde_json::from_str(descriptor)?,
+                read: *read,
+                unavailable,
+            })
+        })
+        .collect::<Result<_, serde_json::Error>>()?;
+    // Tools are immutable after construction; memoize the tools/list payload once.
+    let tool_list: Vec<Tool> = tools.iter().map(|entry| entry.tool.clone()).collect();
     let server = Spike {
         dir: env::var_os("MCP_LAB_SPIKE_DIR")
             .ok_or("MCP_LAB_SPIKE_DIR is required")?
@@ -1847,16 +1855,8 @@ async fn main() -> Result<(), Failure> {
         blocking: Arc::new(Semaphore::new(
             std::thread::available_parallelism().map_or(1, |count| count.get()),
         )),
-        tools: DESCRIPTORS
-            .iter()
-            .map(|(descriptor, read, unavailable)| {
-                Ok(Entry {
-                    tool: serde_json::from_str(descriptor)?,
-                    read: *read,
-                    unavailable,
-                })
-            })
-            .collect::<Result<_, serde_json::Error>>()?,
+        tools,
+        tool_list,
     };
     server.serve(stdio()).await?.waiting().await?;
     Ok(())

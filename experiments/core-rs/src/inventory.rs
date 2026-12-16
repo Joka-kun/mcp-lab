@@ -35,7 +35,7 @@ fn read_rows<T>(
     sql: &str,
     convert: impl Fn(&Row<'_>) -> Result<T, Failure>,
 ) -> Result<Vec<T>, Failure> {
-    let mut query = db.prepare(sql)?;
+    let mut query = db.prepare_cached(sql)?;
     let mut rows = query.query([i64::try_from(MAX_ROWS + 1)?])?;
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
@@ -427,7 +427,7 @@ pub(super) fn project_for_workspace(
     db: &Connection,
     workspace_id: &str,
 ) -> Result<Option<ProjectInfo>, Failure> {
-    let mut query = db.prepare(&format!("{PROJECT_SELECT} WHERE p.workspace_id = ?1"))?;
+    let mut query = db.prepare_cached(&format!("{PROJECT_SELECT} WHERE p.workspace_id = ?1"))?;
     let mut rows = query.query([workspace_id])?;
     rows.next()?.map(project_row).transpose()
 }
