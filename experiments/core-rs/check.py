@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 RUST = HERE / "target/release/mcp-lab-core-spike"
 SNAPSHOT = "workspace-snapshot.sqlite3"
-TOOLS = {name: json.loads((HERE / f"{name}.json").read_text()) for name in ("workspace_list", "project_list")}
+INVENTORIES = ("workspace_list", "project_list")
+TOOLS = {name: json.loads((HERE / f"{name}.json").read_text())
+         for name in (*INVENTORIES, "developer_skills_list")}
 COMMANDS = {
     "core": [Path(sys.executable).with_name("mcp-lab"), "--root", ROOT, "server", "run", "--read-only"],
     "python": [sys.executable, HERE / "reference.py"],
@@ -104,12 +107,13 @@ class Session:
 
 
 @contextmanager
-def server(kind, env):
+def server(kind, env, command=None, *, stderr=None):
     previous = signal.signal(signal.SIGALRM, deadline)
     signal.alarm(12)
     start = perf_counter_ns()
     try:
-        with subprocess.Popen(COMMANDS[kind], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        with subprocess.Popen(command or COMMANDS[kind], env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr) as proc:
             try:
                 session = Session(proc)
                 info = session.rpc("initialize", INIT)["result"]
@@ -147,9 +151,8 @@ def successful_read(session, name):
     return value
 
 
-def sample(kind, env, warm=0):
-    name = "project_list"
-    with server(kind, env) as (session, metrics):
+def sample(kind, env, warm=0, *, name="project_list", command=None):
+    with server(kind, env, command) as (session, metrics):
         start = perf_counter_ns()
         value = successful_read(session, name)
         metrics["first_ms"] = (perf_counter_ns() - start) / 1e6
@@ -165,9 +168,14 @@ def sample(kind, env, warm=0):
         return value, metrics
 
 
-def inventory(env):
-    return {p.name: (p.stat().st_mtime_ns, p.read_bytes())
-            for p in Path(env["MCP_LAB_SPIKE_DIR"]).iterdir()}
+def inventory(env, key="MCP_LAB_SPIKE_DIR"):
+    base = Path(env[key])
+    result = {}
+    for path in base.rglob("*"):
+        info = path.lstat()
+        data = path.read_bytes() if stat.S_ISREG(info.st_mode) else None
+        result[str(path.relative_to(base))] = info.st_mode, info.st_mtime_ns, info.st_nlink, data
+    return result
 
 
 class Contract(unittest.TestCase):
@@ -176,7 +184,7 @@ class Contract(unittest.TestCase):
             with self.subTest(populated=populated), fixture(populated) as env:
                 before = inventory(env)
                 with server("core", env) as (session, _):
-                    expected = {name: successful_read(session, name) for name in TOOLS}
+                    expected = {name: successful_read(session, name) for name in INVENTORIES}
                 workspaces = expected["workspace_list"]["structuredContent"]["result"]
                 projects = expected["project_list"]["structuredContent"]["result"]
                 self.assertEqual([row["name"] for row in workspaces], ["alpha", "Beta", 'Зета "Ё"'] if populated else [])
@@ -217,7 +225,7 @@ class Contract(unittest.TestCase):
             with server("rust", env) as (session, _):
                 for name in ("unknown", "workspace_unregister", "project_attach", "project_import", "project_move"):
                     self.assertIn("error", session.rpc("tools/call", {"name": name}))
-                for name in TOOLS:
+                for name in INVENTORIES:
                     invalid = {"name": name, "arguments": {"path": "outside"}}
                     self.assertIn("error", session.rpc("tools/call", invalid))
                     successful_read(session, name)
@@ -252,30 +260,30 @@ class Contract(unittest.TestCase):
                         conn.commit()
                 before = inventory(env)
                 with server("rust", env) as (session, _):
-                    for name in TOOLS:
+                    for name in INVENTORIES:
                         failure = session.rpc("tools/call", call_params(name))["result"]
                         self.assertTrue(failure["isError"])
                         self.assertNotIn(env["HOME"], json.dumps(failure))
                 self.assertEqual(inventory(env), before)
 
 
-def benchmark(rounds=20, warm=25):
+def benchmark(rounds=20, warm=25, *, name="project_list", make_fixture=fixture, core_command=None):
     samples = {"python": [], "rust": []}
     order = list(samples)
-    with fixture() as env:
+    with make_fixture() as env:
         before = inventory(env)
-        expected = sample("core", env)[0]
+        expected = sample("core", env, name=name, command=core_command)[0]
         for _ in range(rounds):
             order = order[1:] + order[:1]
             for kind in order:
-                value, metrics = sample(kind, env, warm)
+                value, metrics = sample(kind, env, warm, name=name)
                 if value != expected:
                     raise AssertionError("differential mismatch")
                 samples[kind].append(metrics)
         if inventory(env) != before:
             raise AssertionError("snapshot changed")
     for kind, group in samples.items():
-        stats = {"variant": kind, "tools": group[0]["tools"], "operation": "project_list"}
+        stats = {"variant": kind, "tools": group[0]["tools"], "operation": name}
         for key in ("init_ms", "list_ms", "first_ms", "warm_ms", "rss_kib"):
             values = sorted(x for row in group for x in (row[key] if key == "warm_ms" else [row[key]]))
             stats[key] = {"n": len(values), "p50": round(median(values), 4),

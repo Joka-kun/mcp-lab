@@ -1,18 +1,20 @@
-"""Two-tool timing control. Not a replacement for the canonical Python server."""
+"""Small-catalog timing control. Not a replacement for the canonical Python server."""
 
 import os
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from mcp.server import MCPServer
 
+from mcp_lab import superpowers
 from mcp_lab.projects import _project
 from mcp_lab.server import ProjectInfo, WorkspaceInfo, _workspace_info
 from mcp_lab.state import _from_row
 
-server = MCPServer("MCP Lab two-tool timing control")
+server = MCPServer("MCP Lab isolated timing control")
 
 
 @contextmanager
@@ -47,5 +49,18 @@ def project_list() -> list[ProjectInfo]:
         return [ProjectInfo(**asdict(_project(row))) for row in rows]
 
 
+def configure_package_fixture():
+    # The canonical Python reader normally locates assets next to its module.
+    # Repoint only this test process to the same disposable assets as Rust.
+    superpowers.__file__ = str(Path(os.environ["MCP_LAB_SPIKE_DIR"]) / "superpowers.py")
+
+
+@server.tool()
+def developer_skills_list() -> dict[str, Any]:
+    """List the pinned, integrity-checked Superpowers skills available to ChatGPT."""
+    return superpowers.list_skills()
+
+
 if __name__ == "__main__":
+    configure_package_fixture()
     server.run(transport="stdio")
