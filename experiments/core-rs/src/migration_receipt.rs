@@ -53,3 +53,20 @@ pub(super) fn status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payloa
     // Paths and other data in the receipt are returned as data, never opened.
     Payload::object(receipt)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_error_messages_are_fixed() {
+        assert_eq!(
+            StatusError::InvalidId.to_string(),
+            "a canonical registered workspace ID is required"
+        );
+        assert_eq!(
+            StatusError::Schema.to_string(),
+            "unsupported migration receipt schema"
+        );
+    }
+}
