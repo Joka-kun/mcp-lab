@@ -83,6 +83,8 @@ private operator journal holds deployment receipts and rollback details.
   audit rows without changing Worker admission or inferring resource usage.
 - [x] Refill the worker queue without rescanning a saturated backlog and
   reserve aggregate capacity for workers still staging their checkout.
+- [x] Account fractional CPU requests exactly in queue and Broker budgets
+  (100 × 0.13 fits in 13 CPUs), independently of Docker's effective quotas.
 - [x] Specify when a CPU-wide job can pause queue refills. The default of
   zero keeps backfill unlimited.
 - [x] Reduce repeat reads in host diagnostics and receipt counts without

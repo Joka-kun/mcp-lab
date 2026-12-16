@@ -735,7 +735,18 @@ def _read_check_log(path: Path, *, tail: bool) -> str:
         return ""
 
 
+def _resource_impossible(run: dict[str, Any]) -> bool:
+    return str(run.get("error", "")).startswith("resource request is impossible:")
+
+
 def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
+    if run.get("status") == "failed" and _resource_impossible(run):
+        # Admission refused the current candidate before a check ran. Older
+        # logs do not explain this result; never project raw Broker diagnostics.
+        return (
+            "Verification did not start: the requested resources exceed Broker limits. "
+            "Check the approved test profile and Broker limits before retrying."
+        )
     attempts = run.get("attempts") or []
     if run.get("rebase_check"):
         # A previous generation's logs, or a check invalidated by a later
@@ -777,7 +788,7 @@ def _run_step(run: dict[str, Any]) -> tuple[str, str]:
         if (
             len(run.get("attempts") or []) >= _MAX_ATTEMPTS
             or (run.get("error") and not run.get("attempts"))
-            or str(run.get("error", "")).startswith("resource request is impossible:")
+            or _resource_impossible(run)
         ):
             return status, "dev_results"
         return status, "dev_resume"
@@ -1358,11 +1369,9 @@ def _workspace_queue(workspace_id: str, cursor: str | None, limit: int, view: st
 
 def _profile_capacity(workspace_id: str) -> dict[str, Any]:
     """Estimate how many more Workers fit if all use the same profile."""
-    from fractions import Fraction
-
     from mcp_lab.broker import query_broker_capacity
     from mcp_lab.orchestrator import _broker_dispatch_budget
-    from mcp_lab.resources import RUN_CPUS, RUN_DISK_BYTES, ResourceReport
+    from mcp_lab.resources import RUN_CPUS, RUN_DISK_BYTES, ResourceReport, cpu_budget
     from mcp_lab.state import resolve_workspace
 
     workspace, _ = resolve_workspace(workspace_id)
@@ -1394,20 +1403,19 @@ def _profile_capacity(workspace_id: str) -> dict[str, Any]:
     # are already net. Keep fractional CPUs until the final division.
     cpu = None
     if host.cpu_slots is not None:
-        cpu = max(0, Fraction(str(host.cpu_slots)) - Fraction(str(reserved)))
+        cpu = max(0, cpu_budget(host.cpu_slots) - cpu_budget(reserved))
     memory = host.memory_bytes
     caps = [] if host.disk_bytes is None else [host.disk_bytes // RUN_DISK_BYTES]
     if remaining is not None:
         slots, free_cpu, free_memory = remaining
         caps.append(slots)  # includes the shared PID budget and optional Worker cap
-        broker_cpu = Fraction(str(free_cpu))
-        cpu = broker_cpu if cpu is None else min(cpu, broker_cpu)
+        cpu = free_cpu if cpu is None else min(cpu, free_cpu)
         memory = free_memory if memory is None else min(memory, free_memory)
 
     def ceiling(profile: dict[str, Any]) -> int | None:
         bounds = caps.copy()
         if cpu is not None:
-            bounds.append(cpu // Fraction(str(profile.get("cpus", RUN_CPUS))))
+            bounds.append(cpu // cpu_budget(profile.get("cpus", RUN_CPUS)))
         if memory is not None:
             bounds.append(memory // profile.get("memory_bytes", RUN_MEMORY_BYTES))
         value = min(bounds, default=None)
