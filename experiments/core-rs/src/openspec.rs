@@ -217,3 +217,17 @@ pub(super) fn read_artifact(
         size_bytes,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artifact_arguments_are_exactly_the_declared_set() {
+        assert_eq!(
+            ARGUMENTS,
+            &["workspace_id", "change", "artifact", "capability"][..]
+        );
+        assert!(!ARGUMENTS.contains(&"limit"));
+    }
+}
