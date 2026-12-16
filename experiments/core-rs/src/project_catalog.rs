@@ -76,8 +76,25 @@ fn library(name: &str) -> Option<PathBuf> {
     .find(|path| path.is_file())
 }
 
+// The loader and optional Git libraries are fixed for the whole process.
+// Cache them once so per-candidate Git probes skip repeated stat calls.
+fn git_libraries() -> Result<(PathBuf, Vec<PathBuf>), Failure> {
+    static CACHE: std::sync::OnceLock<Result<(PathBuf, Vec<PathBuf>), &'static str>> =
+        std::sync::OnceLock::new();
+    let cached = CACHE.get_or_init(|| {
+        let loader = library("ld-linux-x86-64.so.2").ok_or("missing fixture Git loader")?;
+        let libs = ["libc.so.6", "libpcre2-8.so.0", "libz-ng.so.2", "libz.so.1"]
+            .into_iter()
+            .filter_map(library)
+            .collect();
+        Ok((loader, libs))
+    });
+    let (loader, libs) = cached.as_ref().map_err(|error| Failure::from(*error))?;
+    Ok((loader.clone(), libs.clone()))
+}
+
 fn git_command(path: &Path, gitdir: &Directory) -> Result<Command, Failure> {
-    let loader = library("ld-linux-x86-64.so.2").ok_or("missing fixture Git loader")?;
+    let (loader, libs) = git_libraries()?;
     let fd = gitdir.fd();
     let mut command = Command::new("/usr/bin/bwrap");
     command
@@ -109,13 +126,15 @@ fn git_command(path: &Path, gitdir: &Directory) -> Result<Command, Failure> {
         .arg("/lib64/ld-linux-x86-64.so.2")
         .arg("--chdir")
         .arg(path);
-    for lib in ["libc.so.6", "libpcre2-8.so.0", "libz-ng.so.2", "libz.so.1"] {
-        if let Some(source) = library(lib) {
-            command
-                .arg("--ro-bind")
-                .arg(source)
-                .arg(format!("/libs/{lib}"));
-        }
+    for source in &libs {
+        let name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("invalid fixture Git library name")?;
+        command
+            .arg("--ro-bind")
+            .arg(source)
+            .arg(format!("/libs/{name}"));
     }
     for (key, value) in [
         ("PATH", "/usr/bin"),
