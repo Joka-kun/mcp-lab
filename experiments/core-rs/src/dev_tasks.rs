@@ -674,13 +674,14 @@ fn dependency(
     if !matching {
         return receipt(false);
     }
-    let pairs: Vec<&Link> = store
+    let pairs = store
         .find(task_id)?
         .dependencies
         .iter()
         .filter(|link| link.id == depends_on)
-        .collect();
-    if pairs.len() != 1 {
+        .take(2)
+        .count();
+    if pairs != 1 {
         return Err(err(
             "dependency removal is ambiguous; inspect the native dependency graph first",
         ));
@@ -1213,6 +1214,16 @@ mod tests {
         assert_eq!(store.find("ml-a").unwrap().status, "closed");
         assert!(close(&mut store, "ml-a", "again", "open", "").is_err());
         assert!(close(&mut store, "ml-a", "done", "in_progress", "owner").is_err());
+    }
+
+    #[test]
+    fn ambiguous_dependency_removal_does_not_mutate_graph() {
+        let mut store = store(vec![
+            task("ml-a", "open", &[("ml-b", "blocks"), ("ml-b", "related")]),
+            task("ml-b", "open", &[]),
+        ]);
+        assert!(dependency(&mut store, "ml-a", "ml-b", "remove", "blocks").is_err());
+        assert_eq!(store.find("ml-a").unwrap().dependencies.len(), 2);
     }
 
     #[test]
