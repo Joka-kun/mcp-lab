@@ -152,7 +152,7 @@ services:
         - /opt/mcp-lab/.venv/bin/python
         - -c
         - "import socket; s=socket.socket(socket.AF_UNIX); s.connect('${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock'); s.close()"
-      interval: 5s
+      interval: 5s # 12 retries below preserve the prior ~60s failure window.
       timeout: 1s
       retries: 12
       start_period: 3s
