@@ -100,9 +100,11 @@ fn parse(mut args: Map<String, Value>) -> Result<Route, QueueError> {
         }
         _ => return Err(QueueError("limit: Input should be a valid integer")),
     };
-    let view = match args.remove("view") {
-        None => "candidates".to_owned(),
-        Some(Value::String(view)) => view,
+    // The omitted view is a static default, not an owned string.
+    let requested_view = args.remove("view");
+    let view = match &requested_view {
+        None => "candidates",
+        Some(Value::String(view)) => view.as_str(),
         _ => {
             return Err(QueueError(
                 "view: expected candidates, unfinished or capacity",
@@ -128,7 +130,7 @@ fn parse(mut args: Map<String, Value>) -> Result<Route, QueueError> {
             limit,
         }));
     }
-    let view = match view.as_str() {
+    let view = match view {
         "candidates" => View::Candidates,
         "unfinished" => View::Unfinished,
         _ => {
@@ -310,6 +312,38 @@ mod tests {
         assert!(matches!(scoped, Ok(Route::Scoped { .. })));
         let capacity = parse(args(json!({"workspace_id": "w", "view": "capacity"})).clone());
         assert!(matches!(capacity, Ok(Route::Capacity(_))));
+    }
+
+    #[test]
+    fn omitted_view_matches_explicit_candidates_without_changing_validation() {
+        for input in [
+            json!({}),
+            json!({"view": "candidates"}),
+            json!({"ignored": "extra"}),
+        ] {
+            assert!(matches!(parse(args(input)), Ok(Route::Global)));
+        }
+        for input in [
+            json!({"workspace_id": "w"}),
+            json!({"workspace_id": "w", "view": "candidates"}),
+            json!({"workspace_id": "w", "view": "candidates", "limit": 20}),
+        ] {
+            assert!(matches!(
+                parse(args(input)),
+                Ok(Route::Scoped {
+                    view: View::Candidates,
+                    limit: 20,
+                    cursor: None,
+                    ..
+                })
+            ));
+        }
+        for view in [json!(null), json!(false), json!(1), json!([]), json!("")] {
+            assert_eq!(
+                parse(args(json!({"view": view}))).err().unwrap().0,
+                "view: expected candidates, unfinished or capacity"
+            );
+        }
     }
 
     #[test]
