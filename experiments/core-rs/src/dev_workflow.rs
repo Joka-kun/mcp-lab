@@ -1,10 +1,10 @@
-//! Stage-2 fixture port of the dev-workflow tools from src/mcp_lab/server.py.
+//! Stage-2 port of the dev-workflow tools from src/mcp_lab/server.py.
 //!
 //! Signatures and tool names match the Python surface exactly; argument
-//! validation mirrors the Python defaults and constraints. Mutations reuse the
-//! closed-fixture run store (workflow_runs), the Beads store (dev_tasks) and
-//! the fixture's single-writer transaction boundary. Read-only handlers never
-//! mutate the fixture.
+//! validation mirrors the Python defaults and constraints. Run receipts live
+//! in the real SQLite workflow_runs store. Task and lease state live in the
+//! REAL native Beads store (dev_tasks owner/native), never a fixture JSON
+//! ledger. Read-only handlers never mutate the fixture.
 use rusqlite::params;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -405,6 +405,19 @@ pub(super) fn dev_heartbeat(
     let run = load_run(fixture, run_id)?;
     require_status(&run, "running")?;
     require_attempt(&run, attempt_id)?;
+    // The lease itself lives in the REAL native Beads store; the run receipt
+    // only records when it was last renewed.
+    let receipt = run.data();
+    let task_id = receipt["beads_task"]
+        .as_str()
+        .ok_or("run has no native Beads task to renew")?;
+    let principal = receipt["beads_principal"]
+        .as_str()
+        .ok_or("run has no native Beads principal")?;
+    let workspace_id = receipt["workspace_id"]
+        .as_str()
+        .ok_or("run has no registered workspace")?;
+    dev_tasks::heartbeat_task(fixture, workspace_id, task_id, principal)?;
     let renewed_at = now_millis();
     update_run(fixture, run_id, "running", |value| {
         value["lease_renewed_at"] = json!(renewed_at);
@@ -674,7 +687,7 @@ mod tests {
     }
 
     impl Env {
-        fn new() -> Result<Self, Failure> {
+        fn new() -> Result<Option<Self>, Failure> {
             let root =
                 std::path::Path::new("/tmp").join(format!("mcp-lab-wf-{}", uuid::Uuid::new_v4()));
             std::fs::DirBuilder::new().mode(0o700).create(&root)?;
@@ -694,7 +707,7 @@ mod tests {
             let attempt_pub_local = "2".repeat(32);
             let attempt_pub_export = "3".repeat(32);
             let attempt_pub_record = "4".repeat(32);
-            let task_id = "ml-claim".to_owned();
+            let task_id = crate::dev_tasks::native_task_id("ml", "ml-claim");
 
             let verified = json!({
                 "id": run_verified, "status": "verified", "beads_task": task_id,
@@ -789,24 +802,36 @@ mod tests {
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
             }
 
-            // Beads store with one open task.
-            let beads = root.join("beads").join(&workspace_id);
-            for dir in [root.join("beads"), beads.clone()] {
-                std::fs::DirBuilder::new().mode(0o700).create(dir)?;
-            }
-            std::fs::write(beads.join("config.yaml"), "issue-prefix: ml\n")?;
-            let issues = json!([{
-                "id": task_id, "title": "claim me", "status": "open", "priority": 2,
-                "issue_type": "task", "assignee": "", "description": "", "notes": "",
-                "dependencies": [], "dependents": [],
-            }]);
-            std::fs::write(beads.join("issues.json"), issues.to_string())?;
+            // REAL native Beads store: the pinned bd provisions an embedded
+            // Dolt store and seeds the one open task the workflow claims.
+            let binary = match crate::dev_tasks::pinned_bd_binary() {
+                Some(binary) => binary,
+                None => {
+                    eprintln!(
+                        "skipping dev_workflow native Beads tests: pinned bd binary unavailable"
+                    );
+                    return Ok(None);
+                }
+            };
+            let native_dir = root.join("native");
+            std::fs::DirBuilder::new().mode(0o700).create(&native_dir)?;
+            std::fs::copy(&binary, native_dir.join("bd"))?;
             std::fs::set_permissions(
-                beads.join("issues.json"),
-                std::fs::Permissions::from_mode(0o600),
+                native_dir.join("bd"),
+                std::fs::Permissions::from_mode(0o500),
+            )?;
+            let fixture = Fixture::open(&root, true)?;
+            let client = crate::dev_tasks::native::provision_store(&fixture, &workspace_id, "ml")?;
+            crate::dev_tasks::native::create(
+                &client,
+                "claim me",
+                "seed description",
+                "ml-claim",
+                2,
+                "task",
             )?;
 
-            Ok(Self {
+            Ok(Some(Self {
                 root,
                 run_verified,
                 run_running,
@@ -825,7 +850,7 @@ mod tests {
                 attempt_pub_record,
                 task_id,
                 workspace_id,
-            })
+            }))
         }
 
         fn writable(&self) -> Result<Fixture<'_>, Failure> {
@@ -853,10 +878,39 @@ mod tests {
             .collect()
     }
 
+    /// Provision the disposable native Beads environment, or skip the test
+    /// when the pinned bd binary is unavailable. Never falls back to JSON.
+    fn env() -> Result<Option<Env>, Failure> {
+        Env::new()
+    }
+
+    /// Read one task straight from the native store with the pinned bd CLI.
+    fn bd_show(env: &Env, task_id: &str) -> Result<Value, Failure> {
+        let output = std::process::Command::new(env.root.join("native").join("bd"))
+            .args(["--sandbox", "show", task_id, "--json", "--readonly"])
+            .env("HOME", &env.root)
+            .env("BEADS_DIR", env.root.join("beads").join(&env.workspace_id))
+            .env("BD_NON_INTERACTIVE", "1")
+            .env("BD_DISABLE_METRICS", "1")
+            .env("CI", "true")
+            .output()?;
+        if !output.status.success() {
+            return Err(format!(
+                "bd show failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+        let rows: Vec<Value> = serde_json::from_slice(&output.stdout)?;
+        rows.into_iter()
+            .next()
+            .ok_or("bd show returned no task".into())
+    }
+
     // Every mutation handler succeeds on a qualified writable fixture.
     #[test]
     fn qualified_writable_fixture_succeeds_for_each_mutation() -> Result<(), Failure> {
-        let env = Env::new()?;
+        let Some(env) = env()? else { return Ok(()) };
         let fixture = env.writable()?;
         let cases: Vec<(&str, Route, serde_json::Map<String, Value>)> = vec![
             (
@@ -990,7 +1044,7 @@ mod tests {
     // Wrong role: a read-only fixture refuses every mutation but allows reads.
     #[test]
     fn read_only_fixture_refuses_mutations() -> Result<(), Failure> {
-        let env = Env::new()?;
+        let Some(env) = env()? else { return Ok(()) };
         let fixture = env.readonly()?;
         let mutations: Vec<(&str, Route, serde_json::Map<String, Value>)> = vec![
             (
@@ -1078,7 +1132,7 @@ mod tests {
     // Unqualified runs and malformed IDs refuse without mutating the fixture.
     #[test]
     fn unqualified_routes_refuse_without_mutation() -> Result<(), Failure> {
-        let env = Env::new()?;
+        let Some(env) = env()? else { return Ok(()) };
         let fixture = env.writable()?;
         let before = std::fs::read_dir(&env.root)?.count();
         let routes: [(&str, Route, serde_json::Map<String, Value>); 6] = [
@@ -1193,6 +1247,45 @@ mod tests {
             opt_str_list_len(args, "scalar").unwrap_err().to_string(),
             "scalar: Input should be a valid array"
         );
+        Ok(())
+    }
+
+    /// The handlers and the pinned `bd` CLI must see the SAME native store
+    /// state: a claim taken by dev_claim is visible to bd as in_progress and
+    /// owned by the same principal, and dev_heartbeat renews that live lease.
+    #[test]
+    fn native_store_state_matches_the_bd_cli() -> Result<(), Failure> {
+        let Some(env) = env()? else { return Ok(()) };
+        let fixture = env.writable()?;
+        let claimed = dev_claim(
+            &fixture,
+            &args(&[
+                ("task_id", json!(env.task_id)),
+                ("workspace_id", json!(env.workspace_id)),
+                ("agent_id", json!("owner")),
+            ]),
+        )?;
+        assert_eq!(claimed.structured["task"]["status"], json!("in_progress"));
+        assert_eq!(claimed.structured["task"]["assignee"], json!("owner"));
+        let record = bd_show(&env, &env.task_id)?;
+        assert_eq!(record["id"], json!(env.task_id));
+        assert_eq!(record["status"], json!("in_progress"));
+        assert_eq!(record["assignee"], json!("owner"));
+        // The run receipt and the native lease agree on the claimant.
+        let context = dev_context(&fixture, &args(&[("target", json!(env.run_running))]))?;
+        assert_eq!(context.structured["task_id"], json!(env.task_id));
+        // The holder renews the live lease; bd still sees the same claim.
+        let heartbeat = dev_heartbeat(
+            &fixture,
+            &args(&[
+                ("run_id", json!(env.run_running)),
+                ("attempt_id", json!(env.attempt_running)),
+            ]),
+        )?;
+        assert_eq!(heartbeat.structured["renewed"], json!(true));
+        let after = bd_show(&env, &env.task_id)?;
+        assert_eq!(after["status"], json!("in_progress"));
+        assert_eq!(after["assignee"], json!("owner"));
         Ok(())
     }
 }

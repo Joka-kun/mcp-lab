@@ -52,7 +52,7 @@ pub(super) enum Access<'a> {
     Restore(&'a Directory, &'a str),
 }
 
-pub(super) struct Client<'a> {
+pub(crate) struct Client<'a> {
     pub(super) root: &'a Fixture<'a>,
     pub(super) store: Directory,
 }
@@ -449,7 +449,7 @@ pub(super) fn client<'a>(root: &'a Fixture<'a>, id: &str) -> Result<Client<'a>, 
 /// Provision a disposable embedded Dolt store for `id` by running the pinned
 /// `bd init` inside the sandbox, then return the live client. Test-only entry
 /// point mirroring the owner path's initialization without backup/publish.
-pub(super) fn provision_store<'a>(
+pub(crate) fn provision_store<'a>(
     root: &'a Fixture<'a>,
     id: &str,
     prefix: &str,
@@ -518,7 +518,7 @@ fn show(client: &Client<'_>, task: &str) -> Result<Value, Failure> {
     Ok(rows.remove(0))
 }
 
-pub(super) fn create(
+pub(crate) fn create(
     client: &Client<'_>,
     title: &str,
     description: &str,
@@ -650,6 +650,48 @@ pub(super) fn edit(
         return Err("Beads did not confirm the requested update".into());
     }
     Payload::object(json!({"changed": true, "task": detail(&after)?}))
+}
+
+/// Claim an open native task for `principal`: take the lease, move the task
+/// to in_progress, then confirm both through a fresh read of the same store.
+pub(super) fn claim(client: &Client<'_>, task: &str, principal: &str) -> Result<Payload, Failure> {
+    let current = show(client, task)?;
+    if current["status"] != "open" || !text_value(&current, "assignee")?.is_empty() {
+        return Err("Beads task is not open; it may already be claimed".into());
+    }
+    client.run(
+        &["--actor", principal, "assign", task, principal],
+        Access::Write,
+    )?;
+    client.run(
+        &[
+            "--actor",
+            principal,
+            "update",
+            task,
+            "--status",
+            "in_progress",
+            "--if-status",
+            "open",
+            "--if-assignee",
+            principal,
+        ],
+        Access::Write,
+    )?;
+    let after = show(client, task)?;
+    if after["status"] != "in_progress" || text_value(&after, "assignee")? != principal {
+        return Err("Beads did not confirm the requested claim".into());
+    }
+    Payload::object(json!({"claimed": true, "task": detail(&after)?}))
+}
+
+/// Renew the live lease held by `principal`. A stranger's renewal fails.
+pub(super) fn heartbeat(client: &Client<'_>, task: &str, principal: &str) -> Result<(), Failure> {
+    let output = client.run(&["heartbeat", task, "--actor", principal], Access::Write)?;
+    if output.returncode != 0 {
+        return Err("Beads lease renewal failed; refresh dev_context".into());
+    }
+    Ok(())
 }
 
 fn dependencies(client: &Client<'_>, task: &str) -> Result<Vec<(String, String)>, Failure> {

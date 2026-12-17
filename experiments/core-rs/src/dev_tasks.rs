@@ -1,6 +1,6 @@
 //! Port of the dev_task_* tool suite from src/mcp_lab/server.py.
 //! Argument validation, CAS semantics and projections mirror src/mcp_lab/beads.py;
-mod native;
+pub(super) mod native;
 pub(super) mod owner;
 use std::{borrow::Cow, collections::HashMap};
 
@@ -1109,28 +1109,68 @@ pub(super) fn dev_task_dependency(
     }
     Ok(payload)
 }
-/// Claim an open Beads task for `principal` under the fixture's exclusive
-/// store lock. Mirrors dev_claim's owner handoff: open -> in_progress.
+/// Claim an open Beads task for `principal` on the REAL native store. The
+/// fixture JSON ledger is no longer a task backend: a workspace without an
+/// initialized embedded Dolt store refuses instead of falling back to JSON.
 pub(super) fn claim_task(
     fixture: &Fixture<'_>,
     workspace_id: &str,
     task_id: &str,
     principal: &str,
 ) -> Result<Payload, Failure> {
-    let mut store = Store::load_mut(fixture, workspace_id)?;
     if !task_id_valid(task_id) {
         return Err(err("use a valid Beads task ID"));
     }
-    let current = store.find(task_id)?;
-    if current.status != "open" {
-        return Err(err("Beads task is not open; it may already be claimed"));
+    // Refuse a read-only fixture before the sandboxed bd write starts.
+    fixture.require_writable()?;
+    let client = native::client(fixture, workspace_id)?;
+    native::claim(&client, task_id, principal)
+}
+
+/// Renew the native Beads lease for `task_id` held by `principal`. A stranger
+/// or an expired lease fails closed instead of fabricating a renewal.
+pub(super) fn heartbeat_task(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    task_id: &str,
+    principal: &str,
+) -> Result<(), Failure> {
+    if !task_id_valid(task_id) {
+        return Err(err("use a valid Beads task ID"));
     }
-    let task = store.find_mut(task_id)?;
-    task.status = "in_progress".to_owned();
-    task.assignee = principal.to_owned();
-    let payload = Payload::object(json!({"claimed": true, "task": project(task, false)}))?;
-    store.save()?;
-    Ok(payload)
+    fixture.require_writable()?;
+    let client = native::client(fixture, workspace_id)?;
+    native::heartbeat(&client, task_id, principal)
+}
+
+/// Locate the pinned Linux/amd64 `bd` binary for native rehearsals:
+/// MCP_LAB_TEST_BD first, then the session scratch tree's bead bundle.
+#[cfg(test)]
+pub(super) fn pinned_bd_binary() -> Option<std::path::PathBuf> {
+    if let Ok(path) = std::env::var("MCP_LAB_TEST_BD") {
+        let candidate = std::path::PathBuf::from(path);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let scratch = std::env::var_os("PI_SCRATCH_DIR")?;
+    let parent = std::path::Path::new(&scratch).parent()?;
+    for entry in std::fs::read_dir(parent).ok()?.flatten() {
+        let candidate = entry
+            .path()
+            .join("ghrun/bundle/beads/1.3.4/linux_amd64/bin/bd");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// The deterministic native task ID the pinned bd derives from an idempotency
+/// key under `prefix`. Tests seed a store with this exact ID.
+#[cfg(test)]
+pub(super) fn native_task_id(prefix: &str, key: &str) -> String {
+    format!("{prefix}-{}", &digest(key)[..16])
 }
 
 #[cfg(test)]
@@ -1712,28 +1752,6 @@ mod tests {
         let store = store(vec![task("ml-a", "open", &[])]);
         assert!(search(&store.tasks, &"q".repeat(257), 10, 0, false).is_err());
         assert!(search(&store.tasks, "q\nx", 10, 0, false).is_err());
-    }
-
-    /// Locate the pinned Linux/amd64 `bd` binary for the native rehearsal:
-    /// MCP_LAB_TEST_BD first, then the session scratch tree's bead bundle.
-    fn pinned_bd_binary() -> Option<std::path::PathBuf> {
-        if let Ok(path) = std::env::var("MCP_LAB_TEST_BD") {
-            let candidate = std::path::PathBuf::from(path);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        let scratch = std::env::var_os("PI_SCRATCH_DIR")?;
-        let parent = std::path::Path::new(&scratch).parent()?;
-        for entry in std::fs::read_dir(parent).ok()?.flatten() {
-            let candidate = entry
-                .path()
-                .join("ghrun/bundle/beads/1.3.4/linux_amd64/bin/bd");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        None
     }
 
     /// The real native Beads adapter is the default. Provision a disposable
