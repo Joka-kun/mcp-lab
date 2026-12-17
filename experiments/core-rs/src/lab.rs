@@ -333,11 +333,12 @@ fn check_database(fd: &File) -> Result<(), Failure> {
     let db =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let mut query = db.prepare("PRAGMA quick_check")?;
-    let rows = query.query([])?;
-    let ok = rows
-        .mapped(|row| row.get::<_, String>(0))
-        .collect::<Result<Vec<_>, _>>()?;
-    if ok != vec!["ok".to_string()] {
+    let mut rows = query.query([])?;
+    let ok = match rows.next()? {
+        Some(row) => row.get_ref(0)?.as_str()? == "ok",
+        None => false,
+    };
+    if !ok || rows.next()?.is_some() {
         return Err(LabError("backup SQLite integrity check failed").into());
     }
     Ok(())
@@ -872,6 +873,44 @@ mod bounded_io_tests {
 mod backup_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn backup_quick_check_rejects_multiple_integrity_errors() -> Result<(), Failure> {
+        let root = std::env::temp_dir().join(format!("mcp-lab-sqlite-check-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let path = root.join("state.sqlite3");
+        let db = rusqlite::Connection::open(&path)?;
+        db.execute_batch(
+            "CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES (NULL), (NULL);",
+        )?;
+        check_database(&File::open(&path)?)?;
+        // Simulate inconsistent on-disk schema without modifying a live database.
+        db.execute_batch(
+            "PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql='CREATE TABLE sample(value INTEGER NOT NULL)' WHERE name='sample'; PRAGMA writable_schema=OFF;",
+        )?;
+        drop(db);
+        let db = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let mut query = db.prepare("PRAGMA quick_check")?;
+        let errors = query
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        assert!(errors.len() >= 2, "{errors:?}");
+        assert_eq!(
+            check_database(&File::open(&path)?).unwrap_err().to_string(),
+            "backup SQLite integrity check failed"
+        );
+        Ok(())
+    }
 
     fn backup_can_be_verified(writable: bool, database_name: &str) {
         let root = std::env::temp_dir().join(format!("mcp-lab-backup-test-{}", Uuid::new_v4()));
