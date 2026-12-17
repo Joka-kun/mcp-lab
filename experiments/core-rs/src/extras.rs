@@ -3590,6 +3590,31 @@ mod tests {
     }
 
     #[test]
+    fn worktree_scan_preserves_non_utf8_names_without_relaxing_guards() -> Result<(), Failure> {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let path = root.join("catalog");
+            let child = path.join(OsStr::from_bytes(b"dir-\xff"));
+            fs::create_dir(&child)?;
+            let file = child.join(OsStr::from_bytes(b"file-\xfe"));
+            fs::write(&file, b"inert")?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let worktree = fixture.root().closed_subdir(Path::new("catalog"))?;
+            assert!(!nested_repository(&worktree));
+            fs::hard_link(&file, path.join("hardlink"))?;
+            assert!(nested_repository(&worktree));
+            fs::remove_file(path.join("hardlink"))?;
+            fs::create_dir(child.join(".git"))?;
+            assert!(nested_repository(&worktree));
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
     fn git_metadata_size_ignores_links_and_refuses_incomplete_scan() -> Result<(), Failure> {
         use std::os::unix::fs::symlink;
         let root = private_catalog_fixture();
