@@ -310,7 +310,7 @@ fn encode_ticket(ticket: &Ticket, start_fields: Option<&Value>) -> Result<Vec<u8
             "worker request identity fields are owned by the current ticket",
         ));
     }
-    let mut worker_hex = [0; 32];
+    let worker_hex;
     let (lookup_name, lookup) = match (ticket.operation(), ticket.target()) {
         // Lost start replies are reconciled by the original key, never relaunch.
         (_, Target::Key(key)) => ("idempotency_key", key.as_str()),
@@ -321,12 +321,7 @@ fn encode_ticket(ticket: &Ticket, start_fields: Option<&Value>) -> Result<Vec<u8
         }
         (_, Target::Worker(worker)) => {
             // Fixed-width lowercase ASCII, with no intermediate String allocation.
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            let mut value = *worker;
-            for digit in worker_hex.iter_mut().rev() {
-                *digit = HEX[(value & 0xf) as usize];
-                value >>= 4;
-            }
+            worker_hex = crate::check::hex_id(*worker);
             (
                 "worker_id",
                 std::str::from_utf8(&worker_hex).expect("ASCII hex digits"),

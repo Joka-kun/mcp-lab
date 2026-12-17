@@ -196,18 +196,23 @@ impl Supervisor {
     }
 }
 
+/// Canonical fixed-width identifier used by both ticket keys and Broker lookups.
+pub(crate) fn hex_id(mut id: u128) -> [u8; 32] {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut digits = [0; 32];
+    for digit in digits.iter_mut().rev() {
+        *digit = HEX[(id & 0xf) as usize];
+        id >>= 4;
+    }
+    digits
+}
+
 // Exactly 71 ASCII bytes, one allocation, no general-purpose formatting.
 fn check_key(run: RunId, attempt: AttemptId) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut key =
         b"00000000000000000000000000000000:00000000000000000000000000000000:check".to_vec();
-    for (start, mut id) in [(0, run), (33, attempt)] {
-        let digits = &mut key[start..start + 32];
-        for digit in digits.iter_mut().rev() {
-            *digit = HEX[(id & 0xf) as usize];
-            id >>= 4;
-        }
-    }
+    key[..32].copy_from_slice(&hex_id(run));
+    key[33..65].copy_from_slice(&hex_id(attempt));
     String::from_utf8(key).expect("ASCII key")
 }
 
@@ -343,6 +348,17 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_hex_matches_wire_format_for_all_nibbles() {
+        for digit in 0..16u128 {
+            for shift in (0..128).step_by(4) {
+                let id = digit << shift;
+                assert_eq!(&hex_id(id), format!("{id:032x}").as_bytes());
+                assert_eq!(check_key(id, !id), format!("{id:032x}:{:032x}:check", !id));
+            }
+        }
+    }
 
     #[test]
     fn panicking_or_rejected_commit_keeps_reservation_until_retry() {
