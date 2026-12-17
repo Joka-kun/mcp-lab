@@ -72,8 +72,14 @@ impl<'a> Client<'a> {
     }
 
     pub(super) fn run(&self, words: &[&str], access: Access<'_>) -> Result<Output, Failure> {
-        let mut state = CACHE.try_lock().map_err(|_| "Beads busy")?;
-        let bin = BD.executable(self.root, &mut state)?;
+        // Hold the global cache lock only while obtaining an independent
+        // read-only descriptor. Never serialize the sandboxed bd processes.
+        let bin = {
+            let mut state = CACHE
+                .lock()
+                .map_err(|_| "Beads binary cache unavailable")?;
+            BD.executable(self.root, &mut state)?
+        };
         let fd = self.store.fd();
         // Embedded Dolt opens LOCK for writing even in readonly mode. Only
         // private tmpfs gets writes during reads and exports.
