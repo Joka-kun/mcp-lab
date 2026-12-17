@@ -1764,11 +1764,21 @@ mod tests {
                     assert_eq!(ready.structured["result"].as_array().unwrap().len(), 1);
                 }
                 None => {
-                    let beads = path.join("beads").join(id);
-                    std::fs::create_dir_all(&beads)?;
-                    std::fs::set_permissions(&beads, std::fs::Permissions::from_mode(0o700))?;
-                    std::fs::write(beads.join("config.yaml"), "issue-prefix: tst\n")?;
-                    std::fs::write(beads.join("issues.json"), "[]")?;
+                    use std::os::unix::fs::DirBuilderExt;
+
+                    let parent = path.join("beads");
+                    let beads = parent.join(id);
+                    for dir in [&parent, &beads] {
+                        std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+                    }
+                    for (name, data) in [
+                        ("config.yaml", "issue-prefix: tst\n"),
+                        ("issues.json", "[]"),
+                    ] {
+                        let file = beads.join(name);
+                        std::fs::write(&file, data)?;
+                        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600))?;
+                    }
                     assert!(!native::available(&fixture, id));
                     let mut args = Map::new();
                     args.insert("workspace_id".to_owned(), json!(id));
