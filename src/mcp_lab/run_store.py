@@ -391,19 +391,38 @@ def candidate_page(
         return sequence, rows
 
 
+# Match the Rust queue ledger: ordinary tails stop early, dense tails
+# seek distinct run IDs using the existing (run_id, sequence) index.
+_RECENT_EVENT_SCAN = 1024
+_DISTINCT_RECENT = """WITH RECURSIVE ids(id) AS (
+    SELECT MIN(run_id) FROM workflow_events
+    UNION ALL
+    SELECT (SELECT run_id FROM workflow_events WHERE run_id > ids.id
+            ORDER BY run_id LIMIT 1) FROM ids WHERE id IS NOT NULL
+) SELECT id FROM ids WHERE id IS NOT NULL
+  ORDER BY (SELECT MAX(sequence) FROM workflow_events WHERE run_id=ids.id) DESC
+  LIMIT ?"""
+
 def _recent_run_ids(db, limit: int) -> list[str]:
-    # Walk the event primary key backwards and stop at the requested number
-    # of distinct runs. Grouping by MAX(sequence) would scan the full history.
+    if limit <= 0:
+        return []
     recent: dict[str, None] = {}
-    for query in (
-        "SELECT run_id FROM workflow_events ORDER BY sequence DESC",
-        # Keep receipts without events visible after those with known activity.
-        "SELECT id FROM workflow_runs ORDER BY rowid DESC",
+    for scanned, (run_id,) in enumerate(
+        db.execute("SELECT run_id FROM workflow_events ORDER BY sequence DESC"), 1,
     ):
-        for (run_id,) in db.execute(query):
-            recent[run_id] = None
+        recent[run_id] = None
+        if len(recent) == limit:
+            return list(recent)
+        if scanned == _RECENT_EVENT_SCAN:
+            recent = dict.fromkeys(run_id for (run_id,) in db.execute(_DISTINCT_RECENT, (limit,)))
             if len(recent) == limit:
                 return list(recent)
+            break
+    # Keep receipts without events visible after those with known activity.
+    for (run_id,) in db.execute("SELECT id FROM workflow_runs ORDER BY rowid DESC"):
+        recent[run_id] = None
+        if len(recent) == limit:
+            break
     return list(recent)
 
 

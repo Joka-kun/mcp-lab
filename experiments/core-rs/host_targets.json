@@ -1,1 +1,0 @@
-{"description":"List enrolled names, or inspect a specific device's OS, hostname, user and home.","inputSchema":{"properties":{"target":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null,"title":"Target"}},"title":"host_targetsArguments","type":"object"},"name":"host_targets","outputSchema":{"additionalProperties":true,"title":"host_targetsDictOutput","type":"object"}}

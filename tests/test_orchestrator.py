@@ -153,6 +153,37 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in run_store.recent_runs(2)], [active, second])
         self.assertEqual([row["id"] for row in run_store.recent_runs(5)], [active, second, first])
 
+    def test_recent_runs_dense_history_is_bounded_and_keeps_fallback_order(self):
+        def cost(duplicates):
+            with sqlite3.connect(":memory:") as db:
+                db.executescript(
+                    "CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL);"
+                    "CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence);"
+                    "CREATE TABLE workflow_runs(id TEXT PRIMARY KEY);"
+                    "INSERT INTO workflow_runs VALUES ('receipt-a'), ('receipt-b');"
+                    "INSERT INTO workflow_events(run_id) VALUES ('old'), ('new'), ('old');"
+                )
+                db.execute(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) "
+                    "INSERT INTO workflow_events(run_id) SELECT 'new' FROM n", (duplicates,),
+                )
+                steps = 0
+
+                def progress():
+                    nonlocal steps
+                    steps += 100
+                    return steps >= 10_000
+
+                db.set_progress_handler(progress, 100)
+                return run_store._recent_run_ids(db, 10), steps
+
+        expected = ["new", "old", "receipt-b", "receipt-a"]
+        self.assertEqual(cost(4)[0], expected)
+        dense = cost(24_000)
+        self.assertEqual(dense[0], expected)
+        self.assertEqual(cost(120_000), dense)
+        self.assertLess(dense[1], 10_000)
+
     def test_patch_is_verified_on_recorded_base_without_changing_original_worktree(self):
         run_id = self.start(
             "from pathlib import Path; import subprocess; "
