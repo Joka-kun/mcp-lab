@@ -11,24 +11,35 @@ cd "$root"
 
 sha="$(git rev-parse --verify 'HEAD^{commit}')"
 image="mcp-lab:e2e-$sha"
-state="$(mktemp -d /tmp/mcp-lab-e2e-XXXXXX)"
-export MCP_LAB_STATE_ROOT="$state"
-export MCP_LAB_ROOT="$state"
 export MCP_LAB_IMAGE="$image"
-mkdir -p "$state/run" "$state/broker" "$state/projects"
-docker run --rm --user 0:0 --entrypoint sh -v "$state:/state" "$image" -c \
-    'chown -R 65532:65532 /state && chmod 700 /state'
-cleanup() {
-    docker compose down -v --remove-orphans >/dev/null 2>&1 || true
-    docker run --rm --user 0:0 --entrypoint sh -v "$state:/state" "$image" -c 'chmod -R 777 /state' >/dev/null 2>&1 || true
-    docker run --rm --user 0:0 --entrypoint sh -v "$state:/state" "$image" -c "chown -R $(id -u):$(id -g) /state" >/dev/null 2>&1 || true
-    rm -rf "$state"
-}
-trap cleanup EXIT
 echo "== docker_e2e: building $image @ $sha =="
 MCP_LAB_GIT_SHA="$sha" docker compose build mcp >/dev/null
 
+state="$(mktemp -d /tmp/mcp-lab-e2e-XXXXXX)"
+export MCP_LAB_STATE_ROOT="$state"
+export MCP_LAB_ROOT="$state"
+state_init_attempted=0
+compose_up_attempted=0
+cleanup() {
+    if (( compose_up_attempted )); then
+        docker compose down -v --remove-orphans >/dev/null 2>&1 || true
+    fi
+    if (( state_init_attempted )); then
+        docker run --rm --pull=never --user 0:0 --entrypoint sh -v "$state:/state" "$image" -c 'chmod -R 777 /state' >/dev/null 2>&1 || true
+        docker run --rm --pull=never --user 0:0 --entrypoint sh -v "$state:/state" "$image" -c "chown -R $(id -u):$(id -g) /state" >/dev/null 2>&1 || true
+    fi
+    rm -rf -- "$state"
+}
+trap cleanup EXIT
+
+mkdir -p "$state/run" "$state/broker" "$state/projects"
+# Cleanup must cover helpers that fail after partially changing state.
+state_init_attempted=1
+docker run --rm --pull=never --user 0:0 --entrypoint sh -v "$state:/state" "$image" -c \
+    'chown -R 65532:65532 /state && chmod 700 /state'
+
 echo "== docker_e2e: compose up =="
+compose_up_attempted=1
 docker compose up -d >/dev/null
 
 echo "== docker_e2e: waiting for broker health =="
