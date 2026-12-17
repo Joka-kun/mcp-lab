@@ -264,7 +264,7 @@ fn sql_value(row: &Row<'_>, index: usize) -> rusqlite::Result<Value> {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(value) => json!(value),
         ValueRef::Real(value) => json!(value),
-        _ => json!(row.get::<_, String>(index)?),
+        _ => Value::String(row.get(index)?),
     })
 }
 
