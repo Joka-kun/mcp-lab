@@ -8,6 +8,13 @@
 - Use compose.yaml and only the overrides selected by the operator on the registered target. Resolve the host, Compose project and state root from deployment configuration.
 - Require separate confirmation before a production rollout. Never restart, rebuild or reconfigure a live stack as a side effect of development.
 - **State:** operator state lives under the state root (`MCP_LAB_STATE_DIR`), not in the checkout. Never write runtime state into the source tree.
+
+## Host build storage
+
+- Before a host build, check the selected filesystem's available bytes, inodes and user quota against the expected peak for concurrent jobs. Report any unknown limit. If space is insufficient, select an approved volume or stop before copying.
+- Use private disk-backed scratch per run. Set `TMPDIR` before creating temporary copies. Keep worktrees, retained evidence and bounded reusable caches outside automatic cleanup. Preserve the relative Cargo `target` layout where checks expect it. Avoid a global `CARGO_TARGET_DIR`.
+- Hold a lock on disposable data until child processes exit. Clean only that run's disposable files on completion or cancellation. Recover abandoned jobs by age after checking locks and repository markers. Never purge shared `/tmp` or Git worktrees. Keep Worker isolation and short socket fixtures intact.
+
 ## Source-of-truth ownership
 
 - **ROADMAP.md** records engineering milestones and outstanding work. OpenSpec carries detailed requirements and implementation tasks. Beads owns engineering tasks and dependencies, with one native store per registered workspace: reuse `<workspace>/.beads` when present; otherwise the first task mutation provisions `beads/<workspace-id>` under MCP Lab's private state directory via pinned Beads `BEADS_DIR` and `--stealth`. Read-only task listing never creates a store. Never make a source checkout writable or create `.beads` inside it just to enable task tracking. The repository ships its MCP Lab configuration and initial backlog. SQLite owns execution history.

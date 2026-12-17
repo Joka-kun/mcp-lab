@@ -1,6 +1,6 @@
 # MCP Lab roadmap
 
-Updated 2026-12-16 · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md)
+Updated 2026-12-17 · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md)
 
 ## Current milestone · 0.3.0
 
@@ -18,6 +18,10 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Document host scratch placement, quota checks and safe cleanup for agent builds.
+- [x] Verified Core, Broker and the Python, Node, Rust and mixed Workers at
+  `23610a0c907c`. The private operator receipt `production-23610a0c907c.json`
+  records the deployed images, backup locations and catalog check.
 - [x] Add Beads 1.4.0 to the trusted Linux version catalog for opt-in staging.
   Keep 1.3.4 as the default until the operator qualifies the one-way store migration.
 - [x] Pin uv 0.13.16 for source installs, Docker, CI and releases without changing `uv.lock`.
