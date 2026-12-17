@@ -438,40 +438,77 @@ mod tests {
         let db = rusqlite::Connection::open(&path)?;
         db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
         db.execute_batch(
-            "CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, attempt_id TEXT, payload TEXT NOT NULL);
+            "CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, root_path TEXT, created_at TEXT);
+             CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, attempt_id TEXT, payload TEXT NOT NULL);
              CREATE TABLE workflow_events (run_id TEXT, status TEXT, attempt_id TEXT);",
         )?;
         let id = "a".repeat(32);
         let attempt = "b".repeat(32);
+        let workspace_id = uuid::Uuid::new_v4().to_string();
+        db.execute(
+            "INSERT INTO workspaces VALUES (?1, 'guard', '/tmp/ws', 'now')",
+            [&workspace_id],
+        )?;
         let payload = serde_json::json!({
-            "id": id, "status": "awaiting_candidate",
-            "attempts": [{"id": attempt, "revision": 0}],
+            "id": id, "status": "submitted", "task_id": "ml-1",
+            "beads_task": "ml-1", "workspace_id": workspace_id,
+            "attempts": [{"id": attempt, "revision": 1, "patch": "unverified patch"}],
         })
         .to_string();
         db.execute(
-            "INSERT INTO workflow_runs VALUES (?1, 'awaiting_candidate', ?2, ?3)",
+            "INSERT INTO workflow_runs VALUES (?1, 'submitted', ?2, ?3)",
             rusqlite::params![id, attempt, payload],
         )?;
         drop(db);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        let beads = root.join("beads").join(&workspace_id);
+        for dir in [root.join("beads"), beads.clone()] {
+            std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+        }
+        std::fs::write(beads.join("config.yaml"), "issue-prefix: ml\n")?;
+        let issue_path = beads.join("issues.json");
+        let issues = br#"[{"id":"ml-1","title":"guard","status":"in_progress","priority":2,"issue_type":"task","assignee":"owner","description":"","notes":"","dependencies":[],"dependents":[]}]"#;
+        std::fs::write(&issue_path, issues)?;
+
         let fixture = Fixture::open_disposable(&root, true)?;
+        let db = fixture.database()?;
+        // Positive control: the run exists and can be loaded by the real store.
+        assert_eq!(
+            crate::workflow_runs::stored_run(&db, &id)?
+                .unwrap()
+                .status(),
+            "submitted"
+        );
+        let marker = "foreign-session-not-an-owner";
         let args = serde_json::json!({
             "run_id": id, "attempt_id": attempt, "confirmed": true,
+            "session_token": marker, "draft": true,
+            "repository": "example/project", "base": "main",
+            "base_commit": "1".repeat(40), "branch": "candidate",
+            "commit_sha": "2".repeat(40), "tree_sha": "3".repeat(40),
+            "pull_request_url": "https://github.com/example/project/pull/1",
         });
         let args = args.as_object().unwrap();
-        assert!(
-            dev_review(&fixture, args).is_err(),
-            "review accepted an unverified run"
-        );
-        assert!(
-            dev_publish_local(&fixture, args).is_err(),
-            "publication accepted an unverified run"
-        );
-        assert!(
-            dev_complete(&fixture, args).is_err(),
-            "completion accepted an unverified run"
-        );
-        let db = fixture.database()?;
+        for (name, handler) in [
+            (
+                "review",
+                dev_review
+                    as fn(
+                        &Fixture<'_>,
+                        &serde_json::Map<String, serde_json::Value>,
+                    ) -> Result<Payload, Failure>,
+            ),
+            ("complete", dev_complete),
+            ("local", dev_publish_local),
+            ("export", dev_publish_export),
+            ("receipt", dev_record_publication),
+        ] {
+            let error = handler(&fixture, args)
+                .err()
+                .unwrap_or_else(|| panic!("{name} accepted an unverified run"));
+            assert!(!error.to_string().contains(marker));
+            assert_eq!(std::fs::read(&issue_path)?, issues, "{name} modified Beads");
+        }
         let stored: String = db.query_row(
             "SELECT payload FROM workflow_runs WHERE id=?1",
             [&id],
