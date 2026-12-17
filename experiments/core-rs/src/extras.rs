@@ -1590,10 +1590,7 @@ fn catalog_target(
     })
 }
 
-fn optional_closed_subdir(
-    parent: &Directory,
-    name: &str,
-) -> Result<Option<Directory>, Failure> {
+fn optional_closed_subdir(parent: &Directory, name: &str) -> Result<Option<Directory>, Failure> {
     match parent.closed_subdir(Path::new(name)) {
         Ok(directory) => Ok(Some(directory)),
         Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => Ok(None),
@@ -1761,17 +1758,15 @@ pub(super) fn project_import(
         }
         let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
         let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
-        let root_commit = sha(
-            git_checked_worktree(
-                &target.path,
-                &gitdir,
-                &target_dir,
-                &["rev-list", "--max-parents=0", "HEAD"],
-            )?
-            .split_whitespace()
-            .next()
-            .ok_or("imported repository lost its history")?,
-        )?;
+        let root_commit = sha(git_checked_worktree(
+            &target.path,
+            &gitdir,
+            &target_dir,
+            &["rev-list", "--max-parents=0", "HEAD"],
+        )?
+        .split_whitespace()
+        .next()
+        .ok_or("imported repository lost its history")?)?;
         (
             serde_json::json!({
                 "status": "imported",
@@ -1875,17 +1870,15 @@ pub(super) fn project_move(
         if moved_head != head {
             return Err("moved repository changed identity".into());
         }
-        let root_commit = sha(
-            git_checked_worktree(
-                &target.path,
-                &moved_gitdir,
-                &moved_dir,
-                &["rev-list", "--max-parents=0", "HEAD"],
-            )?
-            .split_whitespace()
-            .next()
-            .ok_or("moved repository lost its history")?,
-        )?;
+        let root_commit = sha(git_checked_worktree(
+            &target.path,
+            &moved_gitdir,
+            &moved_dir,
+            &["rev-list", "--max-parents=0", "HEAD"],
+        )?
+        .split_whitespace()
+        .next()
+        .ok_or("moved repository lost its history")?)?;
         let verified_parent = catalog_target(fixture, &request.destination, false)?;
         if !verified_parent.parent.same_directory(&target.parent)? {
             return Err("move destination changed during operation".into());
