@@ -8,6 +8,8 @@
 
 ### Текущая проверка
 
+**Rust native process I/O · `38116d9d`:** ожидание завершения лидера через Linux pidfd в существующем poll loop, вместо пробуждений каждые 20 мс при простое. Таймаут, общий лимит stdout/stderr и остановка process group сохранены; при недоступном pidfd остаётся bounded polling. Без новых зависимостей/файлов. На mini-PC: 9/9 targeted Rust tests, cargo fmt и Clippy --all-targets -D warnings PASS; опубликованный blob идентичен проверенному. Полный CI и измерение CPU/latency на актуальном HEAD не подтверждены. Сборка потребовала отдельного TMPDIR из-за квоты /tmp; production не изменён.
+
 - **SQLite ABI regression:** CI на `0acb6d12` завершился 38 отказами в differential suite: Python создал schema v12, Rust принимал v10 (позже v11), а `lab_status` отдельно сообщал v10. Rust переводится на единую точную константу v12 для fixture/observer/backup/status; Python oracle использует реальную baseline schema и проверяет отказ на предыдущей/будущей версии. Проверка нового HEAD ещё не завершена. Рабочий v10 registry не мигрируется и production не переключается.
 
 **Rust scoped queue · `df10b87f`:** удалена жёсткая привязка `EXISTS verified` к общему индексу `workflow_events_run`; SQLite выбирает частичный `workflow_events_verified_run` при наличии и использует общий индекс на v10. Изолированный SQLite 3.46.1, 400 runs × 200 events: результат watermark одинаков; v12 — 305 083 → 4 844 VM steps (−98,4%), медиана 40 запросов 8,31 → 0,08 мс; v10 — одинаковые VM steps. Это SQL microbenchmark, не production throughput. Добавлен Rust regression test для обоих вариантов индекса; `rustfmt --check` на mini-PC PASS, компиляция и CI ещё не подтверждены. Совместимость реестра v12 остаётся отдельным release gate.
