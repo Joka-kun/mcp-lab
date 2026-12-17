@@ -22,7 +22,7 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 11
+_SCHEMA_VERSION = 12
 _MAX_WORKSPACE_NAME = 80
 WORKFLOW_SCRATCH = "workflow-scratch"
 _ANY_COMPONENT_STATE = object()
@@ -509,14 +509,26 @@ def _open_database() -> sqlite3.Connection:
                 connection.execute("PRAGMA user_version = 10")
                 version = 10
             if 0 <= version < 11:
-                # dev_queue(view="candidates") watermarks verified runs with a
-                # full workflow_events scan; a partial index turns it into a seek.
+                # Candidate queue cursors probe verified events by run_id.
+                # A partial run_id index avoids scanning every event for a run.
                 if _has_table("workflow_events"):
                     connection.execute(
-                        "CREATE INDEX IF NOT EXISTS workflow_events_verified ON workflow_events(status) WHERE status='verified'"
+                        "CREATE INDEX IF NOT EXISTS workflow_events_verified_run "
+                        "ON workflow_events(run_id) WHERE status='verified'"
                     )
                 connection.execute("PRAGMA user_version = 11")
                 version = 11
+            if 0 <= version < 12:
+                # Replace the earlier status-only index from schema v11. It
+                # could not seek by run_id in the correlated candidate query.
+                if _has_table("workflow_events"):
+                    connection.execute("DROP INDEX IF EXISTS workflow_events_verified")
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS workflow_events_verified_run "
+                        "ON workflow_events(run_id) WHERE status='verified'"
+                    )
+                connection.execute("PRAGMA user_version = 12")
+                version = 12
             connection.commit()
         except Exception:
             connection.rollback()
