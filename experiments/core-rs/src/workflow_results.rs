@@ -47,7 +47,6 @@ static PYTEST_COUNTS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?m)^=+ ([0-9]{1,6}) failed(?:, [0-9]{1,6} passed)?(?:, [0-9]{1,6} skipped)? in [0-9.]+s =+$",
     )
 });
-static CAPABILITY_SHAPE: LazyLock<Regex> = LazyLock::new(|| pattern(r"[a-f0-9]{32}\.[a-f0-9]{64}"));
 static NPM_CODE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?m)^npm (?:ERR!|error) code (E[A-Z0-9]{1,24})$"));
 
@@ -307,9 +306,39 @@ fn check_excerpt(
     fallback
 }
 
+// The capability pattern is exactly 32 lowercase hex digits, a dot,
+// then 64 lowercase hex digits, unanchored. A bounded-state byte scan
+// avoids invoking the regex engine for every public JSON key and string.
+fn contains_capability(text: &str) -> bool {
+    if text.len() < 97 {
+        return false;
+    }
+    let mut hex = 0usize;
+    let mut after_dot = false;
+    for byte in text.bytes() {
+        match byte {
+            b'0'..=b'9' | b'a'..=b'f' => {
+                hex += 1;
+                if after_dot && hex >= 64 {
+                    return true;
+                }
+            }
+            b'.' => {
+                after_dot = hex >= 32;
+                hex = 0;
+            }
+            _ => {
+                after_dot = false;
+                hex = 0;
+            }
+        }
+    }
+    false
+}
+
 fn has_private(value: &Value, known: &[Option<&str>]) -> bool {
     let private = |text: &str| {
-        CAPABILITY_SHAPE.is_match(text)
+        contains_capability(text)
             || known
                 .iter()
                 .flatten()
@@ -369,6 +398,41 @@ pub(super) fn results(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capability_scan_matches_previous_regex_at_every_boundary() {
+        let oracle = pattern(r"[a-f0-9]{32}\.[a-f0-9]{64}");
+        for left in [0, 1, 31, 32, 33, 64, 97] {
+            for right in [0, 1, 63, 64, 65, 97] {
+                for separator in [".", "..", "/", "Я", "A"] {
+                    for prefix in ["", "🙂", "bad.", "0123."] {
+                        let text = format!(
+                            "{prefix}{}{separator}{}!",
+                            "a".repeat(left),
+                            "0".repeat(right)
+                        );
+                        assert_eq!(
+                            contains_capability(&text),
+                            oracle.is_match(&text),
+                            "{text:?}"
+                        );
+                    }
+                }
+            }
+        }
+        let text = format!("{}.{}.{}", "a".repeat(32), "b".repeat(32), "c".repeat(64));
+        assert!(contains_capability(&text));
+        let nested = json!({"normal": [{"nested": text}]});
+        assert!(has_private(&nested, &[]));
+        assert!(has_private(
+            &json!({"custom": "known-token"}),
+            &[Some("known-token")]
+        ));
+        assert!(!has_private(
+            &json!({"custom": "ordinary"}),
+            &[Some("known-token")]
+        ));
+    }
 
     #[test]
     fn log_tail_reuses_valid_buffer_and_preserves_lossy_decoding() {
