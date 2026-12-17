@@ -18,11 +18,11 @@ use crate::{
     openspec::{Selected, StoreError, is_item, select},
 };
 
-// ELF from the linux/amd64 v2.3.0 archive in versions/components.lock.json.
+// ELF from the linux/amd64 v2.4.1 archive in versions/components.lock.json.
 // Verify the archive pin before staging; this second pin authenticates the
 // actual bytes given to the fixture launcher, not a mutable install receipt.
-const BINARY_SIZE: u64 = 93_599_712;
-const BINARY_SHA: &str = "4293cebe178a24a21f9de88ec349fa695e33ec619fbb8f16a3dd0cee92ace5cf";
+const BINARY_SIZE: u64 = 93706208;
+const BINARY_SHA: &str = "dbab26c20858f5b65da1aacfede1c52dd7d713409c0e9ecbc508a1851f784386";
 const DEADLINE: Duration = Duration::from_secs(30);
 const COMBINED_BYTES: usize = 1_000_000;
 const EXEC: &str = "/mcp-native/openspec";

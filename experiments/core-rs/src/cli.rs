@@ -180,6 +180,10 @@ pub(super) fn dispatch_to(
         let _ = writeln!(out, "mcp-lab {}", env!("CARGO_PKG_VERSION"));
         return 0;
     }
+    // Broker validates its own socket and execution roots, independent of fixtures.
+    if command == "broker" {
+        return broker::run(rest);
+    }
     let writable = matches!(
         command.as_str(),
         "backup" | "restore" | "workspace" | "project" | "codebase" | "openspec" | "workflow"
@@ -209,7 +213,6 @@ pub(super) fn dispatch_to(
         "workflow" => registry_cli::run("workflow".into(), rest.iter().cloned()),
         "components" => components(out, &parsed, state_dir),
         "bootstrap" => bootstrap(out, state_dir),
-        "broker" => broker::run(rest),
         "host-terminal" => host_terminal_cli(out),
         "self-update" => self_update_cli(),
         "install" | "start" | "stop" | "restart" | "update" | "logs" | "uninstall" => {

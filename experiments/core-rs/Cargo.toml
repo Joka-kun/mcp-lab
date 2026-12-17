@@ -1,6 +1,6 @@
 [package]
 name = "mcp-lab-core-spike"
-version = "0.0.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -18,11 +18,11 @@ rmcp = { version = "=3.15.0", default-features = false, features = ["server", "t
 rusqlite = { version = "=0.44.0", features = ["backup", "bundled", "hooks"] }
 flate2 = "1"
 rustix = { version = "1", features = ["event", "fs", "net", "process", "thread"] }
-ureq = "2"
+ureq = "3.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
 sha1 = "=0.11.0"
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 tokio = { version = "1", features = ["macros", "rt", "sync", "io-std", "io-util", "net", "time"] }
 unicode-normalization = "=0.1.26"
 uuid = { version = "=1.29.3", features = ["v4"] }

@@ -15,3 +15,5 @@ experiments/core-rs/target/
 **/__pycache__/
 **/*.pyc
 **/*.egg-info/
+!experiments/core-rs/examples/
+!experiments/core-rs/examples/broker_probe.rs

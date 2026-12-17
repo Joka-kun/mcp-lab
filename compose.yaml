@@ -20,9 +20,8 @@ services:
       args:
         # The build identity stamp; operators pass the checkout SHA.
         MCP_LAB_GIT_SHA: ${MCP_LAB_GIT_SHA:-unknown}
-    # Exec-form argv replaces the image's default MCP server command. The worker
-    # only drains already-queued runs; Beads intake remains an explicit opt-in.
-    command: ["workflow", "worker", "--jobs", "0"]
+    # Only the observer supports an operator registry outside disposable fixtures.
+    command: ["server", "run", "--live-read-only"]
     restart: unless-stopped
     stop_grace_period: 2m
     stdin_open: true

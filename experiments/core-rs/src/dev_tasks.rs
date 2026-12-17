@@ -1158,7 +1158,7 @@ pub(super) fn pinned_bd_binary() -> Option<std::path::PathBuf> {
     for entry in std::fs::read_dir(parent).ok()?.flatten() {
         let candidate = entry
             .path()
-            .join("ghrun/bundle/beads/1.3.4/linux_amd64/bin/bd");
+            .join("ghrun/bundle/beads/1.4.0/linux_amd64/bin/bd");
         if candidate.is_file() {
             return Some(candidate);
         }

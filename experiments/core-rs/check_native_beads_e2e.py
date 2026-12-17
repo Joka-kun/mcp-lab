@@ -26,7 +26,7 @@ import uuid
 
 from catalog_parity import Session, stdio
 
-DIGEST = "9185e9798ba044b288e781f7d57f28a48f558654e94572473e49991826e69930"
+DIGEST = "f4c1bb234927f58cb591fe581f27187999fad378a7dca11f114cb27ded5c6d06"
 DB = "workspace-fixture-write.sqlite3"
 HERE = Path(__file__).resolve().parent
 RUST = os.environ.get("MCP_LAB_STDIO_COMMAND") or str(HERE / "target/release/mcp-lab-core-spike")

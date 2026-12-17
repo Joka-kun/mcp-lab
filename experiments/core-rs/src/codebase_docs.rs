@@ -2411,7 +2411,7 @@ mod tests {
             "git_head_sha": "0123456789012345678901234567890123456789",
             "working_tree_clean": true,
             "working_tree_status_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "codebase_memory_version": "0.12.1",
+            "codebase_memory_version": "0.13.0",
             "codebase_memory_artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "codebase_memory_binary_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "index_mode": "fast",
@@ -2456,7 +2456,7 @@ mod tests {
             "aarch64" => "linux/arm64",
             _ => return Ok(()),
         };
-        let version = "0.12.1";
+        let version = "0.13.0";
         let artifact_sha = "a".repeat(64);
         let binary_data = b"fixture binary (never executed)";
         let binary_sha = crate::lower_hex(&Sha256::digest(binary_data));

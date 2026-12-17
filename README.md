@@ -19,14 +19,14 @@ isolated verification and explicit operator approval.
 
 ## Quick start
 
-Requirements include Docker Engine with Compose and the pinned `uv` runtime.
+Use Git and Linux Docker Engine with Compose for this read-only Rust preview.
 Set `MCP_LAB_REPOSITORY_URL` to the URL of the repository or fork you trust.
 
 ```bash
 git clone "$MCP_LAB_REPOSITORY_URL" mcp-lab
 cd mcp-lab
 ./mcp-lab install
-./mcp-lab status
+docker compose ps
 ```
 
 Installation prepares local state, builds checksum-verified components and starts
@@ -36,10 +36,13 @@ For an existing deployment, follow the [upgrade guide](UPGRADE.md).
 Connect a trusted stdio MCP client to the following command.
 
 ```bash
-docker compose exec -T mcp mcp-lab server run
+docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
-## What it does
+Only lab_status, workspace_list and project_list are available in live mode.
+The lists require an existing registry. The full workflow below remains a migration target.
+
+## Platform scope
 
 | Area | Capabilities |
 | --- | --- |

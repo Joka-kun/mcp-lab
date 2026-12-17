@@ -291,8 +291,8 @@ fn download_verified(
             let _ = fs::remove_file(destination);
         }
         let request = ureq::get(url)
-            .set("Accept", "application/octet-stream")
-            .set("User-Agent", "MCP-Lab-artifact-installer/0.1")
+            .header("Accept", "application/octet-stream")
+            .header("User-Agent", "MCP-Lab-artifact-installer/0.1")
             .call();
         let response = match request {
             Ok(response) => response,
@@ -301,7 +301,7 @@ fn download_verified(
                 continue;
             }
         };
-        let mut reader = response.into_reader();
+        let mut reader = response.into_body().into_reader();
         let mut out = match fs::File::create(destination) {
             Ok(file) => file,
             Err(error) => {

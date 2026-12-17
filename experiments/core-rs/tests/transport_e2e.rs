@@ -306,10 +306,10 @@ struct Http {
 impl Http {
     fn new(server: &HttpServer) -> Self {
         Self {
-            agent: ureq::AgentBuilder::new()
-                .timeout_read(Duration::from_secs(5))
-                .timeout_write(Duration::from_secs(5))
-                .build(),
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(5)))
+                .build()
+                .into(),
             url: server.url(),
             auth: format!("Bearer {}", secret_hex()),
             session: None,
@@ -317,18 +317,21 @@ impl Http {
     }
 
     #[allow(clippy::result_large_err)]
-    fn post(&self, body: &str) -> std::result::Result<ureq::Response, ureq::Error> {
+    fn post(
+        &self,
+        body: &str,
+    ) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error> {
         let mut req = self
             .agent
             .post(&self.url)
-            .set("Authorization", &self.auth)
-            .set("Accept", "application/json, text/event-stream")
-            .set("Content-Type", "application/json")
-            .set("Connection", "close");
+            .header("Authorization", &self.auth)
+            .header("Accept", "application/json, text/event-stream")
+            .header("Content-Type", "application/json")
+            .header("Connection", "close");
         if let Some(session) = &self.session {
             req = req
-                .set("Mcp-Session-Id", session)
-                .set("Mcp-Protocol-Version", PROTOCOL);
+                .header("Mcp-Session-Id", session)
+                .header("Mcp-Protocol-Version", PROTOCOL);
         }
         req.send(body.as_bytes())
     }
@@ -341,12 +344,19 @@ impl Http {
                     .to_string(),
             )?;
             assert_eq!(response.status(), 200, "initialize status");
-            self.session = response.header("mcp-session-id").map(str::to_owned);
+            self.session = response
+                .headers()
+                .get("mcp-session-id")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
             assert!(self.session.is_some(), "missing mcp-session-id");
-            return Ok(sse_result(&response.into_string()?)?["result"].clone());
+            return Ok(sse_result(&response.into_body().read_to_string()?)?["result"].clone());
         }
         let body = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        Ok(sse_result(&self.post(&body.to_string())?.into_string()?)?["result"].clone())
+        Ok(
+            sse_result(&self.post(&body.to_string())?.into_body().read_to_string()?)?["result"]
+                .clone(),
+        )
     }
 }
 
@@ -511,14 +521,14 @@ fn oversized_and_malformed_frames_are_rejected() -> Result<(), Error> {
     let http = Http::new(&server);
     // Oversized body exceeds the 64 KiB endpoint limit.
     let oversized = "x".repeat(MAX_HTTP_BODY + 1);
-    let oversized_rejected = matches!(http.post(&oversized), Err(ureq::Error::Status(413, _)));
+    let oversized_rejected = matches!(http.post(&oversized), Err(ureq::Error::StatusCode(413)));
     assert!(
         oversized_rejected,
         "oversized HTTP frame not rejected with 413"
     );
     // Malformed JSON body is rejected before any MCP processing.
     let malformed_rejected =
-        matches!(http.post("not-json"), Err(ureq::Error::Status(status, _)) if status >= 400);
+        matches!(http.post("not-json"), Err(ureq::Error::StatusCode(status)) if status >= 400);
     assert!(malformed_rejected, "malformed HTTP frame not rejected");
     // The stdio oracle rejects a truncated frame without emitting a result.
     let mut stdio = StdioServer::start(&fixture, &[TUNNEL_FLAG], Some(&fixture.selected))?;

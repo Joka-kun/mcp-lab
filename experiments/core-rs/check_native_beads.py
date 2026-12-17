@@ -65,7 +65,7 @@ class NativeBeads(unittest.TestCase):
     def test_native_snapshot(self):
         bd = Path(os.environ["MCP_LAB_TEST_BD"]).resolve()
         self.assertEqual(sha256(bd.read_bytes()).hexdigest(),
-                         "9185e9798ba044b288e781f7d57f28a48f558654e94572473e49991826e69930")
+                         "f4c1bb234927f58cb591fe581f27187999fad378a7dca11f114cb27ded5c6d06")
         with fixture() as env:
             root = Path(env["MCP_LAB_SPIKE_DIR"])
             with closing(sqlite3.connect(root / SNAPSHOT)) as db:

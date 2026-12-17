@@ -219,7 +219,7 @@ fn provision<'a>(
             init.stderr.trim()
         )));
     }
-    // 1.3.4 does not persist --prefix in config.yaml. Only touch this freshly
+    // 1.4.0 does not persist --prefix in config.yaml. Only touch this freshly
     // initialized, unpublished store. Do not repair or adopt ambiguous state.
     validate_tree(&client.store)?;
     let config = String::from_utf8(client.store.read_file("config.yaml", 16_384)?)?;

@@ -3,8 +3,8 @@
 ## Repository and deployment
 
 - Work directly in the registered source checkout. Resolve its root, configured remote and default branch from the workspace binding and Git. Keep machine-specific paths and accounts in operator settings.
-- **Runtime entry point:** the root `./mcp-lab` wrapper (pinned uv runtime, `uv sync --locked --no-dev`, then `.venv/bin/mcp-lab`). CLI entry point is `mcp_lab.cli:main`.
-- **Tests:** `python -m unittest discover -s tests -t .` from the checkout root. There is no pytest config, no conftest and no markers; tests are `unittest` and must stay hermetic via `HermeticStateMixin` / `MCP_LAB_STATE_DIR`.
+- **Runtime entry point:** `./mcp-lab install` builds via Docker. Other checkout commands use the Rust CLI in `experiments/core-rs`.
+- **Tests:** `cargo +1.99.1 test --locked --manifest-path experiments/core-rs/Cargo.toml` and `bash scripts/ci/docker_e2e.sh`. Keep tests isolated from operator state.
 - Use compose.yaml and only the overrides selected by the operator on the registered target. Resolve the host, Compose project and state root from deployment configuration.
 - Require separate confirmation before a production rollout. Never restart, rebuild or reconfigure a live stack as a side effect of development.
 - **State:** operator state lives under the state root (`MCP_LAB_STATE_DIR`), not in the checkout. Never write runtime state into the source tree.

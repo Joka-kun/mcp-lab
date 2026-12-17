@@ -26,7 +26,7 @@ const INTEGRITY_VERIFIED: &str = "verified";
 const INTEGRITY_MISMATCH: &str = "mismatch";
 const INTEGRITY_UNAVAILABLE: &str = "unavailable";
 
-// Pinned Superpowers v7.0.2 has 15 SKILL.md files; the largest is 19,740 bytes.
+// Pinned Superpowers v7.1.0 has 15 SKILL.md files; the largest is 19,980 bytes.
 // Keep a small upgrade margin and reject unexpectedly large files before allocation.
 const MAX_SKILL_BYTES: u64 = 32 * 1024;
 

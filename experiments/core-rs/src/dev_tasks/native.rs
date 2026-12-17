@@ -17,11 +17,11 @@ use std::{
 };
 use uuid::Uuid;
 
-// Linux/amd64 executable from the 1.3.4 archive in versions/components.lock.json.
+// Linux/amd64 executable from the 1.4.0 archive in versions/components.lock.json.
 const BD: Pinned = Pinned {
     name: "bd",
-    size: 154568600,
-    sha: "9185e9798ba044b288e781f7d57f28a48f558654e94572473e49991826e69930",
+    size: 162892656,
+    sha: "f4c1bb234927f58cb591fe581f27187999fad378a7dca11f114cb27ded5c6d06",
 };
 static CACHE: Mutex<Option<Sealed>> = Mutex::new(None);
 const FIELDS: &[&str] = &[
@@ -487,7 +487,7 @@ pub(crate) fn provision_store<'a>(
     if init.returncode != 0 {
         return Err(format!("native Beads initialization failed: {}", init.stderr.trim()).into());
     }
-    // bd 1.3.4 does not persist --prefix in config.yaml. Touch only this
+    // bd 1.4.0 does not persist --prefix in config.yaml. Touch only this
     // freshly initialized, unpublished store, mirroring the owner path.
     let config = String::from_utf8(client.store.read_file("config.yaml", 16_384)?)?;
     if !config

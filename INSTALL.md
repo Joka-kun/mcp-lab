@@ -1,116 +1,48 @@
-# MCP Lab — Installation Guide
+# Installing the Rust preview
 
-## Supported platforms
+## Scope
 
-| Platform | Architecture | Status |
-|---|---|---|
-| Linux | x86_64 | Qualified (production deployment, full test suite) |
-| Linux | aarch64 | Component artifacts qualified (SHA-256 + execution under qemu); Docker Engine required natively |
-| Windows | x86_64 / ARM64 | Supported through WSL2 + Docker Desktop; not separately qualified |
-| macOS | Apple Silicon | Supported through Docker Desktop; not separately qualified |
-| macOS | Intel | Not supported: pinned component artifacts are Linux-only |
+The [quick start](QUICKSTART.md) targets Linux amd64 with the local Docker
+socket at `/var/run/docker.sock`. ARM64 archive checksums have been checked.
+Native ARM64 deployment, remote engines and rootless installation still need
+qualification. Use a clean checkout and a local filesystem.
 
-The image is multi-arch (amd64/arm64) and digest-pinned. Do not treat a
-platform as supported until you have run `./mcp-lab install` and
-`./mcp-lab status` on it.
+## Fresh installation
 
-Set `MCP_LAB_REPOSITORY_URL` to the URL of the repository or fork you trust.
+Run `./mcp-lab install` from the checkout. The installer builds one image for
+Core, Broker and on-demand Workers. Rust, Beads, OpenSpec, Codebase Memory
+and the Docker CLI are built or downloaded inside Docker. Superpowers stays
+in the agent harness. Only Broker receives the Docker socket.
 
-## One-command installation
+The installer creates a separate project and a private directory under
+`${XDG_STATE_HOME:-$HOME/.local/state}/mcp-lab`. A short-lived container assigns
+the new directories to UID 65532. The installer writes the project name,
+image, source revision, socket group and state path to a private `.env`.
+It refuses to overwrite an existing deployment. If Compose fails after
+configuration, inspect `docker compose logs` before retrying with
+`docker compose up --wait --no-build`.
 
-```bash
-git clone "$MCP_LAB_REPOSITORY_URL" mcp-lab
-cd mcp-lab
-./mcp-lab install
+## Operation
+
+- Check services with `docker compose ps`.
+- Check the binary with `docker compose exec -T mcp mcp-lab --version`.
+- Connect via `docker compose exec -T mcp mcp-lab server run --live-read-only`.
+- Stop the project with `docker compose down`. External state survives.
+
+The observer reads an existing operator registry. The preview does not
+migrate live data or provide the full write workflow. Keep production and
+its recovery images separate until migration and rollback are qualified.
+
+## Source checks
+
+For development outside Docker, install Rust 1.99.1 and run the following
+from the repository root.
+
+```sh
+cargo +1.99.1 fetch --locked --manifest-path experiments/core-rs/Cargo.toml
+cargo +1.99.1 test --locked --manifest-path experiments/core-rs/Cargo.toml
+bash scripts/ci/docker_e2e.sh
 ```
 
-The wrapper materialises `.venv` from `uv.lock` on first use (requires `uv`;
-no global Python packages). `install` then performs, in order:
-
-1. Platform and architecture check (warns, does not fail, on unqualified hosts).
-2. Docker Engine, daemon and Compose plugin checks with actionable errors.
-3. `.env` creation from `.env.example` and upsert of detected values
-   (Docker socket path, socket GID, checkout Git SHA).
-4. State root creation (`MCP_LAB_STATE_ROOT`, default `/var/lib/mcp-lab/.state`):
-   with root it takes the container identity `65532:65532` mode `2710`; without
-   root it keeps your group, mode `2770`, and the Broker joins that GID.
-5. Image build (`docker compose build mcp`): pinned base image, pinned
-   Beads/OpenSpec/Codebase Memory release archives (SHA-256 + size verified),
-   pinned Docker CLI, independent reviewer script.
-6. `docker compose up -d` — Core (`mcp`) and Broker sidecar from the same image.
-7. Readiness wait: Broker healthcheck, then `mcp-lab status` inside Core.
-8. Smoke test: `mcp-lab components list` must report all four developer components.
-9. Prints the MCP client connection instructions.
-
-There are no migrations, no global services, no manual ACLs and no Docker
-networks to create. Everything lives in the checkout plus `MCP_LAB_STATE_ROOT`.
-
-## Lifecycle commands
-
-```bash
-./mcp-lab install [--skip-build]   # install or repair (idempotent)
-./mcp-lab start                    # up + wait for readiness
-./mcp-lab stop                     # stop services
-./mcp-lab restart                  # restart + wait for readiness
-./mcp-lab status                   # Core/component status JSON
-./mcp-lab doctor                   # host/state/Docker indicators
-./mcp-lab update [--include-broker]  # confirmed update with rollback
-./mcp-lab backup create|verify|restore <path>
-./mcp-lab logs [--service mcp|broker] [--tail N] [-f]
-./mcp-lab uninstall [--purge --confirm]
-```
-
-Exit codes: `0` success, `1` deployment/runtime error (message is actionable),
-`2` usage error.
-
-## Source installation (without Docker)
-
-For CLI-only use (local workspaces, components, workflow):
-
-```bash
-./mcp-lab bootstrap --profile developer
-./mcp-lab components list
-./mcp-lab server run
-```
-
-The wrapper materialises the pinned runtime in a per-install machine-local
-directory (`${XDG_DATA_HOME:-~/.local/share}/mcp-lab/venv/<checkout>-<hash>`,
-override with `MCP_LAB_VENV`) and recreates it whenever its integrity probe
-fails, so independent installations on one host and the same checkout on
-several hosts never share one environment.
-
-### Shared or NFS-mounted checkout
-
-When one checkout is mounted on several hosts at different absolute paths (for
-example an NFS export used by a development host and a production deployment host), never
-share one `.venv` between them: absolute-path shebangs and the interpreter
-symlink are host-specific. The machine-local runtime above removes that
-coupling. If a workspace is registered at a path that exists on only one host,
-make it resolve on every host with a bind mount rather than a symlink (the
-registry rejects symlinked roots):
-
-```bash
-sudo mount --bind <checkout-path-on-this-host> <project-root>
-echo '<checkout-path-on-this-host> <project-root> none bind 0 0' | sudo tee -a /etc/fstab
-```
-
-## Offline / air-gapped hosts
-
-Build once on a connected host, then transfer:
-
-```bash
-docker compose build
-docker save mcp-lab:local | gzip > mcp-lab.tar.gz
-# on the target:
-gunzip -c mcp-lab.tar.gz | docker load
-./mcp-lab install --skip-build
-```
-
-## Uninstall
-
-```bash
-./mcp-lab uninstall            # removes containers; state root survives
-./mcp-lab uninstall --purge --confirm   # also removes the state root
-```
-
-User data (state root, backups) is never touched by updates or restarts.
+The checkout launcher uses a frozen Cargo build for source commands.
+The independent comparison scripts in CI still use Python.

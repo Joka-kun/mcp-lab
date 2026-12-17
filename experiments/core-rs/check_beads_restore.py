@@ -35,7 +35,7 @@ SEARCH = "dev_task_search"
 LIST = "workspace_list"
 PREFIX = "lab"
 ARCH = "linux_amd64"
-BEADS_VERSION = "1.3.4"
+BEADS_VERSION = "1.4.0"
 # Original registry: one workspace. Original Beads store: two open tasks.
 WORKSPACE = ("a0000000-0000-4000-8000-000000000001", "alpha")
 ORIGINAL_TASKS = [

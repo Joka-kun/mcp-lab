@@ -5,9 +5,9 @@ ARG MCP_LAB_COMPONENTS_IMAGE=scratch
 
 # Pinned Docker CLI client bundled into the primary image (client binary only;
 # the raw Docker socket is never mounted). Digests are per architecture.
-ARG DOCKER_CLI_VERSION=28.5.2
-ARG DOCKER_CLI_AMD64_SHA256=ea90cfd12e1eeb12aa1c971741adb8bd4ed88e2a574eaac13f5029a1dbc6300d
-ARG DOCKER_CLI_ARM64_SHA256=9e4f82996ab790724094475ebed33a736434bfe5d45231b676fef22ffb80044d
+ARG DOCKER_CLI_VERSION=29.10.2
+ARG DOCKER_CLI_AMD64_SHA256=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9
+ARG DOCKER_CLI_ARM64_SHA256=99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f
 
 FROM ${MCP_LAB_COMPONENTS_IMAGE} AS component-seed
 
@@ -17,6 +17,12 @@ WORKDIR /build
 COPY experiments/core-rs ./experiments/core-rs
 COPY versions ./versions
 RUN cargo build --release --locked --manifest-path experiments/core-rs/Cargo.toml
+
+# CI-only client, excluded from the runtime image.
+FROM build AS broker-probe
+COPY experiments/core-rs/examples/broker_probe.rs ./experiments/core-rs/examples/
+RUN cargo build --release --locked --manifest-path experiments/core-rs/Cargo.toml --example broker_probe
+ENTRYPOINT ["/build/experiments/core-rs/target/release/examples/broker_probe"]
 
 # Native components use a separate cache layer so unrelated source changes do
 # not repeat release downloads. The Rust binary installs and receipts each

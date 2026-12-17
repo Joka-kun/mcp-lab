@@ -1,4 +1,4 @@
-"""Opt-in real OpenSpec 2.3.0 tests; no download or live state. Linux amd64 fixture only."""
+"""Opt-in real OpenSpec 2.4.1 tests; no download or live state. Linux amd64 fixture only."""
 
 import hashlib
 import json
@@ -38,21 +38,21 @@ The synthetic registry SHALL return a saved label.
 def stage_release(archive, destination):
     component = next(c for c in json.loads((ROOT / "versions/components.lock.json").read_text())["components"]
                      if c["id"] == "openspec")
-    assert component["version"] == "2.3.0"
+    assert component["version"] == "2.4.1"
     pin = component["artifacts"][PLATFORM]
     with archive.open("rb") as stream:
         assert archive.stat().st_size == pin["size_bytes"]
         assert hashlib.file_digest(stream, "sha256").hexdigest() == pin["sha256"]
     with tarfile.open(archive, "r:gz") as tar:
         matches = [member for member in tar.getmembers() if member.name == "openspec" and member.isfile()]
-        assert len(matches) == 1 and matches[0].size == 93_599_712
+        assert len(matches) == 1 and matches[0].size == 93706208
         with tar.extractfile(matches[0]) as stream, destination.open("xb") as file:
             shutil.copyfileobj(stream, file)
     destination.chmod(0o500)
     with destination.open("rb") as file:
         sha256 = hashlib.file_digest(file, "sha256").hexdigest()
-    assert sha256 == "4293cebe178a24a21f9de88ec349fa695e33ec619fbb8f16a3dd0cee92ace5cf"
-    return {"schema_version": 2, "component_id": "openspec", "version": "2.3.0", "platform": PLATFORM,
+    assert sha256 == "dbab26c20858f5b65da1aacfede1c52dd7d713409c0e9ecbc508a1851f784386"
+    return {"schema_version": 2, "component_id": "openspec", "version": "2.4.1", "platform": PLATFORM,
             "artifact_sha256": pin["sha256"], "binary_path": "bin/openspec",
             "binary_sha256": sha256, "binary_size_bytes": destination.stat().st_size}
 
@@ -109,7 +109,7 @@ def native_fixture(binary, receipt):
             incoming.parent.mkdir(mode=0o700)
             shutil.copy2(binary, incoming)
             components = base / "bundle"
-            package = components / "openspec" / "2.3.0" / "linux_amd64"
+            package = components / "openspec" / "2.4.1" / "linux_amd64"
             (package / "bin").mkdir(parents=True)
             shutil.copy2(binary, package / "bin" / "openspec")
             (package / "install.json").write_text(json.dumps(receipt))
@@ -150,7 +150,7 @@ class NativeOpenSpec(unittest.TestCase):
                      "OPENSPEC_NO_UPDATE_CHECK": "1", "DO_NOT_TRACK": "1"}
         probe = subprocess.run([cls.binary, "--version"], env=probe_env,
                                cwd=cls.work.name, capture_output=True, timeout=5, check=True)
-        assert probe.stdout == b"2.3.0\n"
+        assert probe.stdout == b"2.4.1\n"
 
     def test_native_wire_parity_in_three_python_profiles(self):
         with native_fixture(self.binary, self.receipt) as (env, rust_env, fixture, ids, paths, external, _):

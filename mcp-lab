@@ -31,6 +31,10 @@ if [ "${1-}" = --experimental-rust ]; then
 fi
 
 CDPATH= cd -- "$(dirname -- "$0")"
+if [ "${1-}" = install ]; then
+    shift
+    exec sh scripts/install-docker.sh "$@"
+fi
 
 if [ ! -f experiments/core-rs/Cargo.toml ]; then
     printf '%s\n' 'mcp-lab: this checkout has no Rust Core (experiments/core-rs).' >&2
