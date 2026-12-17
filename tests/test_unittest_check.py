@@ -132,6 +132,31 @@ class UnittestCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Ran 1 test", result.stderr)
 
+    def test_relative_import_in_packaged_suite(self):
+        for directory in ("tests", "suite/nested"):
+            with self.subTest(directory=directory), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                tests = root / directory
+                tests.mkdir(parents=True)
+                package = tests
+                while package != root:
+                    (package / "__init__.py").touch()
+                    package = package.parent
+                (tests / "helpers.py").write_text("MARKER = 42\n")
+                (tests / "test_fixture.py").write_text(
+                    "import unittest\nfrom .helpers import MARKER\n"
+                    "class Test(unittest.TestCase):\n"
+                    "    def test_ok(self): self.assertEqual(MARKER, 42)\n"
+                )
+                source = Path(__file__).resolve().parents[1] / "src"
+                environment = dict(os.environ, PYTHONPATH=str(source), PYTHONDONTWRITEBYTECODE="1")
+                result = subprocess.run(
+                    [sys.executable, "-m", "mcp_lab.unittest_check", "--start-directory", directory],
+                    cwd=root, env=environment, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Ran 1 test", result.stderr)
+
     def test_candidate_package_is_imported_from_temporary_root(self):
         result = self.run_check(
             """import unittest
