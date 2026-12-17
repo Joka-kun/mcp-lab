@@ -55,7 +55,7 @@ pub(super) fn read_component_json(path: &Path, limit: u64) -> Result<Value, Fail
     if bytes.len() as u64 != size || !same_file_version(&before, &fstat(&file)?) {
         return Err("component metadata changed during read".into());
     }
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(crate::parse_unique_json(&bytes)?)
 }
 
 #[derive(Serialize)]
@@ -1084,6 +1084,14 @@ mod tests {
         fs::remove_file(root.0.join("hard.json"))?;
         fs::write(&path, b"invalid json")?;
         assert!(read_component_json(&path, MAX_COMPONENT_RECEIPT).is_err());
+        for raw in [
+            br#"{"version":"untrusted","version":"1"}"#.as_slice(),
+            br#"{"artifacts":[{"sha256":"bad","sha256":"good"}]}"#.as_slice(),
+        ] {
+            fs::write(&path, raw)?;
+            assert!(read_component_json(&path, MAX_COMPONENT_RECEIPT).is_err());
+            assert_eq!(fs::read(&path)?, raw);
+        }
         Ok(())
     }
 
