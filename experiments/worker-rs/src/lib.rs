@@ -57,7 +57,6 @@ pub struct Supervisor {
     slot_limit: NonZeroUsize,
     stop_requested: bool,
     recovery_pending: bool,
-    recovery_closed: bool,
     outcome: Outcome,
     active: BTreeMap<RunId, Arc<()>>,
 }
@@ -68,7 +67,6 @@ impl Supervisor {
             slot_limit,
             stop_requested: false,
             recovery_pending: false,
-            recovery_closed: false,
             outcome: Outcome::Clean,
             active: BTreeMap::new(),
         }
@@ -87,7 +85,6 @@ impl Supervisor {
     /// completed successfully. Never call this on partial or failed recovery.
     pub fn finish_recovery(&mut self) {
         self.recovery_pending = false;
-        self.recovery_closed = true;
     }
 
     pub fn phase(&self) -> Phase {
@@ -128,9 +125,9 @@ impl Supervisor {
         if self.recovery_pending && !recovering {
             return Err(ReserveError::Recovering);
         }
-        // A completed enumeration or first fresh admission seals recovery.
-        // Do not admit new work and then discover more pre-restart attempts.
-        if recovering && self.recovery_closed {
+        // Only the explicit restart constructor opens recovery. A cold
+        // supervisor must not begin a partial enumeration with admission open.
+        if recovering && !self.recovery_pending {
             return Err(ReserveError::RecoveryClosed);
         }
         let full = !recovering && self.active.len() >= self.slot_limit.get();
@@ -140,9 +137,6 @@ impl Supervisor {
             Entry::Vacant(entry) => {
                 let identity = Arc::new(());
                 entry.insert(Arc::clone(&identity));
-                if !recovering {
-                    self.recovery_closed = true;
-                }
                 Ok(Reservation { run_id, identity })
             }
         }
@@ -205,6 +199,17 @@ mod recovery_gate_tests {
         assert_eq!(supervisor.phase(), Phase::Running);
         assert!(supervisor.reserve(1).is_ok());
         assert_eq!(supervisor.reserve(6).unwrap_err(), ReserveError::SlotsFull);
+    }
+
+    #[test]
+    fn cold_supervisor_cannot_begin_partial_recovery() {
+        let mut cold = Supervisor::new(2.try_into().unwrap());
+        assert_eq!(
+            cold.recover_check(1, 2, Some(3), false).unwrap_err(),
+            ReserveError::RecoveryClosed
+        );
+        assert_eq!(cold.in_flight(), 0);
+        assert!(cold.reserve(4).is_ok());
     }
 
     #[test]

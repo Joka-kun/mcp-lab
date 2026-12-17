@@ -70,12 +70,13 @@ fn recovered_attempt_looks_up_original_key_and_commits_only_after_result() {
     let mut original = previous.reserve_check(10, 11).unwrap();
     let old_ticket = start(&mut original);
 
-    let mut dispatcher = supervisor();
+    let mut dispatcher = Supervisor::recovering(1.try_into().unwrap());
     let mut recovered = dispatcher.recover_check(10, 11, None, false).unwrap();
     assert_eq!(
         dispatcher.recover_check(10, 11, None, false).unwrap_err(),
         ReserveError::AlreadyReserved
     );
+    dispatcher.finish_recovery();
     let lookup = request(&mut recovered, Operation::Status, &key());
     assert_eq!(
         recovered.receive(&old_ticket, Reply::Report(8, WorkerState::Done)),
@@ -109,8 +110,9 @@ fn recovered_attempt_looks_up_original_key_and_commits_only_after_result() {
 
 #[test]
 fn recovered_cancellation_reconciles_known_worker_before_retry() {
-    let mut dispatcher = supervisor();
+    let mut dispatcher = Supervisor::recovering(1.try_into().unwrap());
     let mut recovered = dispatcher.recover_check(10, 11, Some(8), true).unwrap();
+    dispatcher.finish_recovery();
     let status = request(&mut recovered, Operation::Status, &Target::Worker(8));
     assert_eq!(
         recovered.receive(&status, Reply::Report(9, WorkerState::Running)),
@@ -140,7 +142,7 @@ fn recovered_cancellation_reconciles_known_worker_before_retry() {
 
 #[test]
 fn recovered_attempts_above_reduced_capacity_block_new_launches() {
-    let mut dispatcher = supervisor();
+    let mut dispatcher = Supervisor::recovering(1.try_into().unwrap());
     let mut first = dispatcher.recover_check(10, 11, Some(8), false).unwrap();
     let mut second = dispatcher.recover_check(12, 13, Some(9), false).unwrap();
     assert_eq!(dispatcher.in_flight(), 2);
@@ -148,6 +150,7 @@ fn recovered_attempts_above_reduced_capacity_block_new_launches() {
         dispatcher.recover_check(10, 99, None, false).unwrap_err(),
         ReserveError::AlreadyReserved
     );
+    dispatcher.finish_recovery();
     for (check, worker) in [(&mut first, 8), (&mut second, 9)] {
         assert_eq!(
             dispatcher.reserve_check(20, 21).unwrap_err(),
@@ -176,9 +179,10 @@ fn recovered_attempts_above_reduced_capacity_block_new_launches() {
 
 #[test]
 fn recovery_respects_shutdown_and_drain_tracks_all_issued_attempts() {
-    let mut dispatcher = supervisor();
+    let mut dispatcher = Supervisor::recovering(1.try_into().unwrap());
     let mut first = dispatcher.recover_check(10, 11, Some(8), false).unwrap();
     let mut second = dispatcher.recover_check(12, 13, Some(9), false).unwrap();
+    dispatcher.finish_recovery();
     dispatcher.request_stop();
     assert_eq!(
         dispatcher.recover_check(14, 15, None, false).unwrap_err(),
