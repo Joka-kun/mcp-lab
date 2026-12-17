@@ -527,9 +527,7 @@ fn evaluate(
     let prepared = prepare(registry, root, request, config)?;
     let (observed, reply) = probe();
     let profile = profile_view(&prepared, observed.as_ref(), reply.as_ref(), None);
-    let broker = reply
-        .as_ref()
-        .and_then(crate::broker_health::public_capacity);
+    let broker = reply.and_then(crate::broker_health::public_capacity);
     Ok((
         serde_json::to_value(profile)?,
         serde_json::to_value(global_slots(observed.as_ref(), broker.as_ref()))?,

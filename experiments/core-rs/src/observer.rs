@@ -183,7 +183,7 @@ impl Observer {
                 let broker = operator_directory(&self.socket_dir, true)
                     .ok()
                     .and_then(|root| broker_health::capacity_payload(&root, None).ok())
-                    .and_then(|v| broker_health::public_capacity(&v));
+                    .and_then(broker_health::public_capacity);
                 let (counts, host) = snapshot.unzip();
                 lab::status_payload("read_only", counts, host.as_ref(), broker)
             }

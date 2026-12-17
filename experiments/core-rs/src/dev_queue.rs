@@ -204,9 +204,7 @@ fn global(fixture: &Fixture<'_>) -> Result<Payload, Failure> {
         }
     })?;
     let host = observe_validated_snapshot(fixture);
-    let broker_capacity = broker(fixture)?
-        .as_ref()
-        .and_then(broker_health::public_capacity);
+    let broker_capacity = broker(fixture)?.and_then(broker_health::public_capacity);
     let GlobalSlots {
         worker_capacity,
         host_resource_slots,

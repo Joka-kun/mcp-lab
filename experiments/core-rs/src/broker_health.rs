@@ -304,53 +304,40 @@ pub(super) fn capacity_payload(
     decode_reply(&exchange(directory, peer)?)
 }
 
-pub(super) fn public_capacity(value: &serde_json::Value) -> Option<serde_json::Value> {
-    use serde_json::{Map, Value};
+pub(super) fn public_capacity(mut value: serde_json::Value) -> Option<serde_json::Value> {
     if value["status"] != "ok" || value.get("stale").is_some_and(|flag| !flag.is_boolean()) {
         return None;
     }
-    let mut metadata = Map::new();
-    for (key, item) in value.as_object()? {
-        match key.as_str() {
-            "status" | "stale" => {
-                metadata.insert(key.clone(), item.clone());
-            }
-            "effective_worker_slots" if item.as_u64().is_some() => {
-                metadata.insert(key.clone(), item.clone());
-            }
+    // The authenticated response is owned by this projection. Retain the
+    // allowlisted fields in place rather than cloning keys and scalar values.
+    value
+        .as_object_mut()?
+        .retain(|key, item| match key.as_str() {
+            "status" | "stale" => true,
+            "effective_worker_slots" => item.as_u64().is_some(),
             "current" | "limits" | "available" => {
-                if let Some(object) = item.as_object() {
-                    let mut fields = Map::new();
-                    for (field, scalar) in object {
-                        let valid = match (key.as_str(), field.as_str()) {
-                            ("current" | "available", "workers" | "memory_bytes" | "pids")
-                            | (
-                                "limits",
-                                "max_concurrent_workers"
-                                | "max_total_memory_bytes"
-                                | "max_total_pids",
-                            ) => {
-                                scalar.as_u64().is_some()
-                                    || key == "available" && field == "workers" && scalar.is_null()
-                            }
-                            ("current" | "available", "cpus") | ("limits", "max_total_cpus") => {
-                                scalar
-                                    .as_f64()
-                                    .is_some_and(|cpu| cpu.is_finite() && cpu >= 0.0)
-                            }
-                            _ => false,
-                        };
-                        if valid {
-                            fields.insert(field.clone(), scalar.clone());
-                        }
+                let Some(fields) = item.as_object_mut() else {
+                    return false;
+                };
+                fields.retain(|field, scalar| match (key.as_str(), field.as_str()) {
+                    ("current" | "available", "workers" | "memory_bytes" | "pids")
+                    | (
+                        "limits",
+                        "max_concurrent_workers" | "max_total_memory_bytes" | "max_total_pids",
+                    ) => {
+                        scalar.as_u64().is_some()
+                            || key == "available" && field == "workers" && scalar.is_null()
                     }
-                    metadata.insert(key.clone(), Value::Object(fields));
-                }
+                    ("current" | "available", "cpus") | ("limits", "max_total_cpus") => scalar
+                        .as_f64()
+                        .is_some_and(|cpu| cpu.is_finite() && cpu >= 0.0),
+                    _ => false,
+                });
+                true
             }
-            _ => (),
-        }
-    }
-    Some(Value::Object(metadata))
+            _ => false,
+        });
+    Some(value)
 }
 
 #[test]
@@ -501,7 +488,7 @@ mod public_capacity_tests {
         }
         let raw = br#"{"ok":true,"result":{"status":"ok","available":{"workers":null,"cpus":1.5},"effective_worker_slots":0}}"#;
         let result = decode_reply::<serde_json::Value>(raw).unwrap();
-        assert_eq!(public_capacity(&result).unwrap(), result);
+        assert_eq!(public_capacity(result.clone()).unwrap(), result);
         assert_eq!(
             decode_reply::<serde_json::Value>(br#"{"ok":false,"error":{"code":"admission"}}"#),
             Err(HealthError::Busy)
@@ -515,14 +502,44 @@ mod public_capacity_tests {
     #[test]
     fn ok_reply_with_slots_is_kept() {
         let value = json!({"status": "ok", "effective_worker_slots": 4});
-        let kept = public_capacity(&value).unwrap();
+        let kept = public_capacity(value).unwrap();
         assert_eq!(kept["status"], "ok");
         assert_eq!(kept["effective_worker_slots"], 4);
     }
 
     #[test]
+    fn in_place_projection_keeps_only_valid_public_fields() {
+        let value = json!({
+            "status": "ok", "stale": false, "effective_worker_slots": 2,
+            "private": "do not publish",
+            "current": {"workers": 1, "cpus": 1.5, "memory_bytes": -1,
+                        "pids": null, "token": "private"},
+            "available": {"workers": null, "cpus": -0.5, "memory_bytes": 64,
+                          "pids": 2, "nested": {"secret": true}},
+            "limits": {"max_concurrent_workers": 0, "max_total_cpus": 4,
+                       "max_total_memory_bytes": 128, "max_total_pids": "8",
+                       "workers": 7},
+        });
+        assert_eq!(
+            public_capacity(value),
+            Some(json!({
+                "status": "ok", "stale": false, "effective_worker_slots": 2,
+                "current": {"workers": 1, "cpus": 1.5},
+                "available": {"workers": null, "memory_bytes": 64, "pids": 2},
+                "limits": {"max_concurrent_workers": 0, "max_total_cpus": 4,
+                           "max_total_memory_bytes": 128},
+            }))
+        );
+        assert_eq!(
+            public_capacity(json!({"status":"ok","current":{},"limits":42,
+            "available":{"cpus":false},"effective_worker_slots":-1})),
+            Some(json!({"status":"ok","current":{},"available":{}}))
+        );
+    }
+
+    #[test]
     fn non_ok_or_bad_stale_is_dropped() {
-        assert!(public_capacity(&json!({"status": "degraded"})).is_none());
-        assert!(public_capacity(&json!({"status": "ok", "stale": 1})).is_none());
+        assert!(public_capacity(json!({"status": "degraded"})).is_none());
+        assert!(public_capacity(json!({"status": "ok", "stale": 1})).is_none());
     }
 }
