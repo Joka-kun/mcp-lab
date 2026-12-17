@@ -253,6 +253,31 @@ class GitWorktreeParity(unittest.TestCase):
                     self.assertTrue(config_opened() and blob_opened(), "positive control: deliberate outside reads")
             self.assertEqual(path_footprint(base), before)
 
+    def test_inspect_refuses_failed_status_instead_of_reporting_clean(self):
+        with blank_fixture() as (base, fixture, original, _, snapshot, py_env, rust_env):
+            root = fixture / "missing-tree"
+            repo_at(base, root)
+            write(root / "tracked.txt", b"nonempty tree\n")
+            commit(base, root, "Nonempty tree")
+            wid = register(py_env, "Missing tree", root)
+            tree = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "HEAD^{tree}"], text=True,
+            ).strip()
+            (root / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+            # rev-parse and history still work, but status cannot inspect HEAD.
+            probe = subprocess.run(
+                ["git", "-C", str(root), "status", "--porcelain=v1", "-z"],
+                capture_output=True, check=False,
+            )
+            self.assertNotEqual(probe.returncode, 0)
+            self.assertEqual(probe.stdout, b"")
+            refresh(original, snapshot)
+            before = path_footprint(base)
+            with paired(py_env, allowed(rust_env), ()) as (py, rs):
+                self.assertTrue(call(py, INSPECT, {"workspace_id": wid})["isError"])
+                self.assertEqual(call(rs, INSPECT, {"workspace_id": wid}), error(INSPECT))
+            self.assertEqual(path_footprint(base), before)
+
     def test_status_encoding_matches_python(self):
         with blank_fixture() as (base, fixture, original, _, snapshot, py_env, rust_env):
             root = fixture / "encoding"
