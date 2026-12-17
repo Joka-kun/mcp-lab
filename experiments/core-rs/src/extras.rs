@@ -30,6 +30,7 @@ use std::{
     fs,
     io::Write,
     os::unix::{
+        fs::OpenOptionsExt,
         io::{AsRawFd, OwnedFd},
         process::CommandExt,
     },
@@ -1265,6 +1266,108 @@ fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, 
     serde_json::from_str(&text).map_err(|_| "merge plan is unreadable or malformed".into())
 }
 
+fn save_plan(
+    fixture: &Fixture<'_>,
+    plan_id: &str,
+    plan: &serde_json::Value,
+) -> Result<(), Failure> {
+    let directory = plan_directory(fixture);
+    let destination = directory.join(format!("{plan_id}.json"));
+    let temporary = directory.join(format!(
+        ".{plan_id}.{}.tmp",
+        Uuid::new_v4().simple()
+    ));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    let result = (|| -> Result<(), Failure> {
+        file.write_all(plan.to_string().as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temporary, &destination)?;
+        fs::File::open(&directory)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn existing_merge_result(
+    target: &Repo,
+    reference: &str,
+    expected_tree: &str,
+    expected_parent: &str,
+) -> Result<Option<String>, Failure> {
+    let current = git_run(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", "--verify", "--quiet", reference],
+    )?;
+    if current.returncode == 1 && current.stdout.trim().is_empty() {
+        return Ok(None);
+    }
+    if current.returncode != 0 {
+        return Err(format!(
+            "could not inspect merge result ref: {}",
+            current.stderr.trim()
+        )
+        .into());
+    }
+
+    let commit = sha(&current.stdout)?;
+    let tree_expression = format!("{commit}^{{tree}}");
+    let actual_tree = sha(&git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", &tree_expression],
+    )?)?;
+    let parents = git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-list", "--parents", "-n", "1", &commit],
+    )?;
+    let parent_ids: Vec<&str> = parents.split_whitespace().skip(1).collect();
+    let subject = git_checked(
+        &target.root,
+        &target.gitdir,
+        &["show", "-s", "--format=%s", &commit],
+    )?;
+    if actual_tree == expected_tree
+        && parent_ids.as_slice() == [expected_parent]
+        && subject.trim() == "MCP Lab: merge"
+    {
+        return Ok(Some(commit));
+    }
+    Err("merge result branch already exists and does not match this plan".into())
+}
+
+fn finish_merge_apply(
+    fixture: &Fixture<'_>,
+    plan_id: &str,
+    plan: &serde_json::Value,
+    branch: &str,
+    commit: &str,
+    status: &str,
+) -> Result<Payload, Failure> {
+    let receipt = serde_json::json!({
+        "status": "created",
+        "branch": branch,
+        "commit_sha": commit
+    });
+    let mut applied = plan.clone();
+    applied["status"] = serde_json::json!("applied");
+    applied["receipt"] = receipt.clone();
+    save_plan(fixture, plan_id, &applied)?;
+    Payload::object(serde_json::json!({
+        "plan_id": plan_id,
+        "status": status,
+        "receipt": receipt
+    }))
+}
+
 fn parse_merge_tree(returncode: i32, stdout: &str) -> Result<(String, Vec<String>), Failure> {
     let Some(records) = stdout.strip_suffix('\0') else {
         return Err("Git merge-tree failed or returned incomplete output".into());
@@ -1429,10 +1532,7 @@ pub(super) fn project_git_merge_preview(
         "created_at": created,
         "expires_at": created + PLAN_TTL_SECONDS,
     });
-    fs::write(
-        plan_directory(fixture).join(format!("{plan_id}.json")),
-        plan.to_string(),
-    )?;
+    save_plan(fixture, &plan_id, &plan)?;
     Payload::object(serde_json::json!({"plan": plan, "plan_id": plan_id}))
 }
 
@@ -1446,21 +1546,41 @@ pub(super) fn project_git_merge_apply(
     }
     let plan = load_plan(fixture, plan_id)?;
     let status = plan.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    let branch = plan
+        .get("branch")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("mcp-lab/merge-{plan_id}"));
+    branch_name(&branch, "result branch")?;
+    let target = resolve_repo(
+        fixture,
+        plan.get("target_workspace_id")
+            .and_then(|v| v.as_str())
+            .ok_or("malformed plan")?,
+    )?;
+    let tree = sha(
+        plan.get("result_tree")
+            .and_then(|v| v.as_str())
+            .ok_or("malformed plan")?,
+    )?;
+    let target_head = sha(
+        plan.get("target_head")
+            .and_then(|v| v.as_str())
+            .ok_or("malformed plan")?,
+    )?;
+    let result_ref = format!("refs/heads/{branch}");
+
     if status == "applied" {
         let receipt = plan.get("receipt").ok_or("invalid saved merge receipt")?;
-        let branch = receipt
+        let receipt_branch = receipt
             .get("branch")
             .and_then(|v| v.as_str())
             .ok_or("invalid saved merge receipt")?;
-        let commit = receipt
-            .get("commit_sha")
-            .and_then(|v| v.as_str())
-            .ok_or("invalid saved merge receipt")?;
-        let target = resolve_repo(
-            fixture,
-            plan.get("target_workspace_id")
+        let commit = sha(
+            receipt
+                .get("commit_sha")
                 .and_then(|v| v.as_str())
-                .ok_or("malformed plan")?,
+                .ok_or("invalid saved merge receipt")?,
         )?;
         let current = git_run(
             &target.root,
@@ -1469,10 +1589,13 @@ pub(super) fn project_git_merge_apply(
                 "show-ref",
                 "--verify",
                 "--hash",
-                format!("refs/heads/{branch}").as_str(),
+                format!("refs/heads/{receipt_branch}").as_str(),
             ],
         )?;
-        if current.returncode != 0 || sha(&current.stdout)? != commit {
+        if receipt_branch != branch
+            || current.returncode != 0
+            || sha(&current.stdout)? != commit
+        {
             return Err(
                 "merge result branch is missing or has changed; no branch was written".into(),
             );
@@ -1481,6 +1604,10 @@ pub(super) fn project_git_merge_apply(
             serde_json::json!({"plan_id": plan_id, "status": "existing", "receipt": receipt}),
         );
     }
+    if status != "previewed" {
+        return Err("merge plan is not applicable".into());
+    }
+
     let expires = plan
         .get("expires_at")
         .and_then(|v| v.as_i64())
@@ -1492,59 +1619,63 @@ pub(super) fn project_git_merge_apply(
     if now > expires {
         return Err("merge plan has expired".into());
     }
-    let target = resolve_repo(
-        fixture,
-        plan.get("target_workspace_id")
-            .and_then(|v| v.as_str())
-            .ok_or("malformed plan")?,
-    )?;
-    let tree = plan
-        .get("result_tree")
+
+    // A ref can be published before the plan receipt if the process dies.
+    // Recognize only the exact one-parent/tree/message result from this plan.
+    if let Some(commit) = existing_merge_result(&target, &result_ref, &tree, &target_head)? {
+        return finish_merge_apply(fixture, plan_id, &plan, &branch, &commit, "recovered");
+    }
+
+    let target_branch = plan
+        .get("target_branch")
         .and_then(|v| v.as_str())
         .ok_or("malformed plan")?;
-    let target_head = plan
-        .get("target_head")
-        .and_then(|v| v.as_str())
-        .ok_or("malformed plan")?;
-    let branch = plan
-        .get("branch")
-        .and_then(|v| v.as_str())
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("mcp-lab/merge-{plan_id}"));
-    branch_name(&branch, "result branch")?;
-    let commit = git_checked(
+    if target_branch != "HEAD" {
+        branch_name(target_branch, "target branch")?;
+    }
+    let current_target = sha(git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", &branch_ref(target_branch)],
+    )?)?;
+    if current_target != target_head {
+        return Err("merge target branch changed since preview; create a new preview".into());
+    }
+
+    let commit = sha(git_checked(
         &target.root,
         &target.gitdir,
         &[
             "commit-tree",
-            tree,
+            &tree,
             "-p",
-            target_head,
+            &target_head,
             "-m",
             "MCP Lab: merge",
         ],
-    )?;
-    let commit = commit.trim();
-    git_checked(
+    )?)?;
+    // The all-zero old value makes creation conditional on the result ref
+    // still being absent. A concurrent publisher can never be overwritten.
+    let absent = "0".repeat(target_head.len());
+    if let Err(error) = git_checked(
         &target.root,
         &target.gitdir,
-        &[
-            "update-ref",
-            format!("refs/heads/{branch}").as_str(),
-            commit,
-        ],
-    )?;
-    let receipt = serde_json::json!({"status": "created", "branch": branch, "commit_sha": commit});
-    let mut applied = plan.clone();
-    applied["status"] = serde_json::json!("applied");
-    applied["receipt"] = receipt.clone();
-    fs::write(
-        plan_directory(fixture).join(format!("{plan_id}.json")),
-        applied.to_string(),
-    )?;
-    Payload::object(
-        serde_json::json!({"plan_id": plan_id, "status": "created", "receipt": receipt}),
-    )
+        &["update-ref", &result_ref, &commit, &absent],
+    ) {
+        if let Some(recovered) = existing_merge_result(&target, &result_ref, &tree, &target_head)? {
+            return finish_merge_apply(
+                fixture,
+                plan_id,
+                &plan,
+                &branch,
+                &recovered,
+                "recovered",
+            );
+        }
+        return Err(error);
+    }
+
+    finish_merge_apply(fixture, plan_id, &plan, &branch, &commit, "created")
 }
 
 struct CatalogTarget {
