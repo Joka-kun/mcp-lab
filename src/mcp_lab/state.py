@@ -22,7 +22,7 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 10
+_SCHEMA_VERSION = 11
 _MAX_WORKSPACE_NAME = 80
 WORKFLOW_SCRATCH = "workflow-scratch"
 _ANY_COMPONENT_STATE = object()
@@ -508,6 +508,15 @@ def _open_database() -> sqlite3.Connection:
                     )
                 connection.execute("PRAGMA user_version = 10")
                 version = 10
+            if 0 <= version < 11:
+                # dev_queue(view="candidates") watermarks verified runs with a
+                # full workflow_events scan; a partial index turns it into a seek.
+                if _has_table("workflow_events"):
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS workflow_events_verified ON workflow_events(status) WHERE status='verified'"
+                    )
+                connection.execute("PRAGMA user_version = 11")
+                version = 11
             connection.commit()
         except Exception:
             connection.rollback()

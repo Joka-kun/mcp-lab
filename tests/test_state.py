@@ -622,7 +622,7 @@ with maintenance_lock(exclusive=True):
         self.assertIsNone(get_component_activation(root, "beads"))
         connection = sqlite3.connect(database)
         try:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 10)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 11)
             self.assertTrue(
                 connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='component_activations'"
@@ -664,7 +664,7 @@ with maintenance_lock(exclusive=True):
                 with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
                     self.assertEqual(list_workspaces(), [])
                 with sqlite3.connect(database) as connection:
-                    self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 10)
+                    self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 11)
                     self.assertTrue(
                         connection.execute(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='infrastructure_targets'"
@@ -734,7 +734,7 @@ with maintenance_lock(exclusive=True):
             connection.execute("PRAGMA user_version = 5")
         self.assertEqual(list_workspaces(), [])
         with sqlite3.connect(database) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 10)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 11)
             self.assertTrue(
                 connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='infrastructure_targets'"
@@ -758,7 +758,7 @@ with maintenance_lock(exclusive=True):
         self.assertEqual(sequence, 2)
         self.assertEqual([(row["id"], row["status"]) for row in rows], [(run["id"], "running")])
         with _database() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 10)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
             indexes = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
             self.assertTrue({"workflow_runs_workspace", "workflow_events_run"} <= indexes)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], 2)
@@ -784,7 +784,7 @@ with maintenance_lock(exclusive=True):
             migrated = _open_database()
             migrated.close()
         with sqlite3.connect(database) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 10)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 11)
             columns = {row[1] for row in connection.execute("PRAGMA table_info(infrastructure_targets)")}
             self.assertIn("allowed_operations_json", columns)
             self.assertIn("rootful_accepted", columns)
