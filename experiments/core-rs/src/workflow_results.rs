@@ -484,6 +484,29 @@ mod tests {
         let tail = read_log_bytes(&mut file, &info, true).unwrap();
         assert_eq!(tail, vec![b'b'; TAIL]);
         assert_eq!(tail.capacity(), TAIL);
+
+        // A full-size window alone cannot establish that its source stayed
+        // stable: appending to a large log leaves both read lengths unchanged.
+        for tail in [false, true] {
+            let mut file = File::open(&path)?;
+            let info = fstat(&file)?;
+            OpenOptions::new()
+                .append(true)
+                .open(&path)?
+                .write_all(b"new generation")?;
+            assert!(
+                read_log_bytes(&mut file, &info, tail).is_none(),
+                "accepted a complete window from a changed large log"
+            );
+        }
+        // A same-size overwrite must also invalidate the sampled version.
+        let mut file = File::open(&path)?;
+        let info = fstat(&file)?;
+        let mut writer = OpenOptions::new().write(true).open(&path)?;
+        writer.write_all(b"replacement")?;
+        assert_eq!(fstat(&writer)?.st_size, info.st_size);
+        assert!(read_log_bytes(&mut file, &info, false).is_none());
+
         std::fs::write(&path, b"")?;
         let mut file = File::open(&path)?;
         assert!(
