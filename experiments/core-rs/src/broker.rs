@@ -64,6 +64,7 @@ struct BrokerConfig {
 struct Worker {
     worker_id: String,
     idempotency_key: String,
+    request_digest: String,
     state: String,
     exit_code: Option<i32>,
     stdout: Vec<u8>,
@@ -209,7 +210,7 @@ fn git_command() -> Command {
 
 impl Broker {
     fn capacity(&self) -> Value {
-        let totals = self.current_totals();
+        let totals = Self::current_totals(&self.workers.lock().unwrap());
         let free_cpu = (self.config.max_total_cpus - totals.cpus).max(0.0);
         let available_workers = if self.config.max_concurrent_workers > 0 {
             Some(
@@ -256,17 +257,14 @@ impl Broker {
         })
     }
 
-    fn current_totals(&self) -> Totals {
+    fn current_totals(workers: &HashMap<String, Worker>) -> Totals {
         let mut totals = Totals::default();
-        if let Ok(workers) = self.workers.lock() {
-            for worker in workers.values() {
-                if worker.state != "done" && worker.state != "failed" && worker.state != "cancelled"
-                {
-                    totals.workers += 1;
-                    totals.cpus += RUN_CPUS;
-                    totals.memory_bytes += RUN_MEMORY_BYTES;
-                    totals.pids += RUN_PIDS_LIMIT;
-                }
+        for worker in workers.values() {
+            if worker.state != "done" && worker.state != "failed" && worker.state != "cancelled" {
+                totals.workers += 1;
+                totals.cpus += RUN_CPUS;
+                totals.memory_bytes += RUN_MEMORY_BYTES;
+                totals.pids += RUN_PIDS_LIMIT;
             }
         }
         totals
@@ -281,7 +279,7 @@ impl Broker {
         Ok(())
     }
 
-    fn start_worker(&self, request: &Value) -> Result<Value, Failure> {
+    fn start_worker(&self, request: &Value, request_digest: &str) -> Result<Value, Failure> {
         let image = request
             .get("image")
             .and_then(Value::as_str)
@@ -296,15 +294,53 @@ impl Broker {
             .get("idempotency_key")
             .and_then(Value::as_str)
             .ok_or_else(|| broker_error("invalid", "worker.start requires an idempotency key"))?;
-        if idempotency_key.len() > 128
+        if idempotency_key.is_empty()
+            || idempotency_key.len() > 128
             || !idempotency_key
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
         {
             return Err(broker_error("invalid", "idempotency key is not safe"));
         }
-        // Aggregate admission control.
-        let totals = self.current_totals();
+        // Keep lookup, admission, spawn and registration under the same lock.
+        // The lock is never held while waiting for a worker to finish.
+        let mut workers = self.workers.lock().unwrap();
+        let previous = if let Some(worker) = workers
+            .values()
+            .find(|w| w.idempotency_key == idempotency_key)
+        {
+            if worker.request_digest != request_digest {
+                return Err(broker_error(
+                    "invalid",
+                    "the idempotency key was already used for a different request",
+                ));
+            }
+            match worker.state.as_str() {
+                "running" => {
+                    return Ok(json!({
+                        "worker_id": worker.worker_id,
+                        "state": "running",
+                        "duplicate": true,
+                    }));
+                }
+                "done" => {
+                    return Ok(json!({
+                        "worker_id": worker.worker_id,
+                        "state": "done",
+                        "duplicate": true,
+                        "exit_code": worker.exit_code,
+                        "stdout": String::from_utf8_lossy(&worker.stdout),
+                        "stderr": String::from_utf8_lossy(&worker.stderr),
+                    }));
+                }
+                // Explicit retry of a failed or cancelled attempt.
+                _ => {}
+            }
+            Some(worker.worker_id.clone())
+        } else {
+            None
+        };
+        let totals = Self::current_totals(&workers);
         if self.config.max_concurrent_workers > 0
             && totals.workers >= self.config.max_concurrent_workers
         {
@@ -341,12 +377,16 @@ impl Broker {
         command.stderr(std::process::Stdio::piped());
         match command.spawn() {
             Ok(child) => {
-                let mut workers = self.workers.lock().unwrap();
+                // Replace a previous terminal retry only after a successful spawn.
+                if let Some(previous) = previous {
+                    workers.remove(&previous);
+                }
                 workers.insert(
                     worker_id.clone(),
                     Worker {
                         worker_id: worker_id.clone(),
                         idempotency_key: idempotency_key.to_string(),
+                        request_digest: request_digest.to_string(),
                         state: "running".into(),
                         exit_code: None,
                         stdout: Vec::new(),
@@ -411,10 +451,15 @@ impl Broker {
         Err(broker_error("not_found", "no such worker"))
     }
 
-    fn dispatch(&self, operation: &str, request: &Value) -> Result<Value, Failure> {
+    fn dispatch(
+        &self,
+        operation: &str,
+        request: &Value,
+        request_digest: &str,
+    ) -> Result<Value, Failure> {
         match operation {
             "health" => Ok(self.capacity()),
-            "worker.start" => self.start_worker(request),
+            "worker.start" => self.start_worker(request, request_digest),
             "worker.status" => {
                 let worker = self.locate(request)?;
                 Ok(json!({
@@ -529,7 +574,7 @@ impl Broker {
             if !OPERATIONS.contains(&operation) {
                 return Err(broker_error("denied", "unknown or missing operation"));
             }
-            self.dispatch(operation, request)
+            self.dispatch(operation, request, &digest)
         })();
         let response = match result {
             Ok(value) => json!({ "ok": true, "result": value }),
@@ -1011,6 +1056,7 @@ mod tests {
             let worker = Worker {
                 worker_id: "w1".into(),
                 idempotency_key: "w1".into(),
+                request_digest: String::new(),
                 state: "running".into(),
                 exit_code: None,
                 stdout: Vec::new(),
@@ -1090,6 +1136,173 @@ mod tests {
             None,
         );
         assert_eq!(status["result"]["state"], json!("cancelled"));
+    }
+
+    #[test]
+    fn concurrent_starts_share_one_budget() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 1, 8.0, 8 << 30, 256, 0);
+        let barrier = std::sync::Barrier::new(12);
+        let replies = thread::scope(|scope| {
+            let handles: Vec<_> = (0..12)
+                .map(|n| {
+                    let broker = &broker;
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        let request = start_request(
+                            &format!("parallel-{n}"),
+                            &["-c", "while [ ! -f release ]; do sleep 0.02; done"],
+                        );
+                        barrier.wait();
+                        broker.handle(&request, None)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        std::fs::write(broker.config.execution_root.join("release"), b"").unwrap();
+        assert_eq!(
+            replies.iter().filter(|r| r["ok"] == true).count(),
+            1,
+            "{replies:?}"
+        );
+        assert_eq!(broker.workers.lock().unwrap().len(), 1);
+        for reply in replies.iter().filter(|r| r["ok"] != true) {
+            assert!(
+                reply["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("worker budget exhausted")
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_start_is_bound_to_the_same_request() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 1, 8.0, 8 << 30, 256, 0);
+        let request = start_request(
+            "retry",
+            &[
+                "-c",
+                "while [ ! -f release ]; do sleep 0.02; done; printf once",
+            ],
+        );
+        let first = broker.handle(&request, None);
+        let duplicate = broker.handle(&request, None);
+        let conflict = broker.handle(&start_request("retry", &["-c", "true"]), None);
+        std::fs::write(broker.config.execution_root.join("release"), b"").unwrap();
+        assert_eq!(first["ok"], true);
+        assert_eq!(duplicate["ok"], true, "{duplicate}");
+        assert_eq!(duplicate["result"]["duplicate"], true);
+        assert_eq!(
+            duplicate["result"]["worker_id"],
+            first["result"]["worker_id"]
+        );
+        assert_eq!(conflict["ok"], false, "{conflict}");
+        assert!(
+            conflict["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("different request")
+        );
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let reply = broker.handle(&request, None);
+            assert_eq!(reply["result"]["worker_id"], first["result"]["worker_id"]);
+            if reply["result"]["state"] == "done" {
+                assert_eq!(reply["result"]["duplicate"], true);
+                assert_eq!(reply["result"]["exit_code"], 0);
+                assert_eq!(reply["result"]["stdout"], "once");
+                break;
+            }
+            assert!(Instant::now() < deadline, "{reply}");
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(broker.workers.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn simultaneous_retries_return_one_worker() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 1, 8.0, 8 << 30, 256, 0);
+        let request = start_request(
+            "same-key",
+            &["-c", "while [ ! -f release ]; do sleep 0.02; done"],
+        );
+        let barrier = std::sync::Barrier::new(8);
+        let replies = thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    let broker = &broker;
+                    let barrier = &barrier;
+                    let request = &request;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        broker.handle(request, None)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        std::fs::write(broker.config.execution_root.join("release"), b"").unwrap();
+        assert!(replies.iter().all(|r| r["ok"] == true), "{replies:?}");
+        let id = &replies[0]["result"]["worker_id"];
+        assert!(id.is_string());
+        assert!(replies.iter().all(|r| &r["result"]["worker_id"] == id));
+        assert_eq!(
+            replies
+                .iter()
+                .filter(|r| r["result"]["duplicate"] == true)
+                .count(),
+            7
+        );
+        assert_eq!(broker.workers.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn failed_attempt_retries_only_the_identical_payload() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 1, 8.0, 8 << 30, 256, 0);
+        let request = start_request(
+            "retry-failure",
+            &[
+                "-c",
+                "if [ -f tried ]; then printf recovered; else touch tried; exit 1; fi",
+            ],
+        );
+        let first = broker.handle(&request, None);
+        assert_eq!(first["ok"], true);
+        let id = &first["result"]["worker_id"];
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let reply = broker.handle(&json!({"operation":"worker.status","worker_id":id}), None);
+            if reply["result"]["state"] == "failed" {
+                assert_eq!(reply["result"]["exit_code"], 1);
+                break;
+            }
+            assert!(Instant::now() < deadline, "{reply}");
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let conflict = broker.handle(&start_request("retry-failure", &["-c", "true"]), None);
+        assert_eq!(conflict["ok"], false, "{conflict}");
+        let retry = broker.handle(&request, None);
+        assert_eq!(retry["ok"], true, "{retry}");
+        assert_ne!(&retry["result"]["worker_id"], id);
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let reply = broker.handle(&request, None);
+            assert_eq!(reply["result"]["worker_id"], retry["result"]["worker_id"]);
+            if reply["result"]["state"] == "done" {
+                assert_eq!(reply["result"]["stdout"], "recovered");
+                break;
+            }
+            assert!(Instant::now() < deadline, "{reply}");
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(broker.workers.lock().unwrap().len(), 1);
     }
 
     #[test]
