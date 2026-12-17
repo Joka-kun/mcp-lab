@@ -224,7 +224,7 @@ fn take_fields(row: Value, keys: &[&str]) -> Value {
     )
 }
 
-fn preview_text(text: &str) -> (&str, usize) {
+pub(super) fn preview_text(text: &str) -> (&str, usize) {
     let mut chars = text.chars();
     let prefix_count = chars.by_ref().take(PREVIEW_CHARS).count();
     let end = text.len() - chars.as_str().len();
