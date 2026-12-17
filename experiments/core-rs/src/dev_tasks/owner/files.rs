@@ -1,4 +1,5 @@
 //! No-follow, single-filesystem operations inside the operator's private fixture.
+use super::super::StoreLock;
 use crate::{
     Failure,
     fixture::{CLOSED_TREE, Directory},
@@ -29,7 +30,7 @@ pub(super) fn lock(
     name: &str,
     exclusive: bool,
     create: bool,
-) -> Result<File, Failure> {
+) -> Result<StoreLock, Failure> {
     let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     if create {
         flags |= OFlags::CREATE;
@@ -54,11 +55,32 @@ pub(super) fn lock(
     } else {
         file.try_lock_shared()?;
     }
+    let guard = StoreLock(file);
     let current = fs::fstat(parent.entry_fd(name)?)?;
     if (st.st_dev, st.st_ino) != (current.st_dev, current.st_ino) {
         return Err("coordination file changed".into());
     }
-    Ok(file)
+    Ok(guard)
+}
+
+#[cfg(test)]
+#[test]
+fn coordination_lock_releases_despite_duplicate_descriptor() -> Result<(), Failure> {
+    let home = tempfile::tempdir()?;
+    let root = Directory::from_fd(fs::open(
+        home.path(),
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let held = lock(&root, ".lock", true, true)?;
+    let duplicate = held.0.try_clone()?;
+    assert!(lock(&root, ".lock", true, false).is_err());
+    drop(held);
+    let next = lock(&root, ".lock", true, false)?;
+    drop(duplicate);
+    assert!(lock(&root, ".lock", true, false).is_err());
+    drop(next);
+    Ok(())
 }
 
 pub(super) fn private(parent: &Directory, name: &str) -> Result<Directory, Failure> {

@@ -199,10 +199,20 @@ struct Task<Text = String> {
     dependents: Vec<Link<Text>>,
 }
 
+struct StoreLock(std::fs::File);
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        // A fork can briefly retain this open file description until exec.
+        // Release ownership explicitly instead of waiting for its last fd.
+        let _ = self.0.unlock();
+    }
+}
+
 // Disposable JSON fixtures coordinate on the existing directory inode.
 // Reopen it for an independent open-file description: duplicating the
 // parent's descriptor would share its flock and defeat mutual exclusion.
-fn fixture_store_lock(parent: &Directory) -> Result<std::fs::File, Failure> {
+fn fixture_store_lock(parent: &Directory) -> Result<StoreLock, Failure> {
     use rustix::fs::{Mode, OFlags, fstat, openat};
     let file = std::fs::File::from(openat(
         parent.fd(),
@@ -212,7 +222,7 @@ fn fixture_store_lock(parent: &Directory) -> Result<std::fs::File, Failure> {
     )?);
     crate::fixture::require_owner_only(&fstat(&file)?)?;
     file.try_lock()?;
-    Ok(file)
+    Ok(StoreLock(file))
 }
 
 /// The fixture-resident Beads store: `beads/<workspace_id>/` with a
@@ -222,7 +232,7 @@ pub(super) struct Store {
     tasks: Vec<Task>,
     directory: Option<Directory>,
     // Hold the advisory lock across the complete fixture read/modify/write cycle.
-    _lock: Option<std::fs::File>,
+    _lock: Option<StoreLock>,
 }
 
 impl Store {
@@ -256,7 +266,7 @@ impl Store {
         fixture: &Fixture<'_>,
         workspace_id: &str,
         exclusive: bool,
-    ) -> Result<(String, Vec<u8>, Directory, Option<std::fs::File>), Failure> {
+    ) -> Result<(String, Vec<u8>, Directory, Option<StoreLock>), Failure> {
         native::registered(fixture, workspace_id)?;
         let beads = fixture
             .root()
@@ -1257,10 +1267,13 @@ mod tests {
         let result = (|| -> Result<(), Failure> {
             let fixture = Fixture::open(&path, true)?;
             let first = fixture_store_lock(fixture.root())?;
+            let duplicate = first.0.try_clone()?;
             assert!(fixture_store_lock(fixture.root()).is_err());
             assert_eq!(std::fs::read_dir(&path)?.count(), 0);
             drop(first);
             let second = fixture_store_lock(fixture.root())?;
+            drop(duplicate);
+            assert!(fixture_store_lock(fixture.root()).is_err());
             drop(second);
             assert_eq!(std::fs::read_dir(&path)?.count(), 0);
             Ok(())
