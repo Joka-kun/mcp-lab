@@ -131,6 +131,19 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object member")
+        result[key] = value
+    return result
+
+
+def reject_json_constant(_value):
+    raise ValueError("non-finite JSON constant")
+
+
 class Session:
     def __init__(self, process):
         self.process = process
@@ -149,7 +162,8 @@ class Session:
             return None
         require(len(raw) <= MAX_FRAME and raw.endswith(b"\n"), "oversized or unterminated stdio frame")
         try:
-            msg = json.loads(raw)
+            msg = json.loads(raw, object_pairs_hook=unique_json_object,
+                             parse_constant=reject_json_constant)
         except (ValueError, RecursionError):
             raise ValueError("non-JSON output on stdio") from None
         require(isinstance(msg, dict) and msg.get("jsonrpc") == "2.0", "invalid JSON-RPC envelope")
