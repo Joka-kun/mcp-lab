@@ -23,10 +23,28 @@ SERVER = ROOT / "src/mcp_lab/server.py"
 RUST = HERE / "target/release/mcp-lab-core-spike"
 
 
-def python_guards(source):
+def python_tool_functions(source):
     tree = ast.parse(source)
     factory, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "create_server"]
-    functions = {f.name: f for f in factory.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    return {f.name: f for f in factory.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def python_denial_messages(source):
+    """Match the canonical Python error envelope, not a universal error string."""
+    functions = python_tool_functions(source)
+    return {
+        name: (
+            f"Error executing tool {name}: this connection does not authorize the requested operation"
+            if any(ast.unparse(d) == "_structured_errors" for d in f.decorator_list)
+            else f"Error executing tool {name}"
+        )
+        for name, f in functions.items()
+        if any(isinstance(d, ast.Call) and ast.unparse(d.func) == "server.tool" for d in f.decorator_list)
+    }
+
+
+def python_guards(source):
+    functions = python_tool_functions(source)
     # A change in the Python ceiling must invalidate this oracle even when
     # every call site stays identical. Do not execute code from the AST.
     guard, = functions["require_write"].body
@@ -204,6 +222,16 @@ class AccessParity(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "require_write semantics"):
             python_guards(changed)
 
+    def test_denial_messages_follow_python_wrappers(self):
+        source = SERVER.read_text(encoding="utf-8")
+        messages = python_denial_messages(source)
+        self.assertEqual(messages["codebase_index"], "Error executing tool codebase_index")
+        self.assertEqual(
+            messages["dev_read_file"],
+            "Error executing tool dev_read_file: this connection does not authorize the requested operation",
+        )
+        self.assertEqual(set(messages), set(python_guards(source)))
+
     def test_backup_action_matrix_matches_python(self):
         source = SERVER.read_text(encoding="utf-8")
         guards = backup_action_guards(source)
@@ -377,7 +405,10 @@ class AccessParity(unittest.TestCase):
     def test_all_restricted_write_invocations_match_python_and_rust(self):
         if not RUST.is_file():
             raise AssertionError("release Rust binary must be built before the access oracle")
-        expected = python_guards(SERVER.read_text(encoding="utf-8"))
+        source = SERVER.read_text(encoding="utf-8")
+        expected = python_guards(source)
+        denial_messages = python_denial_messages(source)
+        self.assertEqual(set(expected), set(denial_messages))
         protected = {name: roles for name, roles in expected.items() if not all(roles)}
         self.assertIn("documents_collections", protected)
         self.assertEqual(expected["project_attach"], [True, False, True])
@@ -419,28 +450,26 @@ class AccessParity(unittest.TestCase):
                             self.assertEqual(set(expected), set(tools))
                             before = fixture_snapshot(directory)
                             for name in denied:
-                                arguments = minimal_arguments(tools[name]["inputSchema"], directory)
-                                if name == "lab_backup":
-                                    arguments["action"] = "create"
-                                reply = session.rpc(
-                                    "tools/call", {"name": name, "arguments": arguments}
-                                )
-                                result = reply.get("result")
-                                self.assertIsInstance(result, dict, (runtime, profile, name, reply))
-                                self.assertIs(result.get("isError"), True, (runtime, profile, name, reply))
-                                blocks = result.get("content") or []
-                                expected_error = (
-                                    f"Error executing tool {name}: "
-                                    "this connection does not authorize the requested operation"
-                                )
-                                self.assertTrue(
-                                    blocks and blocks[0].get("text") == expected_error,
-                                    (runtime, profile, name, reply),
-                                )
-                                self.assertEqual(
-                                    fixture_snapshot(directory), before,
-                                    f"{runtime} {profile} {name} changed a denied fixture",
-                                )
+                                with self.subTest(tool=name):
+                                    arguments = minimal_arguments(tools[name]["inputSchema"], directory)
+                                    if name == "lab_backup":
+                                        arguments["action"] = "create"
+                                    reply = session.rpc(
+                                        "tools/call", {"name": name, "arguments": arguments}
+                                    )
+                                    result = reply.get("result")
+                                    self.assertIsInstance(result, dict, (runtime, profile, name, reply))
+                                    self.assertIs(result.get("isError"), True, (runtime, profile, name, reply))
+                                    blocks = result.get("content") or []
+                                    expected_error = denial_messages[name]
+                                    self.assertTrue(
+                                        blocks and blocks[0].get("text") == expected_error,
+                                        (runtime, profile, name, reply),
+                                    )
+                                    self.assertEqual(
+                                        fixture_snapshot(directory), before,
+                                        f"{runtime} {profile} {name} changed a denied fixture",
+                                    )
 
                             if profile == "project_management":
                                 # The attachment exception is intentional. A
