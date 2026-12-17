@@ -265,7 +265,7 @@ pub(super) fn read(
                 Some(&host),
                 reply.as_ref(),
                 Some(&stamp),
-            )?)
+            ))
         }
     }
 }

@@ -2,6 +2,8 @@
 
 ## Стратегическая цель · Rust-only runtime
 
+**Rust Core · оценка ёмкости:** типизированный ответ передаётся сразу финальному сериализатору MCP. На синтетическом stdio read_only, два парных release-прогона по 500 запросов на вариант: при 96 профилях p50 406→396 и 465→443 мкс, около 1252→1138 вызовов аллокатора на запрос. Ответы и ошибки совпали во всех трёх ролях с нормализацией только времени замера, SQLite не изменился. Два целевых теста, fmt и Clippy прошли; живой Broker и производственный трафик не проверялись.
+
 **Rust Core · общие правила Git/Unicode text:** project_name и project_catalog переиспользуют `python_text::{is_whitespace,is_line_break,is_blank}`; удалён локальный предикат, Git line filtering без trim только для проверки пустоты. На `a03e9964` isolated release crate: 11/11 PASS, включая exhaustive Unicode scalar predicates и CRLF/control-boundary equivalence; rustfmt PASS. codebase_docs исключён из публикации из-за параллельного изменения receipt. Полный Core CI и производительность не измерены; production не изменён.
 
 **Rust CLI и независимая проверка stdio:** `./mcp-lab --experimental-rust` поддерживает help/version и чтение `workspace list` через Rust 1.99.1 и offline locked cache; работает без Python и не меняет режим по умолчанию. Отдельная CI-проверка запускает release Core с синтетическим SQLite v12 и сравнивает точные результаты `workspace_list` и `project_list` во всех трёх профилях, снимок остаётся неизменным. Existing release/parity gates сохранены. Rust-only Broker/Compose и production cutover не подтверждены.

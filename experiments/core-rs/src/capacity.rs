@@ -310,7 +310,7 @@ fn broker_signal(value: Option<&Value>) -> BrokerSignal {
 }
 
 #[derive(Serialize)]
-struct Estimate<'a> {
+pub(super) struct Estimate<'a> {
     workspace_id: &'a str,
     view: &'static str,
     default_profile_id: Option<&'a str>,
@@ -322,12 +322,19 @@ struct Estimate<'a> {
     profile_slots: BTreeMap<&'a str, Option<u64>>,
 }
 
-fn estimate<'a>(
+pub(super) fn profile_view<'a>(
     prepared: &'a Prepared,
-    host: &ResourceReport,
-    broker: &BrokerSignal,
+    host: Option<&ResourceReport>,
+    reply: Option<&Value>,
     sampled_at: Option<&'a str>,
 ) -> Estimate<'a> {
+    let broker = broker_signal(reply);
+    let unknown = ResourceReport {
+        cpu_slots: None,
+        memory_bytes: None,
+        disk_bytes: None,
+    };
+    let host = host.unwrap_or(&unknown);
     let cpu = host.cpu_slots.and_then(Decimal::from_float);
     let host_unknown = cpu.is_none() || host.memory_bytes.is_none() || host.disk_bytes.is_none();
     let broker_unknown =
@@ -429,26 +436,6 @@ pub(super) fn global_slots(host: Option<&ResourceReport>, broker: Option<&Value>
     }
 }
 
-pub(super) fn profile_view(
-    prepared: &Prepared,
-    host: Option<&ResourceReport>,
-    reply: Option<&Value>,
-    sampled_at: Option<&str>,
-) -> Result<Value, Failure> {
-    let broker = broker_signal(reply);
-    let unknown = ResourceReport {
-        cpu_slots: None,
-        memory_bytes: None,
-        disk_bytes: None,
-    };
-    Ok(serde_json::to_value(estimate(
-        prepared,
-        host.unwrap_or(&unknown),
-        &broker,
-        sampled_at,
-    ))?)
-}
-
 #[test]
 fn cpu_comparison_keeps_decimal_boundaries_and_extreme_f64_quotients() {
     let decimal = |f| Decimal::from_float(f).unwrap();
@@ -527,12 +514,12 @@ fn evaluate(
 ) -> Result<(Value, Value), Failure> {
     let prepared = prepare(registry, root, request, config)?;
     let (observed, reply) = probe();
-    let profile = profile_view(&prepared, observed.as_ref(), reply.as_ref(), None)?;
+    let profile = profile_view(&prepared, observed.as_ref(), reply.as_ref(), None);
     let broker = reply
         .as_ref()
         .and_then(crate::broker_health::public_capacity);
     Ok((
-        profile,
+        serde_json::to_value(profile)?,
         serde_json::to_value(global_slots(observed.as_ref(), broker.as_ref()))?,
     ))
 }
