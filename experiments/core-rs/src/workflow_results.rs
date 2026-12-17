@@ -77,6 +77,24 @@ fn bounded_attempt(value: &Value) -> Value {
     result
 }
 
+// Only three distinct diagnostic identifiers are ever displayed. Keep the
+// bounded deduplication state on the stack instead of allocating a Vec.
+fn first_three<'a>(items: impl Iterator<Item = &'a str>) -> ([&'a str; 3], usize) {
+    let mut ids = [""; 3];
+    let mut len = 0;
+    for id in items {
+        if ids[..len].contains(&id) {
+            continue;
+        }
+        ids[len] = id;
+        len += 1;
+        if len == ids.len() {
+            break;
+        }
+    }
+    (ids, len)
+}
+
 fn unit_failure(code: i64, tail: &str) -> Option<String> {
     // Match Python splitlines for the exact discovery-sentinel lines.
     for line in tail.split(|c| {
@@ -111,18 +129,19 @@ fn unit_failure(code: i64, tail: &str) -> Option<String> {
     }
     let mut result =
         format!("Check failed (exit code {code}): {failed} failures, {errors} errors.");
-    let mut ids = Vec::new();
-    for found in UNIT_FAILURE.captures_iter(tail) {
+    let (ids, len) = first_three(UNIT_FAILURE.captures_iter(tail).filter_map(|found| {
         let id = found.get(1)?.as_str();
-        if id.len() <= 128 && id.rsplit('.').next()?.starts_with("test") && !ids.contains(&id) {
-            ids.push(id);
-            if ids.len() == 3 {
-                break;
+        (id.len() <= 128 && id.rsplit('.').next()?.starts_with("test")).then_some(id)
+    }));
+    if len != 0 {
+        result.push_str(" Tests: ");
+        for (index, id) in ids[..len].iter().enumerate() {
+            if index != 0 {
+                result.push_str(", ");
             }
+            result.push_str(id);
         }
-    }
-    if !ids.is_empty() {
-        result.push_str(&format!(" Tests: {}.", ids.join(", ")));
+        result.push('.');
     }
     Some(result)
 }
@@ -144,21 +163,21 @@ fn portable_failure(code: i64, tail: &str) -> Option<String> {
             &found[1], &found[2]
         ));
     }
-    let mut codes = Vec::new();
-    for found in RUST_CODE.captures_iter(tail) {
-        let compiler = found.get(1)?.as_str();
-        if !codes.contains(&compiler) {
-            codes.push(compiler);
-            if codes.len() == 3 {
-                break;
+    let (codes, len) = first_three(
+        RUST_CODE
+            .captures_iter(tail)
+            .filter_map(|found| found.get(1).map(|m| m.as_str())),
+    );
+    if len != 0 {
+        let mut result = format!("{prefix} Rust compiler codes: ");
+        for (index, code) in codes[..len].iter().enumerate() {
+            if index != 0 {
+                result.push_str(", ");
             }
+            result.push_str(code);
         }
-    }
-    if !codes.is_empty() {
-        return Some(format!(
-            "{prefix} Rust compiler codes: {}.",
-            codes.join(", ")
-        ));
+        result.push('.');
+        return Some(result);
     }
     if let Some(found) = PYTEST_COUNTS.captures(tail) {
         return Some(format!("{prefix} pytest: {} failed.", &found[1]));
@@ -410,6 +429,29 @@ pub(super) fn results(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_diagnostics_preserve_first_three_unique_ids() {
+        let (ids, len) = first_three(["a", "a", "b", "c", "d"].into_iter());
+        assert_eq!(&ids[..len], ["a", "b", "c"]);
+        let (ids, len) = first_three(["a", "a"].into_iter());
+        assert_eq!(&ids[..len], ["a"]);
+        let (_, len) = first_three(std::iter::empty());
+        assert_eq!(len, 0);
+        let rust =
+            "error[E0001]: x\nerror[E0001]: x\nerror[E0002]: x\nerror[E0003]: x\nerror[E0004]: x\n";
+        assert_eq!(
+            portable_failure(1, rust).as_deref(),
+            Some("Check failed (exit code 1): Rust compiler codes: E0001, E0002, E0003.")
+        );
+        let python = "FAIL: a (suite.test_a)\nFAIL: a (suite.test_a)\nERROR: b (suite.test_b)\nFAIL: c (suite.test_c)\nFAIL: d (suite.test_d)\nFAILED (failures=3, errors=1)\n";
+        assert_eq!(
+            unit_failure(1, python).as_deref(),
+            Some(
+                "Check failed (exit code 1): 3 failures, 1 errors. Tests: suite.test_a, suite.test_b, suite.test_c."
+            )
+        );
+    }
 
     #[test]
     fn capability_scan_matches_previous_regex_at_every_boundary() {
