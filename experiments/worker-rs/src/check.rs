@@ -122,6 +122,8 @@ impl Supervisor {
     /// have launched or completed it even if no worker ID was persisted.
     /// The caller must exclusively own the attempt and restore any persisted
     /// cancellation intent. Missing Broker evidence is not proof of failure.
+    /// Restore all issued attempts before admitting new work. Recovery may
+    /// exceed the current slot limit; it does not authorize another launch.
     pub fn recover_check(
         &mut self,
         run: RunId,
@@ -141,7 +143,7 @@ impl Supervisor {
         cancelling: bool,
     ) -> Result<Check, ReserveError> {
         Ok(Check {
-            reservation: self.reserve(run)?,
+            reservation: self.reserve_inner(run, operation == Operation::Status)?,
             attempt,
             worker,
             next: Step::Next(operation),

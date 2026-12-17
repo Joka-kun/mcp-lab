@@ -82,10 +82,20 @@ impl Supervisor {
     /// Reserve before starting work. This is a slot bound, not an authorization
     /// or a substitute for the Broker's independent resource admission.
     pub fn reserve(&mut self, run_id: RunId) -> Result<Reservation, ReserveError> {
+        self.reserve_inner(run_id, false)
+    }
+
+    // Recovery accounts for work that was already issued before restart.
+    // A lower current slot limit must not make those attempts invisible.
+    fn reserve_inner(
+        &mut self,
+        run_id: RunId,
+        recovering: bool,
+    ) -> Result<Reservation, ReserveError> {
         if self.stop_requested {
             return Err(ReserveError::Stopping);
         }
-        let full = self.active.len() == self.slot_limit.get();
+        let full = !recovering && self.active.len() >= self.slot_limit.get();
         match self.active.entry(run_id) {
             Entry::Occupied(_) => Err(ReserveError::AlreadyReserved),
             Entry::Vacant(_) if full => Err(ReserveError::SlotsFull),

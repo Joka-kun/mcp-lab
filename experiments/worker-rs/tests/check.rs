@@ -139,19 +139,66 @@ fn recovered_cancellation_reconciles_known_worker_before_retry() {
 }
 
 #[test]
-fn recovered_attempt_still_obeys_capacity_and_shutdown() {
+fn recovered_attempts_above_reduced_capacity_block_new_launches() {
     let mut dispatcher = supervisor();
-    let _active = dispatcher.recover_check(10, 11, None, false).unwrap();
+    let mut first = dispatcher.recover_check(10, 11, Some(8), false).unwrap();
+    let mut second = dispatcher.recover_check(12, 13, Some(9), false).unwrap();
+    assert_eq!(dispatcher.in_flight(), 2);
     assert_eq!(
-        dispatcher.recover_check(12, 13, None, false).unwrap_err(),
-        ReserveError::SlotsFull
+        dispatcher.recover_check(10, 99, None, false).unwrap_err(),
+        ReserveError::AlreadyReserved
     );
+    for (check, worker) in [(&mut first, 8), (&mut second, 9)] {
+        assert_eq!(
+            dispatcher.reserve_check(20, 21).unwrap_err(),
+            ReserveError::SlotsFull
+        );
+        assert_eq!(dispatcher.reserve(20).unwrap_err(), ReserveError::SlotsFull);
+        let status = request(check, Operation::Status, &Target::Worker(worker));
+        check
+            .receive(&status, Reply::Report(worker, WorkerState::Done))
+            .unwrap();
+        let result = request(check, Operation::Result, &Target::Worker(worker));
+        check
+            .receive(&result, Reply::Report(worker, WorkerState::Done))
+            .unwrap();
+        assert_eq!(
+            dispatcher.finish_check(check, |_| false),
+            Err(Error::NotCommitted)
+        );
+        assert_eq!(dispatcher.reserve(20).unwrap_err(), ReserveError::SlotsFull);
+        dispatcher.finish_check(check, |_| true).unwrap();
+    }
+    assert_eq!(dispatcher.in_flight(), 0);
+    let mut fresh = dispatcher.reserve_check(20, 21).unwrap();
+    assert_eq!(fresh.take_request().unwrap().operation(), Operation::Start);
+}
+
+#[test]
+fn recovery_respects_shutdown_and_drain_tracks_all_issued_attempts() {
+    let mut dispatcher = supervisor();
+    let mut first = dispatcher.recover_check(10, 11, Some(8), false).unwrap();
+    let mut second = dispatcher.recover_check(12, 13, Some(9), false).unwrap();
     dispatcher.request_stop();
     assert_eq!(
-        dispatcher.recover_check(12, 13, None, false).unwrap_err(),
+        dispatcher.recover_check(14, 15, None, false).unwrap_err(),
         ReserveError::Stopping
     );
-    assert_eq!(dispatcher.exit_outcome(), None);
+    for (check, worker) in [(&mut first, 8), (&mut second, 9)] {
+        assert_eq!(dispatcher.phase(), Phase::Draining);
+        assert_eq!(dispatcher.exit_outcome(), None);
+        let status = request(check, Operation::Status, &Target::Worker(worker));
+        check
+            .receive(&status, Reply::Report(worker, WorkerState::Done))
+            .unwrap();
+        let result = request(check, Operation::Result, &Target::Worker(worker));
+        check
+            .receive(&result, Reply::Report(worker, WorkerState::Done))
+            .unwrap();
+        dispatcher.finish_check(check, |_| true).unwrap();
+    }
+    assert_eq!(dispatcher.phase(), Phase::Stopped);
+    assert_eq!(dispatcher.exit_outcome(), Some(Outcome::Clean));
 }
 
 #[test]
