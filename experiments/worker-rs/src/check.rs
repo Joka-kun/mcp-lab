@@ -256,10 +256,14 @@ impl Check {
                     }
                     WorkerState::Running if op == Fetch => return Err(Error::WrongReply),
                     WorkerState::Running => Next(if self.cancelling { Cancel } else { Status }),
-                    WorkerState::Cancelled(None) => {
-                        expected_result = Some(state);
-                        Next(Fetch)
-                    }
+                    // Without a successful cancellation acknowledgement this
+                    // state is provisional: Broker may roll back to running
+                    // if removing the container fails.
+                    WorkerState::Cancelled(None) => Next(if expected_result.is_some() {
+                        Fetch
+                    } else {
+                        Status
+                    }),
                     _ if op == Status => {
                         expected_result = Some(state);
                         Next(Fetch)
@@ -324,6 +328,73 @@ mod tests {
             .finish_check(&mut check, |receipt| {
                 receipt.disposition == Disposition::Cancelled
             })
+            .unwrap();
+        assert_eq!(supervisor.in_flight(), 0);
+    }
+}
+
+#[cfg(test)]
+mod provisional_cancel_tests {
+    use super::*;
+
+    #[test]
+    fn observed_cancel_without_exit_can_roll_back() {
+        for cancelling in [false, true] {
+            let mut supervisor = Supervisor::new(1.try_into().unwrap());
+            let mut check = supervisor.reserve_check(10, 11).unwrap();
+            let start = check.take_request().unwrap();
+            check
+                .receive(&start, Reply::Report(5, WorkerState::Running))
+                .unwrap();
+            if cancelling {
+                check.request_cancel();
+                let cancel = check.take_request().unwrap();
+                check.receive(&cancel, Reply::CancelAck(5, false)).unwrap();
+            }
+            let pending = check.take_request().unwrap();
+            check
+                .receive(&pending, Reply::Report(5, WorkerState::Cancelled(None)))
+                .unwrap();
+            assert_eq!(supervisor.in_flight(), 1);
+            let status = check.take_request().unwrap();
+            assert_eq!(status.operation(), Operation::Status);
+            check
+                .receive(&status, Reply::Report(5, WorkerState::Running))
+                .unwrap();
+            let next = check.take_request().unwrap();
+            assert_eq!(
+                next.operation(),
+                if cancelling {
+                    Operation::Cancel
+                } else {
+                    Operation::Status
+                }
+            );
+            assert_eq!(next.target(), &Target::Worker(5));
+            assert_eq!(
+                supervisor.finish_check(&mut check, |_| panic!()),
+                Err(Error::NotFinished)
+            );
+        }
+    }
+
+    #[test]
+    fn provisional_cancel_can_be_confirmed_without_relaunch() {
+        let mut supervisor = Supervisor::new(1.try_into().unwrap());
+        let mut check = supervisor.reserve_check(10, 11).unwrap();
+        let start = check.take_request().unwrap();
+        check
+            .receive(&start, Reply::Report(5, WorkerState::Cancelled(None)))
+            .unwrap();
+        let status = check.take_request().unwrap();
+        assert_eq!(status.operation(), Operation::Status);
+        let state = WorkerState::Cancelled(Some(137));
+        check.receive(&status, Reply::Report(5, state)).unwrap();
+        let result = check.take_request().unwrap();
+        assert_eq!(result.operation(), Operation::Result);
+        check.receive(&result, Reply::Report(5, state)).unwrap();
+        supervisor
+            .finish_check(&mut check, |r| r.disposition == Disposition::Cancelled)
             .unwrap();
         assert_eq!(supervisor.in_flight(), 0);
     }
