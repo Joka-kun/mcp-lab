@@ -1,0 +1,219 @@
+{
+  "binary": "/home/admin/.pi-desktop/scratch/e143ae5c-7d6f-436e-977e-a847fd65e83c/pr281/experiments/core-rs/target/release/mcp-lab-core-spike",
+  "rounds": 40,
+  "warmup": 10,
+  "concurrency_sweep": [
+    1,
+    4,
+    16
+  ],
+  "fixture": {
+    "workspaces": 1000,
+    "workflow_runs": 200,
+    "beads_tasks": 200,
+    "document_entries": 179,
+    "ignored_suffixes": 4500
+  },
+  "python_comparison": "pending: src/mcp_lab oracle removed on this branch; Rust-only absolutes",
+  "operations": {
+    "workspace_list": {
+      "latency_ms": {
+        "p50_ms": 3.9525,
+        "p95_ms": 4.9769,
+        "p99_ms": 5.7381
+      },
+      "rounds": 40,
+      "throughput_ops_per_s": 243.81,
+      "peak_rss_kib": 16888,
+      "idle_cpu_pct": 0.0,
+      "concurrency": {
+        "1": {
+          "n": 3,
+          "requests_per_second": 233167.74,
+          "p50_ms": 4.2827,
+          "p95_ms": 4.4618,
+          "p99_ms": 4.4618
+        },
+        "4": {
+          "n": 12,
+          "requests_per_second": 367938.57,
+          "p50_ms": 8.3521,
+          "p95_ms": 10.8998,
+          "p99_ms": 11.3036
+        },
+        "16": {
+          "n": 48,
+          "requests_per_second": 404975.09,
+          "p50_ms": 23.5871,
+          "p95_ms": 38.8431,
+          "p99_ms": 40.9043
+        }
+      }
+    },
+    "documents_list": {
+      "latency_ms": {
+        "p50_ms": 3.2142,
+        "p95_ms": 3.5901,
+        "p99_ms": 4.4995
+      },
+      "rounds": 40,
+      "throughput_ops_per_s": 304.4,
+      "peak_rss_kib": 13280,
+      "idle_cpu_pct": 0.0,
+      "concurrency": {
+        "1": {
+          "n": 3,
+          "requests_per_second": 286629.64,
+          "p50_ms": 3.2664,
+          "p95_ms": 3.9918,
+          "p99_ms": 3.9918
+        },
+        "4": {
+          "n": 12,
+          "requests_per_second": 845565.02,
+          "p50_ms": 4.5227,
+          "p95_ms": 4.7453,
+          "p99_ms": 4.882
+        },
+        "16": {
+          "n": 48,
+          "requests_per_second": 720721.47,
+          "p50_ms": 21.108,
+          "p95_ms": 22.2054,
+          "p99_ms": 22.4236
+        }
+      }
+    },
+    "dev_queue": {
+      "latency_ms": {
+        "p50_ms": 0.3527,
+        "p95_ms": 0.5421,
+        "p99_ms": 1.145
+      },
+      "rounds": 40,
+      "throughput_ops_per_s": 2550.96,
+      "peak_rss_kib": 13852,
+      "idle_cpu_pct": 0.0,
+      "concurrency": {
+        "1": {
+          "n": 3,
+          "requests_per_second": 2591667.23,
+          "p50_ms": 0.3768,
+          "p95_ms": 0.4172,
+          "p99_ms": 0.4172
+        },
+        "4": {
+          "n": 12,
+          "requests_per_second": 2562115.75,
+          "p50_ms": 1.4039,
+          "p95_ms": 1.6896,
+          "p99_ms": 1.716
+        },
+        "16": {
+          "n": 48,
+          "requests_per_second": 2058970.72,
+          "p50_ms": 7.5286,
+          "p95_ms": 7.9986,
+          "p99_ms": 8.0285
+        }
+      }
+    },
+    "dev_task_search": {
+      "latency_ms": {
+        "p50_ms": 0.5104,
+        "p95_ms": 0.7537,
+        "p99_ms": 0.9779
+      },
+      "rounds": 40,
+      "throughput_ops_per_s": 1815.82,
+      "peak_rss_kib": 13532,
+      "idle_cpu_pct": 0.0,
+      "concurrency": {
+        "1": {
+          "n": 3,
+          "requests_per_second": 1276892.43,
+          "p50_ms": 0.7665,
+          "p95_ms": 0.8441,
+          "p99_ms": 0.8441
+        },
+        "4": {
+          "n": 12,
+          "requests_per_second": 3412549.02,
+          "p50_ms": 1.0248,
+          "p95_ms": 1.1714,
+          "p99_ms": 1.2203
+        },
+        "16": {
+          "n": 48,
+          "requests_per_second": 4180583.1,
+          "p50_ms": 2.9959,
+          "p95_ms": 3.8368,
+          "p99_ms": 3.9318
+        }
+      }
+    },
+    "codebase_index": {
+      "latency_ms": {
+        "p50_ms": 49.2636,
+        "p95_ms": 75.4138,
+        "p99_ms": 76.4554
+      },
+      "rounds": 40,
+      "throughput_ops_per_s": 19.27,
+      "peak_rss_kib": 14008,
+      "idle_cpu_pct": 0.0,
+      "concurrency": {
+        "1": {
+          "n": 3,
+          "requests_per_second": 20661.17,
+          "p50_ms": 48.3598,
+          "p95_ms": 48.8214,
+          "p99_ms": 48.8214
+        },
+        "4": {
+          "n": 12,
+          "requests_per_second": 79204.18,
+          "p50_ms": 50.1335,
+          "p95_ms": 50.5316,
+          "p99_ms": 50.5529
+        },
+        "16": {
+          "n": 48,
+          "requests_per_second": 175628.59,
+          "p50_ms": 85.2438,
+          "p95_ms": 90.9203,
+          "p99_ms": 92.6245
+        }
+      }
+    },
+    "registry_cli": {
+      "latency_ms": {
+        "p50_ms": 1.9293,
+        "p95_ms": 2.007,
+        "p99_ms": 2.0411
+      },
+      "rounds": 40,
+      "throughput_ops_per_s": 522.3,
+      "peak_rss_kib": 9624,
+      "idle_cpu_pct": null,
+      "concurrency": null
+    },
+    "catalog_startup": {
+      "initialize_ms": {
+        "p50_ms": 1.1115,
+        "p95_ms": 1.2183,
+        "p99_ms": 1.3733
+      },
+      "initialize_and_list_ms": {
+        "p50_ms": 1.7863,
+        "p95_ms": 2.0091,
+        "p99_ms": 3.374
+      },
+      "rounds": 40,
+      "tools": 89,
+      "peak_rss_kib": 10936,
+      "idle_cpu_pct": null,
+      "concurrency": null
+    }
+  }
+}
