@@ -2153,13 +2153,9 @@ pub(super) fn workspace_store_migrate(
         } else {
             state.join("specs").join("staged").join("openspec")
         };
-        if let Err(error) = crate::store_migration::copy_tree_path(
-            fixture,
-            &source,
-            &staged,
-            beads,
-            snapshot,
-        ) {
+        if let Err(error) =
+            crate::store_migration::copy_tree_path(fixture, &source, &staged, beads, snapshot)
+        {
             let _ = fs::remove_dir_all(&staged);
             return Err(error);
         }
