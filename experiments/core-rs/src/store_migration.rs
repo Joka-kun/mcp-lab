@@ -9,7 +9,7 @@ use crate::{
 };
 use rusqlite::OptionalExtension;
 use rustix::{
-    fs::{Dir, FileType, Mode, OFlags, Stat, fchmod, fstat, fsync, mkdirat, openat, openat2},
+    fs::{AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, Stat, fchmod, fstat, fsync, mkdirat, openat, openat2, renameat_with, unlinkat},
     io::Errno,
     process::getuid,
 };
@@ -381,6 +381,254 @@ fn copy_regular(
     Ok(())
 }
 
+
+fn safe_component(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        components.next(),
+        Some(Component::Normal(component)) if component.to_str() == Some(name)
+    ) && components.next().is_none()
+}
+
+fn open_relative_directory(
+    fixture: &Fixture<'_>,
+    relative: &Path,
+) -> Result<Directory, Failure> {
+    let relative = if relative.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        relative
+    };
+    fixture.root().closed_subdir(relative)
+}
+
+fn rename_pinned_child(
+    source_parent: &Directory,
+    source_name: &str,
+    source_fd: &OwnedFd,
+    target_parent: &Directory,
+    target_name: &str,
+) -> Result<(), Failure> {
+    if !safe_component(source_name) || !safe_component(target_name) {
+        return Err("invalid migration rename entry".into());
+    }
+    let before = fstat(source_fd)?;
+    if FileType::from_raw_mode(before.st_mode) != FileType::Directory
+        || !owned_directory(&before)
+        || before.st_mode & 0o7000 != 0
+    {
+        return Err("migration rename source is not an owned directory".into());
+    }
+    renameat_with(
+        source_parent.fd(),
+        source_name,
+        target_parent.fd(),
+        target_name,
+        RenameFlags::NOREPLACE,
+    )?;
+    let moved_fd = match pin(target_parent.fd(), Path::new(target_name)) {
+        Ok(fd) => fd,
+        Err(error) => {
+            let _ = renameat_with(
+                target_parent.fd(),
+                target_name,
+                source_parent.fd(),
+                source_name,
+                RenameFlags::NOREPLACE,
+            );
+            let _ = fsync(source_parent.fd());
+            let _ = fsync(target_parent.fd());
+            return Err(error);
+        }
+    };
+    let moved = fstat(&moved_fd)?;
+    if before.st_dev != moved.st_dev || before.st_ino != moved.st_ino {
+        let _ = renameat_with(
+            target_parent.fd(),
+            target_name,
+            source_parent.fd(),
+            source_name,
+            RenameFlags::NOREPLACE,
+        );
+        let _ = fsync(source_parent.fd());
+        let _ = fsync(target_parent.fd());
+        return Err("migration source entry changed during rename".into());
+    }
+    fsync(source_parent.fd())?;
+    fsync(target_parent.fd())?;
+    Ok(())
+}
+
+fn rename_child(
+    source_parent: &Directory,
+    source_name: &str,
+    target_parent: &Directory,
+    target_name: &str,
+) -> Result<(), Failure> {
+    if !safe_component(source_name) || !safe_component(target_name) {
+        return Err("invalid migration rename entry".into());
+    }
+    let source_fd = pin(source_parent.fd(), Path::new(source_name))?;
+    rename_pinned_child(
+        source_parent,
+        source_name,
+        &source_fd,
+        target_parent,
+        target_name,
+    )
+}
+
+pub(super) fn rename_path(
+    fixture: &Fixture<'_>,
+    source: &Path,
+    target: &Path,
+) -> Result<(), Failure> {
+    let source_relative = source
+        .strip_prefix(fixture.path())
+        .map_err(|_| "migration source is outside the private fixture")?;
+    let target_relative = target
+        .strip_prefix(fixture.path())
+        .map_err(|_| "migration target is outside the private fixture")?;
+    let source_parent_relative = source_relative
+        .parent()
+        .ok_or("migration source has no parent")?;
+    let target_parent_relative = target_relative
+        .parent()
+        .ok_or("migration target has no parent")?;
+    let source_name = source_relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid migration source name")?;
+    let target_name = target_relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid migration target name")?;
+    if !safe_component(source_name) || !safe_component(target_name) {
+        return Err("invalid migration rename entry".into());
+    }
+    let source_parent = open_relative_directory(fixture, source_parent_relative)?;
+    let target_parent = open_relative_directory(fixture, target_parent_relative)?;
+    rename_child(&source_parent, source_name, &target_parent, target_name)
+}
+
+pub(super) fn path_exists(fixture: &Fixture<'_>, path: &Path) -> Result<bool, Failure> {
+    let relative = path
+        .strip_prefix(fixture.path())
+        .map_err(|_| "migration path is outside the private fixture")?;
+    let parent_relative = relative.parent().ok_or("migration path has no parent")?;
+    let name = relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid migration path name")?;
+    if !safe_component(name) {
+        return Err("invalid migration path name".into());
+    }
+    let parent = open_relative_directory(fixture, parent_relative)?;
+    parent.lexists(Path::new(name))
+}
+
+fn remove_tree_contents(directory: &Directory, depth: usize) -> Result<(), Failure> {
+    if depth > MAX_DEPTH {
+        return Err("migration cleanup exceeded the directory depth limit".into());
+    }
+    let readable = openat(
+        directory.fd(),
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    for entry in Dir::read_from(&readable)? {
+        let name = entry
+            .file_name()
+            .to_str()
+            .map_err(|_| "invalid filename during migration cleanup")?;
+        if name == "." || name == ".." {
+            continue;
+        }
+        let child = openat(
+            directory.fd(),
+            name,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let info = fstat(&child)?;
+        match FileType::from_raw_mode(info.st_mode) {
+            FileType::Directory => {
+                if !owned_directory(&info) {
+                    return Err("refusing to clean an unowned migration directory".into());
+                }
+                let child_fd = openat2(
+                    directory.fd(),
+                    Path::new(name),
+                    READ_DIRECTORY,
+                    Mode::empty(),
+                    CLOSED_TREE,
+                )?;
+                let nested = Directory::from_fd(child_fd);
+                remove_tree_contents(&nested, depth + 1)?;
+                unlinkat(directory.fd(), name, AtFlags::REMOVEDIR)?;
+            }
+            FileType::RegularFile => {
+                if info.st_uid != getuid().as_raw()
+                    || info.st_nlink != 1
+                    || info.st_mode & 0o7000 != 0
+                {
+                    return Err("refusing to clean an unsafe migration file".into());
+                }
+                unlinkat(directory.fd(), name, AtFlags::empty())?;
+            }
+            FileType::Symlink => {
+                unlinkat(directory.fd(), name, AtFlags::empty())?;
+            }
+            _ => return Err("refusing to clean a special migration entry".into()),
+        }
+    }
+    fsync(directory.fd())?;
+    Ok(())
+}
+
+pub(super) fn remove_tree_path(
+    fixture: &Fixture<'_>,
+    path: &Path,
+) -> Result<(), Failure> {
+    let relative = path
+        .strip_prefix(fixture.path())
+        .map_err(|_| "migration cleanup path is outside the private fixture")?;
+    let parent_relative = relative.parent().ok_or("migration cleanup path has no parent")?;
+    let name = relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid migration cleanup name")?;
+    if !safe_component(name) {
+        return Err("invalid migration cleanup name".into());
+    }
+    let parent = open_relative_directory(fixture, parent_relative)?;
+    let pinned = pin(parent.fd(), Path::new(name))?;
+    let before = fstat(&pinned)?;
+    if FileType::from_raw_mode(before.st_mode) != FileType::Directory
+        || !owned_directory(&before)
+    {
+        return Err("refusing to clean an unowned migration tree".into());
+    }
+    let directory_fd = openat2(
+        parent.fd(),
+        Path::new(name),
+        READ_DIRECTORY,
+        Mode::empty(),
+        CLOSED_TREE,
+    )?;
+    let directory = Directory::from_fd(directory_fd);
+    remove_tree_contents(&directory, 0)?;
+    let current = pin(parent.fd(), Path::new(name))?;
+    let after = fstat(&current)?;
+    if before.st_dev != after.st_dev || before.st_ino != after.st_ino {
+        return Err("migration cleanup target changed during removal".into());
+    }
+    unlinkat(parent.fd(), name, AtFlags::REMOVEDIR)?;
+    fsync(parent.fd())?;
+    Ok(())
+}
+
 fn copy_directory(
     source: &OwnedFd,
     target: &Directory,
@@ -503,7 +751,7 @@ pub(super) fn copy_tree_path(
         Ok(())
     })();
     if result.is_err() {
-        let _ = std::fs::remove_dir_all(target);
+        let _ = remove_tree_path(fixture, target);
     }
     result
 }
@@ -742,6 +990,132 @@ mod tests {
             drop(destination);
             assert_eq!(std::fs::read(&outside)?, b"must not be copied");
             let _ = std::fs::remove_dir_all(root.join("state/specs/staged/direct"));
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&root);
+        result
+    }
+
+
+    #[test]
+    fn rooted_rename_uses_pinned_parent_after_path_replacement() -> Result<(), Failure> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = std::env::temp_dir().join(format!(
+            "mcp-lab-migration-rename-parent-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir(&root)?;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        let workspace = root.join("workspace");
+        std::fs::create_dir(&workspace)?;
+        std::fs::set_permissions(&workspace, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::create_dir(workspace.join("source"))?;
+        let state = root.join("state");
+        std::fs::create_dir(&state)?;
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700))?;
+        let target_path = state.join("target");
+        std::fs::create_dir(&target_path)?;
+        std::fs::set_permissions(&target_path, std::fs::Permissions::from_mode(0o700))?;
+        let pinned_path = state.join("target-pinned");
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside)?;
+
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&root, true)?;
+            let source_parent = fixture.root().closed_subdir(Path::new("workspace"))?;
+            let target_parent = fixture.root().closed_subdir(Path::new("state/target"))?;
+            std::fs::rename(&target_path, &pinned_path)?;
+            symlink(&outside, &target_path)?;
+            rename_child(&source_parent, "source", &target_parent, "moved")?;
+            assert!(pinned_path.join("moved").is_dir());
+            assert!(!outside.join("moved").exists());
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn rooted_rename_restores_an_entry_replaced_after_pin() -> Result<(), Failure> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = std::env::temp_dir().join(format!(
+            "mcp-lab-migration-rename-entry-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir(&root)?;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        let workspace = root.join("workspace");
+        std::fs::create_dir(&workspace)?;
+        std::fs::set_permissions(&workspace, std::fs::Permissions::from_mode(0o700))?;
+        let source_path = workspace.join("source");
+        std::fs::create_dir(&source_path)?;
+        let original_path = workspace.join("source-original");
+        let state = root.join("state");
+        std::fs::create_dir(&state)?;
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700))?;
+        let target_path = state.join("target");
+        std::fs::create_dir(&target_path)?;
+        std::fs::set_permissions(&target_path, std::fs::Permissions::from_mode(0o700))?;
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside)?;
+
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&root, true)?;
+            let source_parent = fixture.root().closed_subdir(Path::new("workspace"))?;
+            let target_parent = fixture.root().closed_subdir(Path::new("state/target"))?;
+            let pinned = pin(source_parent.fd(), Path::new("source"))?;
+            std::fs::rename(&source_path, &original_path)?;
+            symlink(&outside, &source_path)?;
+            assert!(
+                rename_pinned_child(
+                    &source_parent,
+                    "source",
+                    &pinned,
+                    &target_parent,
+                    "moved"
+                )
+                .is_err()
+            );
+            assert!(std::fs::symlink_metadata(&source_path)?.file_type().is_symlink());
+            assert!(original_path.is_dir());
+            assert!(!target_path.join("moved").exists());
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn rooted_remove_unlinks_nested_symlinks_without_following() -> Result<(), Failure> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = std::env::temp_dir().join(format!(
+            "mcp-lab-migration-remove-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir(&root)?;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        let state = root.join("state");
+        std::fs::create_dir(&state)?;
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700))?;
+        let stage = state.join("staged");
+        std::fs::create_dir(&stage)?;
+        std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o700))?;
+        let nested = stage.join("nested");
+        std::fs::create_dir(&nested)?;
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside)?;
+        let marker = outside.join("keep.txt");
+        std::fs::write(&marker, b"outside")?;
+        symlink(&outside, nested.join("escape"))?;
+
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&root, true)?;
+            remove_tree_path(&fixture, &stage)?;
+            assert!(!stage.exists());
+            assert_eq!(std::fs::read(&marker)?, b"outside");
             Ok(())
         })();
         let _ = std::fs::remove_dir_all(&root);
