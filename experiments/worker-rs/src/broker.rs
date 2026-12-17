@@ -202,15 +202,16 @@ impl<'de, const ENVELOPE: bool> Deserialize<'de> for UniqueObject<ENVELOPE> {
             fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
                 let mut fields = Map::new();
                 while let Some(key) = input.next_key::<String>()? {
-                    if fields.contains_key(&key) {
+                    let nested = ENVELOPE && matches!(key.as_str(), "result" | "error");
+                    let serde_json::map::Entry::Vacant(entry) = fields.entry(key) else {
                         return Err(de::Error::custom("duplicate broker response field"));
-                    }
-                    let value = if ENVELOPE && matches!(key.as_str(), "result" | "error") {
+                    };
+                    let value = if nested {
                         Value::Object(input.next_value::<UniqueObject<false>>()?.0)
                     } else {
                         input.next_value::<Value>()?
                     };
-                    fields.insert(key, value);
+                    entry.insert(value);
                 }
                 Ok(UniqueObject(fields))
             }
@@ -748,6 +749,25 @@ mod tests {
         let error = client.exchange(&ticket, Some(&start_fields())).unwrap_err();
         assert_eq!(error.code(), "error");
         let _ = server.join().unwrap();
+    }
+
+    #[test]
+    fn response_field_entry_preserves_duplicate_and_nested_validation() {
+        for raw in [
+            r#"{"ok":true,"ok":false}"#,
+            r#"{"ok":true,"result":{"state":"done","state":"running"}}"#,
+            r#"{"ok":false,"error":{"code":"denied","code":"admission"}}"#,
+            r#"{"ok":true,"result":null}"#,
+        ] {
+            assert!(serde_json::from_str::<UniqueObject<true>>(raw).is_err());
+        }
+        let raw =
+            r#"{"ok":true,"result":{"state":"done","exit_code":0,"metadata":{"n":1,"n":2}}}"#;
+        let actual = serde_json::from_str::<UniqueObject<true>>(raw).unwrap().0;
+        assert_eq!(
+            Value::Object(actual),
+            serde_json::from_str::<Value>(raw).unwrap()
+        );
     }
 
     #[test]
