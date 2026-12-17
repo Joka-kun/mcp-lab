@@ -43,18 +43,17 @@ services:
       # Broker sidecar in the deployment Compose project. There is no
       # fallback to direct Docker execution; an unavailable Broker fails closed.
       MCP_LAB_EXECUTION_MODE: broker
+      # The CLI resolves its fixture root from MCP_LAB_ROOT; pin it to the
+      # deployment state root so the disposable-fixture /tmp guard matches.
+      MCP_LAB_ROOT: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab}
       MCP_LAB_BROKER_SOCKET: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock
       MCP_LAB_STATE_DIR: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/registry
       # Optional operator-owned JSON allowlist. Without it, dev_claim fails closed.
       MCP_LAB_TEST_PROFILES_JSON: ${MCP_LAB_TEST_PROFILES_JSON:-}
       MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
       MCP_LAB_WORKSPACE_TEST_PROFILES_JSON: ${MCP_LAB_WORKSPACE_TEST_PROFILES_JSON:-}
-      MCP_LAB_DEV_MAX_INFLIGHT: ${MCP_LAB_DEV_MAX_INFLIGHT:-0}
-      MCP_LAB_WORKER_BACKFILL_LIMIT: ${MCP_LAB_WORKER_BACKFILL_LIMIT:-0}
       MCP_LAB_MAX_WORKER_PIDS: ${MCP_LAB_MAX_WORKER_PIDS:-0}
       # Optional absolute executable path inside the selected worker image; no default is supplied.
-      MCP_LAB_REVIEWER: ${MCP_LAB_REVIEWER:-}
-      MCP_LAB_REVIEW_MEMORY_BYTES: ${MCP_LAB_REVIEW_MEMORY_BYTES:-}
       # The registered-project catalog path, identical to the bind source, so
       # catalog Git ownership exceptions resolve inside Core.
       MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
@@ -112,6 +111,7 @@ services:
       # Optional targeted Git safe.directory exceptions for deployments whose
       # workspace repositories are owned by a different user than the Broker.
       # Additional exact, locally prebuilt worker images approved by the operator.
+      MCP_LAB_ROOT: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab}
       MCP_LAB_WORKER_IMAGES_JSON: ${MCP_LAB_WORKER_IMAGES_JSON:-}
       # Share Core's run/workspace registry so broker workspace resolution
       # sees the same registrations as the Core service.

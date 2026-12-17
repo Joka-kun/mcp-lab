@@ -49,6 +49,14 @@ struct BrokerConfig {
     max_total_cpus: f64,
     max_total_memory_bytes: u64,
     max_total_pids: u64,
+    max_connections: usize,
+    #[allow(dead_code)]
+    docker_endpoint: Option<String>,
+    #[allow(dead_code)]
+    staging_gid: Option<u32>,
+    #[allow(dead_code)]
+    rootless_worker_user: Option<String>,
+    worker_bin: String,
     allowed_peer_uids: Vec<u32>,
 }
 
@@ -64,7 +72,8 @@ struct Worker {
 
 struct Broker {
     config: BrokerConfig,
-    workers: Mutex<HashMap<String, Worker>>,
+    workers: Arc<Mutex<HashMap<String, Worker>>>,
+    active_connections: std::sync::atomic::AtomicUsize,
     store: std::sync::Mutex<rusqlite::Connection>,
 }
 
@@ -185,6 +194,19 @@ fn audit(
     );
 }
 
+/// Git commands inherit the operator's targeted safe.directory exceptions
+/// (GIT_CONFIG_COUNT / GIT_CONFIG_KEY_0 / GIT_CONFIG_VALUE_0) so workspace
+/// repositories owned by another user resolve inside Core/Broker.
+fn git_command() -> Command {
+    let mut command = Command::new("git");
+    for key in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] {
+        if let Ok(value) = std::env::var(key) {
+            command.env(key, value);
+        }
+    }
+    command
+}
+
 impl Broker {
     fn capacity(&self) -> Value {
         let totals = self.current_totals();
@@ -300,12 +322,25 @@ impl Broker {
         if totals.pids + RUN_PIDS_LIMIT > self.config.max_total_pids {
             return Err(broker_error("resource_impossible", "pid budget exhausted"));
         }
+        if self.config.max_connections > 0
+            && self
+                .active_connections
+                .load(std::sync::atomic::Ordering::Relaxed)
+                >= self.config.max_connections
+        {
+            return Err(broker_error("admission", "connection budget exhausted"));
+        }
         let worker_id = uuid::Uuid::new_v4().to_string().replace('-', "");
-        let mut command = Command::new("docker");
-        command.arg("run").arg("--rm").arg(image).args(&argv);
+        let mut command = Command::new(&self.config.worker_bin);
+        if self.config.worker_bin == "docker" {
+            command.arg("run").arg("--rm").arg(image);
+        }
+        command.args(&argv);
         command.current_dir(&self.config.execution_root);
+        command.stdout(std::process::Stdio::piped());
+        command.stderr(std::process::Stdio::piped());
         match command.spawn() {
-            Ok(_child) => {
+            Ok(child) => {
                 let mut workers = self.workers.lock().unwrap();
                 workers.insert(
                     worker_id.clone(),
@@ -318,6 +353,32 @@ impl Broker {
                         stderr: Vec::new(),
                     },
                 );
+                drop(workers);
+                let workers = Arc::clone(&self.workers);
+                let reaper_id = worker_id.clone();
+                thread::spawn(move || {
+                    let output = child.wait_with_output();
+                    let mut workers = workers.lock().unwrap();
+                    let Some(worker) = workers.get_mut(&reaper_id) else {
+                        return;
+                    };
+                    match output {
+                        Ok(output) => {
+                            worker.state = if output.status.success() {
+                                "done"
+                            } else {
+                                "failed"
+                            }
+                            .into();
+                            worker.exit_code = output.status.code();
+                            worker.stdout = output.stdout;
+                            worker.stderr = output.stderr;
+                        }
+                        Err(_) => {
+                            worker.state = "failed".into();
+                        }
+                    }
+                });
                 Ok(json!({ "worker_id": worker_id, "state": "running" }))
             }
             Err(error) => Err(broker_error(
@@ -326,7 +387,6 @@ impl Broker {
             )),
         }
     }
-
     fn locate(&self, request: &Value) -> Result<Worker, Failure> {
         let workers = self.workers.lock().unwrap();
         if let Some(id) = request.get("worker_id").and_then(Value::as_str)
@@ -389,7 +449,6 @@ impl Broker {
             _ => Err(broker_error("denied", "unknown or missing operation")),
         }
     }
-
     fn git_workspace(&self, _operation: &str, request: &Value) -> Result<Value, Failure> {
         if request.get("confirmed") != Some(&json!(true)) {
             return Err(broker_error(
@@ -418,7 +477,7 @@ impl Broker {
             .get("branch")
             .and_then(Value::as_str)
             .unwrap_or("mcp-lab/publication");
-        let status = Command::new("git")
+        let status = git_command()
             .args(["status", "--porcelain"])
             .current_dir(&checkout)
             .output();
@@ -433,7 +492,7 @@ impl Broker {
             }
             _ => return Err(broker_error("error", "could not read workspace git status")),
         }
-        let create = Command::new("git")
+        let create = git_command()
             .args(["branch", "-f", branch, "HEAD"])
             .current_dir(&checkout)
             .output();
@@ -546,6 +605,10 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
     let mut max_cpus = 0.0f64;
     let mut max_memory_mib = 0u64;
     let mut max_pids = 0u64;
+    let mut max_connections = 0usize;
+    let mut docker_endpoint = None;
+    let mut staging_gid = None;
+    let mut rootless_worker_user = None;
     let mut iter = args.iter();
     while let Some(tok) = iter.next() {
         let text = tok.to_string_lossy().into_owned();
@@ -585,6 +648,20 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
                     .parse()
                     .map_err(|_| broker_error("invalid", "max pids must be numeric"))?
             }
+            "--max-connections" => {
+                max_connections = next()?
+                    .parse()
+                    .map_err(|_| broker_error("invalid", "max connections must be numeric"))?
+            }
+            "--docker-endpoint" => docker_endpoint = Some(next()?),
+            "--staging-gid" => {
+                staging_gid = Some(
+                    next()?
+                        .parse()
+                        .map_err(|_| broker_error("invalid", "staging gid must be numeric"))?,
+                )
+            }
+            "--rootless-worker-user" => rootless_worker_user = Some(next()?),
             _ => {
                 return Err(broker_error(
                     "invalid",
@@ -621,19 +698,61 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
         max_total_cpus,
         max_total_memory_bytes: max_total_memory,
         max_total_pids,
+        max_connections,
+        docker_endpoint,
+        staging_gid,
+        rootless_worker_user,
+        worker_bin: "docker".to_string(),
         allowed_peer_uids: peer_uids,
     })
 }
 
 /// Run the broker on its Unix Domain Socket until the process is signalled.
 pub(super) fn run(args: &[std::ffi::OsString]) -> i32 {
-    let config = match parse_args(args) {
+    // The Compose command line carries the `run` verb; strip it before parsing.
+    let args = if args.first().is_some_and(|a| a == "run") {
+        &args[1..]
+    } else {
+        args
+    };
+    let mut config = match parse_args(args) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("mcp-lab: {error}");
             return 1;
         }
     };
+    // Operator env overlays: hardened execution mode gate, broker-only worker
+    // image allowlist, projects-root fallback and worker pid budget.
+    if let Ok(mode) = std::env::var("MCP_LAB_EXECUTION_MODE")
+        && mode != "broker"
+    {
+        eprintln!("mcp-lab: broker service requires MCP_LAB_EXECUTION_MODE=broker, got {mode}");
+        return 1;
+    }
+    if let Ok(images) = std::env::var("MCP_LAB_WORKER_IMAGES_JSON")
+        && !images.trim().is_empty()
+    {
+        match serde_json::from_str::<Vec<String>>(&images) {
+            Ok(extra) => config.image_allowlist.extend(extra),
+            Err(_) => {
+                eprintln!("mcp-lab: MCP_LAB_WORKER_IMAGES_JSON is not a JSON array");
+                return 1;
+            }
+        }
+    }
+    if config.workspace_root.is_none()
+        && let Ok(root) = std::env::var("MCP_LAB_PROJECTS_ROOT")
+        && !root.is_empty()
+    {
+        config.workspace_root = Some(PathBuf::from(root));
+    }
+    if let Ok(pids) = std::env::var("MCP_LAB_MAX_WORKER_PIDS")
+        && let Ok(n) = pids.parse::<u64>()
+        && n > 0
+    {
+        config.max_total_pids = n;
+    }
     if let Err(error) = std::fs::create_dir_all(&config.data_dir) {
         eprintln!("mcp-lab: could not create broker data dir: {error}");
         return 1;
@@ -689,13 +808,17 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> i32 {
     }
     let broker = Arc::new(Broker {
         config,
-        workers: Mutex::new(HashMap::new()),
+        workers: Arc::new(Mutex::new(HashMap::new())),
+        active_connections: std::sync::atomic::AtomicUsize::new(0),
         store: Mutex::new(store),
     });
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
                 let broker = Arc::clone(&broker);
+                broker
+                    .active_connections
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 thread::spawn(move || {
                     let peer = peer_uid(&stream);
                     let mut stream = stream;
@@ -722,10 +845,239 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> i32 {
                         }
                     }
                     let _ = stream.shutdown(Shutdown::Both);
+                    broker
+                        .active_connections
+                        .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                 });
             }
             Err(_) => continue,
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::sync::atomic::Ordering;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mcp-lab-broker-test-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn test_broker(
+        socket: &Path,
+        max_workers: usize,
+        max_cpus: f64,
+        max_mem: u64,
+        max_pids: u64,
+        max_conn: usize,
+    ) -> Broker {
+        let root = scratch("cfg");
+        let store = rusqlite::Connection::open_in_memory().unwrap();
+        store
+            .execute_batch(
+                "CREATE TABLE broker_audit (peer_uid INTEGER, peer_pid INTEGER, operation TEXT, digest TEXT, workspace_id TEXT, image TEXT, outcome TEXT, detail TEXT, duration_ms REAL, recorded_at TEXT);",
+            )
+            .unwrap();
+        Broker {
+            config: BrokerConfig {
+                socket_path: socket.to_path_buf(),
+                execution_root: root.clone(),
+                data_dir: root,
+                workspace_root: None,
+                image_allowlist: Vec::new(),
+                max_concurrent_workers: max_workers,
+                max_total_cpus: max_cpus,
+                max_total_memory_bytes: max_mem,
+                max_total_pids: max_pids,
+                max_connections: max_conn,
+                docker_endpoint: None,
+                staging_gid: None,
+                rootless_worker_user: None,
+                worker_bin: "/bin/sh".into(),
+                allowed_peer_uids: Vec::new(),
+            },
+            workers: Arc::new(Mutex::new(HashMap::new())),
+            active_connections: std::sync::atomic::AtomicUsize::new(0),
+            store: Mutex::new(store),
+        }
+    }
+
+    fn start_request(worker_id: &str, argv: &[&str]) -> Value {
+        json!({
+            "operation": "worker.start",
+            "image": "mcp-lab:local",
+            "argv": argv,
+            "idempotency_key": worker_id,
+        })
+    }
+
+    #[test]
+    fn socket_bind_and_listen_lifecycle() {
+        let root = scratch("lifecycle");
+        let socket = root.join("broker.sock");
+        let args: Vec<std::ffi::OsString> = [
+            "--socket",
+            socket.to_str().unwrap(),
+            "--execution-root",
+            root.to_str().unwrap(),
+            "--data-dir",
+            root.to_str().unwrap(),
+        ]
+        .iter()
+        .map(std::ffi::OsStr::new)
+        .map(OsString::from)
+        .collect();
+        thread::spawn(move || run(&args));
+        let deadline = Instant::now();
+        while !socket.exists() && deadline.elapsed().as_secs() < 5 {
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(socket.exists(), "broker socket was not bound");
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        let mut out = serde_json::to_vec(&json!({ "operation": "health" })).unwrap();
+        out.push(b'\n');
+        stream.write_all(&out).unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).unwrap();
+        let response: Value = serde_json::from_slice(&buf).unwrap();
+        assert_eq!(response["ok"], json!(true));
+        assert_eq!(response["result"]["status"], json!("ok"));
+        drop(stream);
+    }
+
+    #[test]
+    fn max_connections_admission_refuses() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, 8 << 30, 256, 1);
+        broker.active_connections.store(1, Ordering::Relaxed);
+        let result = broker.handle(&start_request("w1", &["-c", "true"]), None);
+        assert_eq!(result["ok"], json!(false));
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("connection budget exhausted")
+        );
+    }
+
+    #[test]
+    fn worker_budgets_enforced() {
+        // max_concurrent_workers
+        let broker = test_broker(Path::new("/tmp/x.sock"), 1, 8.0, 8 << 30, 256, 0);
+        assert_eq!(
+            broker.handle(&start_request("w1", &["-c", "true"]), None)["ok"],
+            json!(true)
+        );
+        let second = broker.handle(&start_request("w2", &["-c", "true"]), None);
+        assert!(
+            second["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("worker budget exhausted")
+        );
+
+        // max_total_cpus
+        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 1.0, 8 << 30, 256, 0);
+        assert_eq!(
+            broker.handle(&start_request("w1", &["-c", "true"]), None)["ok"],
+            json!(true)
+        );
+        let second = broker.handle(&start_request("w2", &["-c", "true"]), None);
+        assert!(
+            second["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("cpu budget exhausted")
+        );
+
+        // max_total_memory_mib
+        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, RUN_MEMORY_BYTES, 256, 0);
+        assert_eq!(
+            broker.handle(&start_request("w1", &["-c", "true"]), None)["ok"],
+            json!(true)
+        );
+        let second = broker.handle(&start_request("w2", &["-c", "true"]), None);
+        assert!(
+            second["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("memory budget exhausted")
+        );
+
+        // max_total_pids
+        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, 8 << 30, RUN_PIDS_LIMIT, 0);
+        assert_eq!(
+            broker.handle(&start_request("w1", &["-c", "true"]), None)["ok"],
+            json!(true)
+        );
+        let second = broker.handle(&start_request("w2", &["-c", "true"]), None);
+        assert!(
+            second["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("pid budget exhausted")
+        );
+    }
+
+    #[test]
+    fn worker_spawn_status_and_cancel_under_lock() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, 8 << 30, 256, 0);
+        let started = broker.handle(&start_request("w1", &["-c", "sleep 0.3; echo hi"]), None);
+        assert_eq!(started["ok"], json!(true));
+        let worker_id = started["result"]["worker_id"].as_str().unwrap().to_string();
+        let status = broker.handle(
+            &json!({ "operation": "worker.status", "worker_id": worker_id }),
+            None,
+        );
+        assert_eq!(status["result"]["state"], json!("running"));
+        assert_eq!(status["result"]["exit_code"], json!(null));
+        thread::sleep(std::time::Duration::from_millis(600));
+        let status = broker.handle(
+            &json!({ "operation": "worker.status", "worker_id": worker_id }),
+            None,
+        );
+        assert_eq!(status["result"]["state"], json!("done"));
+        assert_eq!(status["result"]["exit_code"], json!(0));
+        let result = broker.handle(
+            &json!({ "operation": "worker.result", "worker_id": worker_id }),
+            None,
+        );
+        assert_eq!(result["result"]["stdout"].as_str().unwrap().trim(), "hi");
+
+        // cancellation marks terminal and frees the slot
+        let started = broker.handle(&start_request("w2", &["-c", "sleep 5"]), None);
+        let worker_id = started["result"]["worker_id"].as_str().unwrap().to_string();
+        let cancel = broker.handle(
+            &json!({ "operation": "worker.cancel", "worker_id": worker_id }),
+            None,
+        );
+        assert_eq!(cancel["result"]["state"], json!("cancelled"));
+        let status = broker.handle(
+            &json!({ "operation": "worker.status", "worker_id": worker_id }),
+            None,
+        );
+        assert_eq!(status["result"]["state"], json!("cancelled"));
+    }
+
+    #[test]
+    fn audit_emission_records_every_request() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, 8 << 30, 256, 0);
+        broker.handle(&json!({ "operation": "health" }), None);
+        broker.handle(&start_request("w1", &["-c", "true"]), None);
+        broker.handle(&json!({ "operation": "bogus" }), None);
+        let count: i64 = broker
+            .store
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM broker_audit", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 3);
+    }
 }

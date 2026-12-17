@@ -87,3 +87,15 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: "1.99.1"
         run: bash scripts/ci/smoke_rust_package.sh
+
+  docker-e2e:
+    name: Compose-up Docker E2E (broker + worker round-trip)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Compose-up Docker E2E
+        run: bash scripts/ci/docker_e2e.sh

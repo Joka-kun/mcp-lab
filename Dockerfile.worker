@@ -12,7 +12,6 @@ FROM ${LAB_IMAGE} AS common
 # The runtime is the Rust Core binary; copy it from the common image.
 FROM ${WORKER_IMAGE} AS refresh-worker
 COPY --from=common /usr/local/bin/mcp-lab /usr/local/bin/mcp-lab
-COPY --from=common /opt/mcp-lab-review /opt/mcp-lab-review
 COPY --from=common /opt/mcp-lab/build.json /opt/mcp-lab/build.json
 USER 65532:65532
 

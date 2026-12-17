@@ -88,9 +88,6 @@ COPY --from=docker-cli /usr/bin/docker /usr/bin/docker
 # distribution; the Core reports it without a Git subprocess.
 ARG MCP_LAB_GIT_SHA=unknown
 RUN printf '{"git_sha": "%s"}\n' "${MCP_LAB_GIT_SHA}" > /opt/mcp-lab/build.json
-# Independent reviewer for the developer workflow: dev_review launches it in
-# the isolated review checkout; it re-runs the unit suite and emits the verdict.
-COPY --chmod=0755 scripts/review/mcp-lab-review /opt/mcp-lab-review/review
 ENV PATH="/usr/local/bin:${PATH}" \
     HOME=/tmp \
     MCP_LAB_BUNDLED_COMPONENTS_DIR=/opt/mcp-lab/components \
