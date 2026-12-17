@@ -1780,7 +1780,7 @@ pub(super) fn project_git_merge_apply(
     if target_branch != "HEAD" {
         branch_name(target_branch, "target branch")?;
     }
-    let current_target = sha(git_checked(
+    let current_target = sha(&git_checked(
         &target.root,
         &target.gitdir,
         &["rev-parse", &branch_ref(target_branch)],
@@ -1789,7 +1789,7 @@ pub(super) fn project_git_merge_apply(
         return Err("merge target branch changed since preview; create a new preview".into());
     }
 
-    let commit = sha(git_write_checked(
+    let commit = sha(&git_write_checked(
         &target.gitdir,
         &[
             "-c",
