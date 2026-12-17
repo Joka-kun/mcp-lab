@@ -44,15 +44,27 @@ impl Decimal {
         }
         // The pinned JSON float formatter uses round-to-even for shortest
         // tie cases, unlike Rust's Display/scientific formatter.
-        let text = serde_json::to_string(&value).ok()?;
-        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        // A shortest finite f64 JSON representation fits in 32 bytes.
+        // Use the same formatter, but write into a stack buffer and parse
+        // the mantissa directly rather than allocate two temporary strings.
+        let mut buffer = [0u8; 32];
+        let mut remaining = buffer.as_mut_slice();
+        serde_json::to_writer(&mut remaining, &value).ok()?;
+        let length = 32 - remaining.len();
+        let text = std::str::from_utf8(&buffer[..length]).ok()?;
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((text, "0"));
         let fraction_len = mantissa.split_once('.').map_or(0, |(_, tail)| tail.len());
-        let digits = mantissa.replace('.', "");
-        let significant = digits.trim_end_matches('0');
-        let removed = digits.len() - significant.len();
-        let coefficient = significant.parse().ok()?;
-        let exponent = exponent.parse::<i16>().ok()? + i16::try_from(removed).ok()?
-            - i16::try_from(fraction_len).ok()?;
+        let mut coefficient = 0u128;
+        for byte in mantissa.bytes().filter(|byte| *byte != b'.') {
+            coefficient = coefficient
+                .checked_mul(10)?
+                .checked_add(u128::from(byte - b'0'))?;
+        }
+        let mut exponent = exponent.parse::<i16>().ok()? - i16::try_from(fraction_len).ok()?;
+        while coefficient != 0 && coefficient.is_multiple_of(10) {
+            coefficient /= 10;
+            exponent += 1;
+        }
         Some(Self {
             coefficient,
             exponent,
@@ -625,6 +637,63 @@ mod decimal_tests {
         let big = Decimal::from_float(1234.0).unwrap();
         assert_eq!(big.coefficient, 1234);
         assert_eq!(big.exponent, 0);
+    }
+
+    #[test]
+    fn stack_decimal_matches_previous_formatter_across_f64_range() {
+        fn reference(value: f64) -> Option<(u128, i16)> {
+            if value == 0.0 {
+                return Some((0, 0));
+            }
+            if !value.is_finite() || value < 0.0 {
+                return None;
+            }
+            let text = serde_json::to_string(&value).ok()?;
+            let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+            let fraction_len = mantissa.split_once('.').map_or(0, |(_, tail)| tail.len());
+            let digits = mantissa.replace('.', "");
+            let significant = digits.trim_end_matches('0');
+            let removed = digits.len() - significant.len();
+            Some((
+                significant.parse().ok()?,
+                exponent.parse::<i16>().ok()? + i16::try_from(removed).ok()?
+                    - i16::try_from(fraction_len).ok()?,
+            ))
+        }
+        let check = |value| {
+            assert_eq!(
+                Decimal::from_float(value).map(|d| (d.coefficient, d.exponent)),
+                reference(value),
+                "{value:?}"
+            );
+        };
+        for value in [
+            0.0,
+            -0.0,
+            0.1,
+            0.25,
+            1.0,
+            1024.0,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::MAX,
+            f64::INFINITY,
+            f64::NAN,
+            -1.0,
+        ] {
+            check(value);
+        }
+        // Exercise every binary exponent with boundary and mixed mantissas.
+        for exponent in 0..2047u64 {
+            for mantissa in [0, 1, (1 << 51) - 1, 1 << 51, (1 << 52) - 1] {
+                check(f64::from_bits((exponent << 52) | mantissa));
+            }
+        }
+        let mut bits = 1u64;
+        for _ in 0..100_000 {
+            bits = bits.wrapping_mul(6364136223846793005).wrapping_add(1);
+            check(f64::from_bits(bits & (u64::MAX >> 1)));
+        }
     }
 
     #[test]
