@@ -10,6 +10,8 @@
 
 ### Текущая проверка
 
+**Rust rollback receipt · `6b31110a` / `b3877f5b`:** descriptor-relative no-follow/no-cross-mount directory resolution, bounded regular-file read (единый MAX_RECEIPT 128 KiB со status), reject hard links и pinned-directory unlink после успешного rollback. RED: valid symlink receipt ранее разрешал rollback; GREEN: symlink file/directory, hardlink, oversized JSON отвергаются до мутаций, обычный rollback PASS. Mini-PC, локальный кандидат от `7641a36a`: 193 PASS / 11 ignored; fmt изменённых файлов и diff check PASS на интегрированном кандидате. Clippy `-D warnings` на `c3798569` блокируют неиспользуемые FAIL_CLOSED/fail_closed в dev_workflow.rs; не подавлялись. Оба опубликованных blob совпадают с проверенными; полная CI/parity, durable journal и race recovery остаются открытыми. Production не изменён.
+
 **Rust Core · `a6226a4`, `f1ec5bd`:** восстановлены обрезанные импорты fixture с сохранением новых проверок стабильности файла. Общие bounded JSON writers для Beads, Host, Lab Update и Workflow import; сохранены лимиты, escape expansion, newline и error mapping; удалены неиспользуемые FAIL_CLOSED/fail_closed. Mini-PC, base `7641a36` + exact tested blobs: 193 PASS, 11 ignored, 1 filtered (oversized Beads save: EDQUOT /tmp также на исходной базе без патча), Clippy -D warnings и diff check PASS. Шесть файлов опубликованы атомарно с проверкой SHA всех blobs и expected branch HEAD. Production не изменён; throughput/RSS не измерены.
 
 
