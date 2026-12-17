@@ -85,79 +85,10 @@ struct Health {
     effective_worker_slots: u64,
 }
 
-// The capacity consumer intentionally accepts partial objects, but duplicate
-// keys must never turn an ambiguous Broker receipt into usable capacity.
-struct UniqueValue(serde_json::Value);
-
-impl<'de> Deserialize<'de> for UniqueValue {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        use serde::de::{Error, MapAccess, SeqAccess, Visitor};
-        use serde_json::{Map, Value};
-
-        struct Unique;
-        impl<'de> Visitor<'de> for Unique {
-            type Value = UniqueValue;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("unambiguous JSON")
-            }
-
-            fn visit_bool<E: Error>(self, value: bool) -> Result<Self::Value, E> {
-                Ok(UniqueValue(Value::Bool(value)))
-            }
-
-            fn visit_i64<E: Error>(self, value: i64) -> Result<Self::Value, E> {
-                Ok(UniqueValue(value.into()))
-            }
-
-            fn visit_u64<E: Error>(self, value: u64) -> Result<Self::Value, E> {
-                Ok(UniqueValue(value.into()))
-            }
-
-            fn visit_f64<E: Error>(self, value: f64) -> Result<Self::Value, E> {
-                serde_json::Number::from_f64(value)
-                    .map(|number| UniqueValue(Value::Number(number)))
-                    .ok_or_else(|| E::custom("non-finite JSON number"))
-            }
-
-            fn visit_str<E: Error>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(UniqueValue(Value::String(value.to_owned())))
-            }
-
-            fn visit_string<E: Error>(self, value: String) -> Result<Self::Value, E> {
-                Ok(UniqueValue(Value::String(value)))
-            }
-
-            fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
-                Ok(UniqueValue(Value::Null))
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
-                let mut values = Vec::new();
-                while let Some(UniqueValue(value)) = input.next_element()? {
-                    values.push(value);
-                }
-                Ok(UniqueValue(Value::Array(values)))
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
-                let mut fields = Map::new();
-                while let Some(key) = input.next_key::<String>()? {
-                    let serde_json::map::Entry::Vacant(entry) = fields.entry(key) else {
-                        return Err(A::Error::custom("duplicate Broker response field"));
-                    };
-                    entry.insert(input.next_value::<UniqueValue>()?.0);
-                }
-                Ok(UniqueValue(Value::Object(fields)))
-            }
-        }
-        d.deserialize_any(Unique)
-    }
-}
-
+// Use the shared strict decoder for workflow receipts and IPC alike.
 fn decode_reply<T: serde::de::DeserializeOwned>(frame: &[u8]) -> Result<T, HealthError> {
-    let UniqueValue(serde_json::Value::Object(mut reply)) =
-        serde_json::from_slice(frame).map_err(|_| HealthError::Malformed)?
+    let serde_json::Value::Object(mut reply) =
+        crate::workflow_runs::parse_unique_json(frame).map_err(|_| HealthError::Malformed)?
     else {
         return Err(HealthError::Malformed);
     };
