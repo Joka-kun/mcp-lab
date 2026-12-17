@@ -551,7 +551,9 @@ fn read_frame(
     started: Instant,
     timeout: Duration,
 ) -> Result<Vec<u8>, BrokerError> {
-    let mut frame = Vec::with_capacity(4096);
+    // Most lifecycle receipts fit in this small allocation; the existing
+    // bounded growth path handles larger frames without raising the cap.
+    let mut frame = Vec::with_capacity(256);
     let mut chunk = [0_u8; 8192];
     loop {
         stream
@@ -680,6 +682,26 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
+
+    #[test]
+    fn short_response_uses_small_frame_and_large_response_stays_bounded() {
+        for size in [100, 256, 8193, MAX_LINE_BYTES - 1] {
+            let (mut client, mut server) = UnixStream::pair().unwrap();
+            let sender = thread::spawn(move || {
+                let mut wire = vec![b'x'; size];
+                wire.push(b'\n');
+                server.write_all(&wire).unwrap();
+            });
+            let frame = read_frame(&mut client, Instant::now(), Duration::from_secs(5)).unwrap();
+            sender.join().unwrap();
+            assert_eq!(frame.len(), size);
+            assert!(frame.iter().all(|byte| *byte == b'x'));
+            if size < 256 {
+                assert_eq!(frame.capacity(), 256);
+            }
+            assert!(frame.capacity() <= MAX_LINE_BYTES);
+        }
+    }
 
     static NEXT_SOCKET: AtomicU64 = AtomicU64::new(1);
 
