@@ -156,6 +156,15 @@ fn positive_integer(raw: &str) -> bool {
     raw.len() <= 4300 && raw != "0" && raw.bytes().all(|b| b.is_ascii_digit())
 }
 
+// Count Unicode scalar values and reject controls in one bounded pass.
+fn bounded_profile_text(value: &str, limit: usize) -> bool {
+    !value.is_empty()
+        && value
+            .chars()
+            .enumerate()
+            .all(|(index, ch)| index < limit && ch >= ' ')
+}
+
 fn approved(item: &RawValue) -> Result<Budget, &'static str> {
     const FIELDS: &str = "must contain only worker_image and check plus optional memory_bytes, cpus and timeout_seconds";
     let item: BTreeMap<String, &RawValue> = serde_json::from_str(item.get()).map_err(|_| FIELDS)?;
@@ -209,20 +218,16 @@ fn approved(item: &RawValue) -> Result<Budget, &'static str> {
     }
     let image: String = serde_json::from_str(item["worker_image"].get())
         .map_err(|_| "has an invalid worker image")?;
-    if image.is_empty()
-        || image.chars().count() > 255
+    if !bounded_profile_text(&image, 255)
         || image.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
             != image
-        || image.chars().any(|c| c < ' ')
     {
         return Err("has an invalid worker image");
     }
     let check: Vec<String> =
         serde_json::from_str(item["check"].get()).map_err(|_| "has an invalid check argv")?;
     if !(1..=32).contains(&check.len())
-        || check.iter().any(|value| {
-            value.is_empty() || value.chars().count() > 4096 || value.chars().any(|c| c < ' ')
-        })
+        || check.iter().any(|value| !bounded_profile_text(value, 4096))
     {
         return Err("has an invalid check argv");
     }
@@ -247,8 +252,14 @@ fn uuid_shaped(id: &str) -> bool {
         return true;
     }
     let bare = id.replace("urn:", "").replace("uuid:", "");
-    let digits = bare.trim_matches(['{', '}']).bytes().filter(|c| *c != b'-');
-    digits.clone().count() == 32 && digits.clone().all(|c| c.is_ascii_hexdigit())
+    let mut count = 0;
+    for digit in bare.trim_matches(['{', '}']).bytes().filter(|c| *c != b'-') {
+        count += 1;
+        if count > 32 || !digit.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    count == 32
 }
 
 pub(super) fn load(config: &Config, workspace_id: Option<&str>) -> Result<Approved, ProfileError> {
@@ -441,6 +452,28 @@ mod helper_tests {
         assert!(uuid_shaped("caeab876-ff96-4586-84f3-b3c28580ba17"));
         assert!(uuid_shaped("caeab876ff96458684f3b3c28580ba17"));
         assert!(!uuid_shaped("caeab876ff96458684f3b3c28580ba1"));
+    }
+
+    #[test]
+    fn bounded_profile_text_preserves_scalar_and_control_rules() {
+        for (text, limit) in [
+            ("", 1),
+            ("x", 0),
+            ("x", 1),
+            ("é🙂", 2),
+            ("é🙂", 1),
+            ("a\t", 2),
+            ("\n", 1),
+            (" a ", 3),
+            ("\u{7f}", 1),
+        ] {
+            let previous = !text.is_empty()
+                && text.chars().count() <= limit
+                && !text.chars().any(|ch| ch < ' ');
+            assert_eq!(bounded_profile_text(text, limit), previous);
+        }
+        assert!(bounded_profile_text(&"🙂".repeat(4096), 4096));
+        assert!(!bounded_profile_text(&"🙂".repeat(4097), 4096));
     }
 
     #[test]
