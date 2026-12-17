@@ -177,16 +177,16 @@ fn sampled_at() -> Result<String, Failure> {
 }
 
 #[derive(Serialize)]
-struct Overview {
-    counts: Map<String, Value>,
-    failure_counts: Map<String, Value>,
-    queued: i64,
-    running: i64,
-    worker_capacity: u64,
-    host_resource_slots: u64,
-    broker_capacity: Option<Value>,
-    effective_worker_capacity: u64,
-    recent_runs: Vec<Value>,
+pub(super) struct Overview {
+    pub(super) counts: Map<String, Value>,
+    pub(super) failure_counts: Map<String, Value>,
+    pub(super) queued: i64,
+    pub(super) running: i64,
+    pub(super) worker_capacity: u64,
+    pub(super) host_resource_slots: u64,
+    pub(super) broker_capacity: Option<Value>,
+    pub(super) effective_worker_capacity: u64,
+    pub(super) recent_runs: Vec<Value>,
 }
 
 fn global(fixture: &Fixture<'_>) -> Result<Payload, Failure> {

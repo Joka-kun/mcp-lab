@@ -18,6 +18,7 @@ mod infrastructure;
 mod integration;
 mod inventory;
 mod lab;
+mod live_dev;
 mod local_transport;
 mod migration_receipt;
 mod native_binary;
@@ -1466,7 +1467,20 @@ impl ServerHandler for Spike {
             return Ok(result.into());
         }
         // Live dispatch is closed: it must never fall through to Fixture.
-        if let Some(obs) = self.observer.clone() {
+        if let Some(obs) = self.observer.clone()
+            && observer::Observer::live_dev_tool(&params.name)
+        {
+            let name = params.name;
+            let args = params.arguments.unwrap_or_default();
+            let result = match blocking!(move || live_dev::call(&obs, &name, &args)) {
+                Some(Ok(payload)) => payload.into_result(),
+                _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
+            };
+            return Ok(result.into());
+        }
+        if let Some(obs) = self.observer.clone()
+            && (!self.live_writable || !observer::Observer::live_writable(&params.name))
+        {
             let name = params.name;
             let mut args = params.arguments.unwrap_or_default();
             if name == "workspace_rename" && self.profile == Profile::Full && writable {
@@ -2550,7 +2564,11 @@ async fn main() -> Result<(), Failure> {
             || observer::Observer::supports(name)
             || (workspace_reads && observer::Observer::workspace_tool(name))
             || (live_writable && name == "workspace_rename")
-            || (live_full && name == "host_targets"))
+            || (live_full && name == "host_targets")
+            || (live_writable && observer::Observer::live_writable(name))
+            || (live
+                && observer::Observer::live_dev_tool(name)
+                && (live_writable || observer::Observer::live_dev_read_only(name)))
             && (!native_owner || dev_tasks::owner::supports(name))
     })?;
     let server = Spike {

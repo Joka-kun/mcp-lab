@@ -145,6 +145,9 @@ fn inventory_and_health() {
     assert_eq!(
         names,
         [
+            "dev_context",
+            "dev_queue",
+            "dev_results",
             "dev_test_profiles",
             "developer_skill_read",
             "developer_skills_list",
@@ -152,6 +155,7 @@ fn inventory_and_health() {
             "documents_list",
             "documents_read",
             "host_diagnostics",
+            "dev_workspace_context",
             "host_targets",
             "infrastructure_policy",
             "infrastructure_targets",
@@ -420,6 +424,9 @@ fn scoped_inventory_and_receipts() {
     assert_eq!(
         names,
         [
+            "dev_context",
+            "dev_queue",
+            "dev_results",
             "dev_test_profiles",
             "developer_skill_read",
             "developer_skills_list",
@@ -427,6 +434,7 @@ fn scoped_inventory_and_receipts() {
             "documents_list",
             "documents_read",
             "host_diagnostics",
+            "dev_workspace_context",
             "host_targets",
             "infrastructure_policy",
             "infrastructure_targets",
@@ -1607,5 +1615,93 @@ fn live_read_only_infrastructure_and_documents() {
             "{name}: {v}"
         );
     }
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+}
+
+#[test]
+fn live_dev_tools_serve_from_registry_and_fail_closed() {
+    let lab = Lab::new();
+    // Add a verified, reviewed run so mutation tools have qualified evidence.
+    let run_id = "c".repeat(32);
+    let attempt_id = "d".repeat(32);
+    let receipt = json!({
+        "id": run_id, "status": "verified", "beads_task": "mcp-1",
+        "workspace_id": "00000000-0000-4000-8000-000000000000",
+        "beads_principal": "owner",
+        "attempts": [{"id": attempt_id, "revision": 1, "patch": "p",
+                      "status": "verified", "check_exit_code": 0,
+                      "verified_tree": "tree1"}],
+        "review": {"decision": "approved", "verified_tree": "tree1"},
+    });
+    Connection::open(&lab.db)
+        .unwrap()
+        .execute(
+            "INSERT INTO workflow_runs VALUES (?1, 'verified', ?2, ?3)",
+            rusqlite::params![run_id.as_str(), attempt_id.as_str(), receipt.to_string()],
+        )
+        .unwrap();
+    let before = fs::read(&lab.db).unwrap();
+
+    // Read-only LIVE serves the read tools from the registry.
+    let mut ro = lab.observe();
+    let ctx = ro.call("dev_context", json!({"target": run_id}));
+    assert!(ctx["result"]["structuredContent"].is_object(), "{ctx}");
+    assert_eq!(
+        ctx["result"]["structuredContent"]["status"],
+        json!("verified")
+    );
+    let queue = ro.call("dev_queue", json!({}));
+    assert!(queue["result"]["structuredContent"].is_object(), "{queue}");
+    let ws = ro.call(
+        "dev_workspace_context",
+        json!({"workspace_id": "00000000-0000-4000-8000-000000000000"}),
+    );
+    assert_eq!(ws["result"]["structuredContent"]["registered"], json!(true));
+    let res = ro.call("dev_results", json!({"run_id": run_id}));
+    assert!(res["result"]["structuredContent"].is_object(), "{res}");
+    // Unknown run fails closed.
+    let unknown = ro.call("dev_context", json!({"target": "f".repeat(32)}));
+    assert_eq!(unknown["result"]["isError"], true, "{unknown}");
+
+    // Write tools are not advertised in read-only LIVE.
+    ro.send("tools/list", json!({}));
+    let ro_names: Vec<String> = ro.receive()["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(!ro_names.iter().any(|n| n == "dev_review"));
+
+    // Writable LIVE serves mutation tools against the registry.
+    let mut cmd = Session::command();
+    cmd.env("HOME", lab._home.path())
+        .env("MCP_LAB_STATE_DIR", &lab.root)
+        .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
+        .args(["server", "run", "--live-writable"]);
+    let mut w = Session::connect(cmd, &[], true);
+    let review = w.call(
+        "dev_review",
+        json!({"run_id": run_id, "attempt_id": attempt_id}),
+    );
+    assert_eq!(
+        review["result"]["structuredContent"]["decision"],
+        json!("approved"),
+        "{review}"
+    );
+    let preview = w.call("dev_publish_preview", json!({"run_id": run_id}));
+    assert_eq!(
+        preview["result"]["structuredContent"]["preview"],
+        json!(true),
+        "{preview}"
+    );
+    // Unconfirmed publication fails closed.
+    let unconfirmed = w.call(
+        "dev_publish_local",
+        json!({"run_id": run_id, "attempt_id": attempt_id}),
+    );
+    assert_eq!(unconfirmed["result"]["isError"], true, "{unconfirmed}");
+
+    // LIVE never mutates the registry.
     assert_eq!(fs::read(&lab.db).unwrap(), before);
 }

@@ -118,7 +118,7 @@ pub(super) fn read(fixture: &Fixture<'_>, deadline: Instant) -> Result<Snapshot,
     Ok(snapshot)
 }
 
-fn read_in(db: &Connection) -> Result<Snapshot, Error> {
+pub(super) fn read_in(db: &Connection) -> Result<Snapshot, Error> {
     let mut counts = Map::new();
     let mut failure_counts = Map::new();
     // Only failed rows enter JSON classification; the main count arm reads status.
@@ -168,6 +168,31 @@ const DISTINCT_RECENT: &str = "WITH RECURSIVE recent(sequence,run_id) AS (
 
 pub(super) fn recent_runs(db: &Connection, limit: u8) -> Result<Vec<Value>, Error> {
     let (ids, _) = latest_ids(db, limit)?;
+    recent_metadata(db, &ids)
+}
+
+/// Newest distinct runs for one registered workspace, then the shared receipt
+/// projection. Used by the LIVE scoped dev_queue view.
+pub(super) fn recent_runs_for_workspace(
+    db: &Connection,
+    workspace: &str,
+    limit: u8,
+) -> Result<Vec<Value>, Error> {
+    let mut ids = Vec::with_capacity(usize::from(limit));
+    let mut query = db.prepare(
+        "SELECT run_id FROM workflow_events e \
+         WHERE e.run_id IN (SELECT id FROM workflow_runs \
+                            WHERE json_extract(payload, '$.workspace_id') = ?1) \
+         ORDER BY e.sequence DESC",
+    )?;
+    let mut rows = query.query([workspace])?;
+    while ids.len() < usize::from(limit) {
+        let Some(row) = rows.next()? else { break };
+        let id: String = row.get(0)?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
     recent_metadata(db, &ids)
 }
 

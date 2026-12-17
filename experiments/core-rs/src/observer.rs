@@ -24,7 +24,7 @@ const LIVE_SCHEMA: i32 = 12;
 
 pub(super) struct Observer {
     pub(super) registry: Registry,
-    socket_dir: PathBuf,
+    pub(super) socket_dir: PathBuf,
     sources: Option<(PathBuf, Directory)>,
 }
 
@@ -37,7 +37,7 @@ pub(super) struct Registry {
 // Accept the deployed owner/group-traversable state parent (2710) but
 // never a shared writer. The registry and Broker directories are private.
 // NO_SYMLINKS applies to the whole walk, not just the final component.
-fn operator_directory(path: &Path, private: bool) -> Result<Directory, Failure> {
+pub(super) fn operator_directory(path: &Path, private: bool) -> Result<Directory, Failure> {
     let fd = openat2(
         CWD,
         path,
@@ -275,6 +275,31 @@ impl Observer {
         )
     }
 
+    // The 10 dev-workflow tools the LIVE Core serves directly from the registry
+    // (workflow_runs / workflow_events) plus the Broker socket for dev_queue.
+    pub(super) fn live_dev_tool(name: &str) -> bool {
+        matches!(
+            name,
+            "dev_context"
+                | "dev_queue"
+                | "dev_workspace_context"
+                | "dev_results"
+                | "dev_handoff"
+                | "dev_heartbeat"
+                | "dev_review"
+                | "dev_publish_preview"
+                | "dev_publish_local"
+                | "dev_publish_export"
+        )
+    }
+    // Read-only subset: advertised in every LIVE mode. The mutation subset is
+    // advertised only under --live-writable, mirroring the access matrix.
+    pub(super) fn live_dev_read_only(name: &str) -> bool {
+        matches!(
+            name,
+            "dev_context" | "dev_queue" | "dev_workspace_context" | "dev_results"
+        )
+    }
     fn workspace(
         &self,
         name: &str,
