@@ -1,0 +1,550 @@
+//! Bounded Unix-socket client for the MCP Lab Broker.
+//!
+//! The Broker remains the authority for workspace binding, image allowlists,
+//! resource admission and execution. This client only transports one validated
+//! request and translates its receipt into the worker check state machine.
+use crate::check::{Operation, Refusal, Reply, Target, Ticket, WorkerId, WorkerState};
+use serde_json::{Map, Value};
+use std::io::{self, Read, Write};
+use std::num::NonZeroI32;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Duration;
+
+const MAX_LINE_BYTES: usize = 4 << 20;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BrokerError {
+    code: String,
+    message: String,
+}
+
+impl BrokerError {
+    fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    fn io(operation: &str, error: io::Error) -> Self {
+        let code = match error.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => "timeout",
+            _ => "transport",
+        };
+        Self::new(code, format!("broker {operation} failed: {error}"))
+    }
+
+    fn protocol(message: impl Into<String>) -> Self {
+        Self::new("protocol", message)
+    }
+
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for BrokerError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for BrokerError {}
+
+#[derive(Clone, Debug)]
+pub struct BrokerClient {
+    socket_path: PathBuf,
+    timeout: Duration,
+}
+
+impl BrokerClient {
+    pub fn new(socket_path: impl Into<PathBuf>, timeout: Duration) -> Result<Self, BrokerError> {
+        let socket_path = socket_path.into();
+        if !socket_path.is_absolute() {
+            return Err(BrokerError::new(
+                "invalid",
+                "broker socket path must be absolute",
+            ));
+        }
+        if timeout.is_zero() {
+            return Err(BrokerError::new(
+                "invalid",
+                "broker timeout must be greater than zero",
+            ));
+        }
+        Ok(Self {
+            socket_path,
+            timeout,
+        })
+    }
+
+    /// Send one JSON object and receive one bounded JSON-line response.
+    pub fn call(&self, request: &Value) -> Result<Value, BrokerError> {
+        if !request.is_object() {
+            return Err(BrokerError::new(
+                "invalid",
+                "broker request must be a JSON object",
+            ));
+        }
+        let mut encoded = serde_json::to_vec(request)
+            .map_err(|error| BrokerError::new("invalid", error.to_string()))?;
+        if encoded.len() >= MAX_LINE_BYTES {
+            return Err(BrokerError::new("invalid", "broker request too large"));
+        }
+        encoded.push(b'\n');
+
+        let mut stream = UnixStream::connect(&self.socket_path)
+            .map_err(|error| BrokerError::io("connect", error))?;
+        stream
+            .set_read_timeout(Some(self.timeout))
+            .map_err(|error| BrokerError::io("read deadline setup", error))?;
+        stream
+            .set_write_timeout(Some(self.timeout))
+            .map_err(|error| BrokerError::io("write deadline setup", error))?;
+        stream
+            .write_all(&encoded)
+            .map_err(|error| BrokerError::io("request write", error))?;
+
+        let frame = read_frame(&mut stream)?;
+        let payload: Value = serde_json::from_slice(&frame)
+            .map_err(|_| BrokerError::protocol("broker sent invalid JSON"))?;
+        let object = payload
+            .as_object()
+            .ok_or_else(|| BrokerError::protocol("broker response must be a JSON object"))?;
+        match object.get("ok").and_then(Value::as_bool) {
+            Some(true) => {
+                let result = object
+                    .get("result")
+                    .filter(|value| !value.is_null())
+                    .cloned()
+                    .unwrap_or_else(|| Value::Object(Map::new()));
+                if !result.is_object() {
+                    return Err(BrokerError::protocol(
+                        "broker result must be a JSON object",
+                    ));
+                }
+                Ok(result)
+            }
+            Some(false) => {
+                let error = object.get("error").and_then(Value::as_object);
+                let code = error
+                    .and_then(|value| value.get("code"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("error");
+                let message = error
+                    .and_then(|value| value.get("message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("broker refused the request");
+                Err(BrokerError::new(code, message))
+            }
+            None => Err(BrokerError::protocol(
+                "broker response is missing a boolean ok field",
+            )),
+        }
+    }
+
+    /// Execute the current state-machine ticket. Start-only fields are supplied
+    /// by the caller; identity and operation always come from the ticket.
+    pub fn exchange(
+        &self,
+        ticket: &Ticket,
+        start_fields: Option<&Value>,
+    ) -> Result<Reply, BrokerError> {
+        let operation = operation_name(ticket.operation());
+        let mut request = match (ticket.operation(), start_fields) {
+            (Operation::Start, Some(fields)) => fields
+                .as_object()
+                .cloned()
+                .ok_or_else(|| BrokerError::new("invalid", "worker.start fields must be an object"))?,
+            (Operation::Start, None) => {
+                return Err(BrokerError::new(
+                    "invalid",
+                    "worker.start requires its validated execution fields",
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(BrokerError::new(
+                    "invalid",
+                    "only worker.start accepts execution fields",
+                ));
+            }
+            (_, None) => Map::new(),
+        };
+        if ["operation", "idempotency_key", "worker_id"]
+            .iter()
+            .any(|key| request.contains_key(*key))
+        {
+            return Err(BrokerError::new(
+                "invalid",
+                "worker request identity fields are owned by the current ticket",
+            ));
+        }
+        request.insert("operation".into(), Value::String(operation.into()));
+        match (ticket.operation(), ticket.target()) {
+            (Operation::Start, Target::Key(key)) => {
+                request.insert("idempotency_key".into(), Value::String(key.clone()));
+            }
+            (Operation::Start, Target::Worker(_)) => {
+                return Err(BrokerError::protocol(
+                    "worker.start ticket must use an idempotency key",
+                ));
+            }
+            (_, Target::Worker(worker)) => {
+                request.insert(
+                    "worker_id".into(),
+                    Value::String(format!("{worker:032x}")),
+                );
+            }
+            (_, Target::Key(_)) => {
+                return Err(BrokerError::protocol(
+                    "worker management ticket must use a worker ID",
+                ));
+            }
+        }
+
+        let result = match self.call(&Value::Object(request)) {
+            Ok(result) => result,
+            Err(error) if ticket.operation() == Operation::Start => {
+                let refusal = match error.code() {
+                    "admission" => Some(Refusal::Admission),
+                    "resource_impossible" => Some(Refusal::Impossible),
+                    "launch" => Some(Refusal::Launch),
+                    "denied" => Some(Refusal::Denied),
+                    _ => None,
+                };
+                if let Some(reason) = refusal {
+                    return Ok(Reply::StartRefused(reason));
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        parse_reply(ticket.operation(), &result)
+    }
+}
+
+fn operation_name(operation: Operation) -> &'static str {
+    match operation {
+        Operation::Start => "worker.start",
+        Operation::Status => "worker.status",
+        Operation::Cancel => "worker.cancel",
+        Operation::Result => "worker.result",
+    }
+}
+
+fn read_frame(stream: &mut UnixStream) -> Result<Vec<u8>, BrokerError> {
+    let mut frame = Vec::with_capacity(4096);
+    let mut chunk = [0_u8; 8192];
+    loop {
+        let read = match stream.read(&mut chunk) {
+            Ok(0) => {
+                return Err(BrokerError::protocol(
+                    "broker closed the connection before completing its response",
+                ));
+            }
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(BrokerError::io("response read", error)),
+        };
+        if let Some(newline) = chunk[..read].iter().position(|byte| *byte == b'\n') {
+            if frame.len() + newline + 1 > MAX_LINE_BYTES {
+                return Err(BrokerError::protocol("broker response too large"));
+            }
+            if newline + 1 != read {
+                return Err(BrokerError::protocol(
+                    "broker sent more than one response frame",
+                ));
+            }
+            frame.extend_from_slice(&chunk[..newline]);
+            return Ok(frame);
+        }
+        if frame.len() + read >= MAX_LINE_BYTES {
+            return Err(BrokerError::protocol("broker response too large"));
+        }
+        frame.extend_from_slice(&chunk[..read]);
+    }
+}
+
+fn parse_reply(operation: Operation, result: &Value) -> Result<Reply, BrokerError> {
+    let object = result
+        .as_object()
+        .ok_or_else(|| BrokerError::protocol("worker result must be a JSON object"))?;
+    let worker = parse_worker_id(object)?;
+    if operation == Operation::Cancel {
+        let accepted = object
+            .get("cancelled")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| BrokerError::protocol("worker.cancel omitted its acknowledgement"))?;
+        let state = object
+            .get("state")
+            .and_then(Value::as_str)
+            .ok_or_else(|| BrokerError::protocol("worker.cancel omitted its state"))?;
+        if accepted && state != "cancelled" {
+            return Err(BrokerError::protocol(
+                "worker.cancel acknowledged a non-cancelled worker",
+            ));
+        }
+        return Ok(Reply::CancelAck(worker, accepted));
+    }
+    Ok(Reply::Report(worker, parse_state(object)?))
+}
+
+fn parse_worker_id(object: &Map<String, Value>) -> Result<WorkerId, BrokerError> {
+    let raw = object
+        .get("worker_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| BrokerError::protocol("worker response omitted worker_id"))?;
+    if raw.len() != 32 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+        return Err(BrokerError::protocol(
+            "worker_id must be 32 lowercase hexadecimal characters",
+        ));
+    }
+    let worker = u128::from_str_radix(raw, 16)
+        .map_err(|_| BrokerError::protocol("worker_id is invalid"))?;
+    if format!("{worker:032x}") != raw {
+        return Err(BrokerError::protocol("worker_id is not canonical"));
+    }
+    Ok(worker)
+}
+
+fn parse_state(object: &Map<String, Value>) -> Result<WorkerState, BrokerError> {
+    let state = object
+        .get("state")
+        .and_then(Value::as_str)
+        .ok_or_else(|| BrokerError::protocol("worker response omitted state"))?;
+    let exit_code = match object.get("exit_code") {
+        Some(Value::Null) => None,
+        Some(Value::Number(number)) => {
+            let code = number
+                .as_i64()
+                .and_then(|value| i32::try_from(value).ok())
+                .ok_or_else(|| BrokerError::protocol("worker exit_code is not an i32"))?;
+            Some(code)
+        }
+        _ => return Err(BrokerError::protocol("worker response omitted exit_code")),
+    };
+    match state {
+        "running" if exit_code.is_none() => Ok(WorkerState::Running),
+        "done" if exit_code == Some(0) => Ok(WorkerState::Done),
+        "failed" if exit_code != Some(0) => {
+            Ok(WorkerState::Failed(exit_code.and_then(NonZeroI32::new)))
+        }
+        "cancelled" => Ok(WorkerState::Cancelled(exit_code)),
+        // A recovered process has no trustworthy successful exit receipt.
+        "interrupted" => Ok(WorkerState::Failed(exit_code.and_then(NonZeroI32::new))),
+        _ => Err(BrokerError::protocol(
+            "worker state and exit_code are inconsistent or unsupported",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Outcome, Supervisor};
+    use serde_json::json;
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::thread;
+
+    static NEXT_SOCKET: AtomicU64 = AtomicU64::new(1);
+
+    struct SocketDir(PathBuf);
+
+    impl SocketDir {
+        fn new() -> Self {
+            let id = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "mcp-wkr-{}-{id}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn socket(&self) -> PathBuf {
+            self.0.join("b.sock")
+        }
+    }
+
+    impl Drop for SocketDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn serve_once(
+        directory: &SocketDir,
+        response: Vec<u8>,
+    ) -> thread::JoinHandle<Value> {
+        let listener = UnixListener::bind(directory.socket()).unwrap();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let request = serde_json::from_str(&line).unwrap();
+            reader.get_mut().write_all(&response).unwrap();
+            request
+        })
+    }
+
+    fn start_ticket() -> (Supervisor, crate::check::Check, Ticket) {
+        let mut supervisor = Supervisor::new(1.try_into().unwrap());
+        let mut check = supervisor.reserve_check(7, 9).unwrap();
+        let ticket = check.take_request().unwrap();
+        (supervisor, check, ticket)
+    }
+
+    fn start_fields() -> Value {
+        json!({
+            "argv": ["true"],
+            "image": "mcp-lab:test",
+            "workspace_id": "00000000-0000-4000-8000-000000000001",
+            "checkout": "/tmp/checkout",
+            "expected_tree": "0123456789012345678901234567890123456789",
+            "inputs": {},
+            "limits": {"cpus": 1, "memory_bytes": 1048576, "timeout_seconds": 30, "pids_limit": 16}
+        })
+    }
+
+    #[test]
+    fn start_uses_ticket_identity_and_translates_running_receipt() {
+        let directory = SocketDir::new();
+        let worker = "0000000000000000000000000000000a";
+        let server = serve_once(
+            &directory,
+            format!(
+                "{{\"ok\":true,\"result\":{{\"worker_id\":\"{worker}\",\"state\":\"running\",\"exit_code\":null}}}}\n"
+            )
+            .into_bytes(),
+        );
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+        let (_supervisor, _check, ticket) = start_ticket();
+        let reply = client.exchange(&ticket, Some(&start_fields())).unwrap();
+        let request = server.join().unwrap();
+        assert_eq!(request["operation"], "worker.start");
+        assert_eq!(
+            request["idempotency_key"],
+            "00000000000000000000000000000007:00000000000000000000000000000009:check"
+        );
+        assert_eq!(request["image"], "mcp-lab:test");
+        assert_eq!(reply, Reply::Report(10, WorkerState::Running));
+    }
+
+    #[test]
+    fn start_admission_refusal_is_definitive_but_unknown_failure_is_not() {
+        let directory = SocketDir::new();
+        let server = serve_once(
+            &directory,
+            br#"{"ok":false,"error":{"code":"admission","message":"busy"}}"#.to_vec()
+                .into_iter()
+                .chain(std::iter::once(b'\n'))
+                .collect(),
+        );
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+        let (_supervisor, _check, ticket) = start_ticket();
+        assert_eq!(
+            client.exchange(&ticket, Some(&start_fields())).unwrap(),
+            Reply::StartRefused(Refusal::Admission)
+        );
+        assert_eq!(server.join().unwrap()["operation"], "worker.start");
+
+        let directory = SocketDir::new();
+        let server = serve_once(
+            &directory,
+            br#"{"ok":false,"error":{"code":"error","message":"audit unavailable"}}"#.to_vec()
+                .into_iter()
+                .chain(std::iter::once(b'\n'))
+                .collect(),
+        );
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+        let (_supervisor, _check, ticket) = start_ticket();
+        let error = client.exchange(&ticket, Some(&start_fields())).unwrap_err();
+        assert_eq!(error.code(), "error");
+        let _ = server.join().unwrap();
+    }
+
+    #[test]
+    fn cancel_ack_requires_a_worker_and_consistent_state() {
+        let directory = SocketDir::new();
+        let worker = "0000000000000000000000000000000a";
+        let response = format!(
+            "{{\"ok\":true,\"result\":{{\"worker_id\":\"{worker}\",\"state\":\"cancelled\",\"cancelled\":true}}}}\n"
+        );
+        let server = serve_once(&directory, response.into_bytes());
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+        let mut supervisor = Supervisor::new(1.try_into().unwrap());
+        let mut check = supervisor.reserve_check(7, 9).unwrap();
+        let start = check.take_request().unwrap();
+        check
+            .receive(&start, Reply::Report(10, WorkerState::Running))
+            .unwrap();
+        check.request_cancel();
+        let cancel = check.take_request().unwrap();
+        assert_eq!(
+            client.exchange(&cancel, None).unwrap(),
+            Reply::CancelAck(10, true)
+        );
+        assert_eq!(server.join().unwrap()["operation"], "worker.cancel");
+    }
+
+    #[test]
+    fn malformed_and_unterminated_frames_fail_closed() {
+        for response in [
+            b"not-json\n".to_vec(),
+            br#"{"ok":true,"result":{}}"#.to_vec(),
+        ] {
+            let directory = SocketDir::new();
+            let server = serve_once(&directory, response);
+            let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+            let error = client.call(&json!({"operation":"health"})).unwrap_err();
+            assert_eq!(error.code(), "protocol");
+            let _ = server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn oversized_request_is_rejected_before_connecting() {
+        let directory = SocketDir::new();
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+        let request = json!({"payload": "x".repeat(MAX_LINE_BYTES)});
+        let error = client.call(&request).unwrap_err();
+        assert_eq!(error.code(), "invalid");
+    }
+
+    #[test]
+    fn interrupted_worker_never_becomes_a_success_receipt() {
+        let directory = SocketDir::new();
+        let worker = "0000000000000000000000000000000a";
+        let server = serve_once(
+            &directory,
+            format!(
+                "{{\"ok\":true,\"result\":{{\"worker_id\":\"{worker}\",\"state\":\"interrupted\",\"exit_code\":null}}}}\n"
+            )
+            .into_bytes(),
+        );
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+        let mut supervisor = Supervisor::new(1.try_into().unwrap());
+        let mut check = supervisor.reserve_check(7, 9).unwrap();
+        let start = check.take_request().unwrap();
+        check
+            .receive(&start, Reply::Report(10, WorkerState::Running))
+            .unwrap();
+        let status = check.take_request().unwrap();
+        assert_eq!(
+            client.exchange(&status, None).unwrap(),
+            Reply::Report(10, WorkerState::Failed(None))
+        );
+        assert_eq!(server.join().unwrap()["operation"], "worker.status");
+        assert_eq!(supervisor.in_flight(), 1);
+        assert_eq!(supervisor.exit_outcome(), None);
+        let _ = Outcome::Failed;
+    }
+}
