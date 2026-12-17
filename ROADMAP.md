@@ -12,6 +12,8 @@
 
 ### Текущая проверка
 
+**Rust migration cleanup · `fdcfaa8e`:** общий remove_pinned_directory для верхнего и вложенного каталогов; повторное открытие `.` на pinned FD вместо pathname, проверка inode до рекурсии и до удаления имени, вложенный lookup с NO_XDEV. RED на `202c9a12`: при замене каталога после pin удалялся sentinel чужого дерева; GREEN сохраняет оба дерева. Mini-PC, локальный кандидат: 7/7 migration tests, 197 Core PASS / 11 ignored, Clippy --all-targets -D warnings, rustfmt изменённого файла и diff check PASS. Опубликованный blob идентичен локальному. Без новых файлов/зависимостей; fsync вложенных родителей остаётся в конце обхода. Это устранение повторного pathname-open, не атомарная гарантия для конкурентного unlink/rename и не durable journal. Full CI/parity и production E2E не подтверждены, performance не измерялась. Production не изменён.
+
 **Rust Beads · `f5a8bf8`:** тест атомарного сохранения выполняется при лимите 4 KiB вместо почти 8 MiB записи в /tmp; реальный лимит 8 MiB и расширение escaping проверяются отдельно через io::sink, включая точную границу и +1 байт. Production ceiling не менялся. Изолированная база `d709e7e` + проверенный blob: 202 PASS, 11 ignored, 0 failed, 0 filtered; Clippy -D warnings и diff check PASS. Ранее воспроизводившийся EDQUOT больше не блокирует этот тест. Реальная производительность production не измерялась.
 
 
