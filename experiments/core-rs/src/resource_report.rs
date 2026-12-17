@@ -295,9 +295,7 @@ fn report(probe: &impl Probe) -> ResourceReport {
         })
         .reduce(f64::min);
     let legacy_quota = group_ancestors(group.cpu.unwrap_or("/"))
-        .filter_map(|path| {
-            quota_fraction(integer(CpuQuotaV1, path)?, integer(CpuPeriodV1, path)?)
-        })
+        .filter_map(|path| quota_fraction(integer(CpuQuotaV1, path)?, integer(CpuPeriodV1, path)?))
         .reduce(f64::min);
     let quota = min_known(unified_quota, legacy_quota);
     let (keys, path) = match group.v2 {
@@ -348,8 +346,14 @@ fn parent_cpu_quota_caps_unlimited_and_tighter_descendants() {
     let mut probe = RecordedProbe {
         files: BTreeMap::from([
             ("/proc/self/cgroup".into(), "0::/tenant/job\n".into()),
-            ("/sys/fs/cgroup/tenant/job/cpu.max".into(), "max 100000".into()),
-            ("/sys/fs/cgroup/tenant/cpu.max".into(), "100000 100000".into()),
+            (
+                "/sys/fs/cgroup/tenant/job/cpu.max".into(),
+                "max 100000".into(),
+            ),
+            (
+                "/sys/fs/cgroup/tenant/cpu.max".into(),
+                "100000 100000".into(),
+            ),
             ("/sys/fs/cgroup/cpu.max".into(), "200000 100000".into()),
         ]),
         affinity: Some(8),
@@ -362,13 +366,28 @@ fn parent_cpu_quota_caps_unlimited_and_tighter_descendants() {
     );
     assert_eq!(report(&probe).cpu_slots, Some(0.25));
     probe.files = BTreeMap::from([
-        ("/proc/self/cgroup".into(), "3:cpu,cpuacct:/tenant/job\n".into()),
-        ("/sys/fs/cgroup/cpu/tenant/job/cpu.cfs_quota_us".into(), "-1".into()),
-        ("/sys/fs/cgroup/cpu/tenant/cpu.cfs_quota_us".into(), "50000".into()),
-        ("/sys/fs/cgroup/cpu/tenant/cpu.cfs_period_us".into(), "100000".into()),
+        (
+            "/proc/self/cgroup".into(),
+            "3:cpu,cpuacct:/tenant/job\n".into(),
+        ),
+        (
+            "/sys/fs/cgroup/cpu/tenant/job/cpu.cfs_quota_us".into(),
+            "-1".into(),
+        ),
+        (
+            "/sys/fs/cgroup/cpu/tenant/cpu.cfs_quota_us".into(),
+            "50000".into(),
+        ),
+        (
+            "/sys/fs/cgroup/cpu/tenant/cpu.cfs_period_us".into(),
+            "100000".into(),
+        ),
     ]);
     assert_eq!(report(&probe).cpu_slots, Some(0.5));
-    assert_eq!(group_ancestors("/a/b").collect::<Vec<_>>(), ["/a/b", "/a", "/"]);
+    assert_eq!(
+        group_ancestors("/a/b").collect::<Vec<_>>(),
+        ["/a/b", "/a", "/"]
+    );
     assert_eq!(group_ancestors("/").collect::<Vec<_>>(), ["/"]);
     assert_eq!(group_ancestors("/a/../b").count(), 0);
 }
