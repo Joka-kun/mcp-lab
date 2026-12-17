@@ -8,7 +8,7 @@
 
 ### Текущая проверка
 
-**Текущий кодовый HEAD:** `0c38bb0543052533f2e8c4ab9d91af590612afa86142a3da3e0c0ec991818c42`. После `d5e51caf` добавлены стабильная Git merge identity, ограниченный Git metadata traversal без symlink-following, закрытый Git ref writer, rooted `git-merges` plan storage через directory FD, sealed/memoized Beads binary с независимыми read handles, bounded caches для profiles/delivery destinations и общие sandbox helpers. Python-оптимизации не считаются Rust parity и не меняют production cutover.
+**Текущий кодовый HEAD:** `d63fbd3a7548b7746511d770de84eecfdef23e34dc3f0454f3b3716c94b19254`. После `0c38bb05` добавлена миграция SQLite schema v11→v12 с partial index `(run_id, sequence) WHERE status='verified'` и проверкой query plan после `ANALYZE`; более ранние изменения включают stable Git merge identity, ограниченный Git metadata traversal, rooted `git-merges` plan storage, sealed/memoized Beads binary и bounded caches. Это Python baseline optimization, не Rust parity и не production cutover.
 
 В PR #281 реализованы следующие hardening-изменения:
 - `project_import`: каноническая проверка пути через закреплённые directory FD, no-follow parent traversal, приватный staging-каталог, advisory lock, очистка зависшего staging, rollback при ошибке регистрации и публикация через no-replace rename.
@@ -28,7 +28,7 @@
 **Проверки:**
 - Последний полностью завершённый Rust build/test gate: HEAD `793365f4` — 128 Rust tests PASS, Clippy PASS, release build PASS, Worker lifecycle PASS. Это более ранний кодовый HEAD, не текущая версия.
 - На HEAD `2c180f2b` Rust tests/Clippy/release build, Worker lifecycle и bwrap/Beads fixture preparation завершились успешно; differential suite была отменена последующим push, benchmark evidence не создан.
-- На HEAD `184ff45f` parity упал только на `cargo fmt --check`; native.rs formatting fix вошёл в `f52e46b`, merge-plan storage после этого переведён на rooted directory FD. На текущем HEAD `0c38bb05`: Secret Scan **PASS**, CI и Rust Core parity **PENDING**. Результат ещё не квалифицирован.
+- На HEAD `184ff45f` parity упал только на `cargo fmt --check`; native.rs formatting fix вошёл в `f52e46b`, merge-plan storage после этого переведён на rooted directory FD. На code HEAD `0c38bb05` Secret Scan **PASS**, но CI и Rust Core parity были отменены до завершения, пока ожидали запуска; это не PASS. На текущем HEAD `d63fbd3a` Secret Scan **IN PROGRESS**, CI и Rust Core parity **PENDING**. Результат ещё не квалифицирован.
 - Native Beads owner qualification — **BLOCKED** на hosted runner. Workflow явно сообщает BLOCKED и оставляет release gate false; opt-in `native-owner` job требует self-hosted runner с user namespaces. BLOCKED не засчитывается как PASS.
 - Benchmark harness теперь запускает `--bench` и `--bench-concurrent` и загружает JSONL artifacts на том же runner. Artifact для текущего HEAD ещё не получен. CPU, allocations и disk I/O явно остаются **NOT MEASURED**.
 - Полный differential parity и парные performance measurements на точном implementation HEAD пока не подтверждены.
