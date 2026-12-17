@@ -32,13 +32,16 @@ jobs:
         run: python scripts/validate_components.py
       - name: Run the full test suite
         run: python -m unittest discover -s tests -t . -v
-      - name: Build the wheel
+      - name: Build and test the Rust crate
+        working-directory: experiments/core-rs
         run: |
-          uv build --wheel --out-dir dist
-          test -n "$(find dist -maxdepth 1 -name 'mcp_lab-*.whl' -print -quit)"
+          cargo build --release
+          cargo test
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp target/release/mcp-lab-core-spike "$GITHUB_WORKSPACE/dist/mcp-lab-core-spike"
       - name: Checksum artifacts
         run: |
-          (cd dist && sha256sum mcp_lab-*.whl > SHA256SUMS)
+          (cd dist && sha256sum mcp-lab-core-spike > SHA256SUMS)
           cat dist/SHA256SUMS
       - name: Publish the GitHub release
         env:
@@ -47,11 +50,11 @@ jobs:
           set -euo pipefail
           {
             cat "$RUNNER_TEMP/release-notes.md"
-            printf '\n## Artifacts\n\nWheel SHA-256\n\n```\n'
+            printf '\n## Artifacts\n\nRust binary SHA-256\n\n```\n'
             cat dist/SHA256SUMS
             printf '```\n'
           } > "$RUNNER_TEMP/published-notes.md"
           gh release create "${GITHUB_REF_NAME}" --verify-tag \
             --title "MCP Lab ${GITHUB_REF_NAME}" \
             --notes-file "$RUNNER_TEMP/published-notes.md" \
-            dist/mcp_lab-*.whl dist/SHA256SUMS
+            dist/mcp-lab-core-spike dist/SHA256SUMS
