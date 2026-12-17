@@ -104,10 +104,17 @@ impl BrokerFixture {
     }
 
     fn call(&self, request: &Value) -> Value {
-        let mut stream = UnixStream::connect(&self.socket).unwrap();
         let mut frame = serde_json::to_vec(request).unwrap();
         frame.push(b'\n');
-        stream.write_all(&frame).unwrap();
+        self.call_frame(&frame)
+    }
+
+    fn call_frame(&self, frame: &[u8]) -> Value {
+        let mut stream = UnixStream::connect(&self.socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(frame).unwrap();
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).unwrap();
         let _ = stream.shutdown(Shutdown::Both);
@@ -162,6 +169,28 @@ fn wait_for_state(fixture: &BrokerFixture, worker_id: &str, state: &str) -> Valu
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn broker_rejects_ambiguous_json_before_dispatch() {
+    let fixture = BrokerFixture::spawn("1");
+    for frame in [
+        r#"{"operation":"health","operation":"health"}"#,
+        r#"{"operation":"health","extra":{"key":1,"key":2}}"#,
+        r#"{"operation":"health","operation":"worker.start"}"#,
+    ] {
+        let response = fixture.call_frame(format!("{frame}\n").as_bytes());
+        assert_eq!(
+            response,
+            json!({"ok":false,"error":{"code":"protocol","message":"invalid JSON request"}})
+        );
+    }
+    assert!(
+        fixture.audit_rows().is_empty(),
+        "ambiguous request reached dispatch"
+    );
+    assert_eq!(fixture.call(&json!({"operation":"health"}))["ok"], true);
+    assert_eq!(fixture.audit_rows().len(), 1);
 }
 
 #[test]

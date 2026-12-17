@@ -956,7 +956,7 @@ fn run_inner(args: &[std::ffi::OsString], ready: Option<mpsc::Sender<()>>, herme
                     let peer = peer_uid(&stream);
                     let mut stream = stream;
                     match read_frame(&mut stream) {
-                        Ok(frame) => match serde_json::from_slice::<Value>(&frame) {
+                        Ok(frame) => match crate::parse_unique_json(&frame) {
                             Ok(request) => {
                                 let response = broker.handle(&request, peer);
                                 let mut out = serde_json::to_vec(&response).unwrap_or_default();
