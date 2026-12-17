@@ -1283,6 +1283,59 @@ mod tests {
     }
 
     #[test]
+    fn invalid_dependency_is_rejected_before_backend_access() -> Result<(), Failure> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir_in("/tmp")?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
+        let fixture = Fixture::open(root.path(), true)?;
+        let id = "00000000-0000-4000-8000-000000000000";
+        // A placeholder only selects the native route. No external executable
+        // is installed or run, and the registry intentionally does not exist.
+        for native_store in [false, true] {
+            if native_store {
+                for dir in [
+                    "native",
+                    "beads",
+                    &format!("beads/{id}"),
+                    &format!("beads/{id}/embeddeddolt"),
+                ] {
+                    let path = root.path().join(dir);
+                    std::fs::create_dir(&path)?;
+                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+                }
+                for file in ["native/bd", &format!("beads/{id}/metadata.json")] {
+                    let path = root.path().join(file);
+                    std::fs::write(&path, b"placeholder")?;
+                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+                }
+            }
+            assert_eq!(native::available(&fixture, id), native_store);
+            for (field, invalid, expected) in [
+                (
+                    "operation",
+                    "invalid",
+                    "dependency operation must be add or remove",
+                ),
+                ("depends_on", "mcp-1", "a task cannot depend on itself"),
+                ("task_id", "../bad", "both task IDs must be valid Beads IDs"),
+                (
+                    "dependency_type",
+                    "invalid",
+                    "unsupported Beads dependency type",
+                ),
+            ] {
+                let mut args = json!({"workspace_id":id,"task_id":"mcp-1","depends_on":"mcp-2"});
+                args[field] = json!(invalid);
+                let error = dev_task_dependency(&fixture, args.as_object().unwrap().clone())
+                    .err()
+                    .expect("invalid dependency must fail");
+                assert_eq!(error.to_string(), expected);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn task_id_and_bounded_text_validation() {
         assert!(task_id_valid("ml-abc123"));
         assert!(!task_id_valid("-ml"));
