@@ -1742,6 +1742,12 @@ impl ServerHandler for Spike {
                 )
             }),
             FixtureTool::DocumentsCollections => {
+                if params.arguments.is_some_and(|args| !args.is_empty()) {
+                    return Err(ErrorData::invalid_params(
+                        "documents_collections takes no arguments",
+                        None,
+                    ));
+                }
                 blocking!(codebase_docs::documents_collections)
             }
             FixtureTool::DocumentsList => blocking!(move || {
@@ -1852,9 +1858,21 @@ impl ServerHandler for Spike {
                 blocking!(move || infrastructure::host_sudo(&request))
             }
             FixtureTool::HostDiagnostics => {
+                if params.arguments.is_some_and(|args| !args.is_empty()) {
+                    return Err(ErrorData::invalid_params(
+                        "host_diagnostics takes no arguments",
+                        None,
+                    ));
+                }
                 blocking!(infrastructure::host_diagnostics)
             }
             FixtureTool::DockerInventory => {
+                if params.arguments.is_some_and(|args| !args.is_empty()) {
+                    return Err(ErrorData::invalid_params(
+                        "docker_inventory takes no arguments",
+                        None,
+                    ));
+                }
                 blocking!(infrastructure::docker_inventory)
             }
             FixtureTool::InfrastructureTargets => blocking!(move || {

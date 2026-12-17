@@ -212,6 +212,8 @@ check "accept-upgrade"      bash -n scripts/ci/accept_upgrade.sh
 check "rust-fmt"            cargo fmt --all --manifest-path experiments/core-rs/Cargo.toml -- --check
 check "rust-clippy"         cargo clippy --locked --manifest-path experiments/core-rs/Cargo.toml --all-targets -- -D warnings
 check "rust-unit-tests"     cargo test --locked --manifest-path experiments/core-rs/Cargo.toml
+# Full 89-tool x 3-profile parity matrix against the independent contract.
+check "parity-matrix"      python3 experiments/core-rs/parity_matrix.py --rust "$rust_bin"
 
 candidate="mcp-lab:ci-$sha"
 if [[ "$mode" == --all ]]; then
