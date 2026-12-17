@@ -128,6 +128,14 @@ fn fits_digits(
     }
 }
 
+fn aligned_coefficient(value: Decimal, exponent: i16) -> Option<u128> {
+    if value.coefficient == 0 || value.exponent == exponent {
+        return Some(value.coefficient);
+    }
+    let shift = u32::try_from(i32::from(value.exponent) - i32::from(exponent)).ok()?;
+    value.coefficient.checked_mul(10_u128.checked_pow(shift)?)
+}
+
 fn fits_sum(limit: Decimal, consumed: Decimal, requested: Decimal) -> bool {
     // Common integral budgets (and equal-scale fractional budgets) do not
     // need digit-by-digit subtraction. Subtract first to avoid u128 overflow.
@@ -141,6 +149,22 @@ fn fits_sum(limit: Decimal, consumed: Decimal, requested: Decimal) -> bool {
             .coefficient
             .checked_sub(consumed.coefficient)
             .is_some_and(|remaining| requested.coefficient <= remaining);
+    }
+    // Mixed decimal scales (for example 1 CPU minus 0.1 reserved)
+    // can also use exact checked integer arithmetic when alignment fits.
+    // Keep the digit path for extreme exponents and multiplication overflow.
+    let scale = limit
+        .exponent
+        .min(consumed.exponent)
+        .min(requested.exponent);
+    if let (Some(limit), Some(consumed), Some(requested)) = (
+        aligned_coefficient(limit, scale),
+        aligned_coefficient(consumed, scale),
+        aligned_coefficient(requested, scale),
+    ) {
+        return limit
+            .checked_sub(consumed)
+            .is_some_and(|left| left >= requested);
     }
     fits_digits(
         limit,
@@ -667,6 +691,42 @@ mod decimal_tests {
             consumed,
             Decimal::from_float(0.2).unwrap()
         ));
+    }
+
+    #[test]
+    fn mixed_scale_fast_path_matches_exact_digit_oracle() {
+        let cases: Vec<Decimal> = [0, 1, 3, 10, u64::MAX as u128, u128::MAX]
+            .into_iter()
+            .flat_map(|coefficient| {
+                [-324, -2, 0, 2, 308]
+                    .into_iter()
+                    .map(move |exponent| Decimal {
+                        coefficient,
+                        exponent,
+                    })
+            })
+            .collect();
+        for &limit in &cases {
+            for &consumed in &cases {
+                for &requested in &cases {
+                    if limit.exponent == consumed.exponent && limit.exponent == requested.exponent {
+                        continue;
+                    }
+                    assert_eq!(
+                        fits_sum(limit, consumed, requested),
+                        fits_digits(
+                            limit,
+                            consumed,
+                            requested.exponent,
+                            digits(requested.coefficient)
+                        ),
+                        "{limit:?} - {consumed:?} >= {requested:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(aligned_coefficient(Decimal::whole(1), -1), Some(10));
+        assert_eq!(aligned_coefficient(Decimal::whole(1), -324), None);
     }
 
     #[test]
