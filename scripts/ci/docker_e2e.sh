@@ -41,6 +41,10 @@ docker run --rm --network none --read-only --cap-drop ALL --user "$(id -u):$(id 
 # Preserve a dirty worktree to detect accidental application to the source.
 export MCP_LAB_PROJECTS_ROOT="$state/projects"
 workspace=a0000000-0000-4000-8000-000000000001
+# Discovery-only policy; these test values must not dispatch a Worker.
+export MCP_LAB_TEST_PROFILES_JSON='{"rust-test":{"worker_image":"local-rust","check":["/usr/bin/cargo","test"]},"mixed-test":{"worker_image":"local-mixed","check":["/usr/bin/test"]}}'
+export MCP_LAB_DEFAULT_TEST_PROFILE=rust-test
+export MCP_LAB_WORKSPACE_TEST_PROFILES_JSON="$(jq -nc --arg id "$workspace" '{($id):"mixed-test"}')"
 repo="$state/projects/batch"
 db="$state/registry/state.sqlite3"
 git init -q "$repo"
@@ -120,15 +124,20 @@ observer_request() {
 observer_request 1 '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"compose","version":"1"}}}' >/dev/null
 printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}' >&"$observer_in"
 request_id=1
-for tool in workspace_metadata_status workspace_migration_status workspace_unregister_preview; do
+for tool in workspace_metadata_status workspace_migration_status workspace_unregister_preview dev_test_profiles; do
     request_id=$((request_id + 1))
     request=$(jq -nc --argjson seq "$request_id" --arg name "$tool" --arg id "$workspace" '{jsonrpc:"2.0",id:$seq,method:"tools/call",params:{name:$name,arguments:{workspace_id:$id}}}')
     observer_request "$request_id" "$request" | jq -e --arg name "$tool" --arg id "$workspace" '
       .result.structuredContent |
       if $name == "workspace_metadata_status" then .workspace_id == $id and .beads.status == "missing" and .openspec.status == "missing"
       elif $name == "workspace_migration_status" then .workspace_id == $id and .status == "not migrated"
+      elif $name == "dev_test_profiles" then . == {"default_profile_id":"mixed-test","profiles":[{"id":"mixed-test","default":true},{"id":"rust-test","default":false}]}
       else .id == $id and .found and .path_available end' >/dev/null
 done
+request_id=$((request_id + 1))
+request=$(jq -nc --argjson seq "$request_id" '{jsonrpc:"2.0",id:$seq,method:"tools/call",params:{name:"dev_test_profiles",arguments:{}}}')
+observer_request "$request_id" "$request" | jq -e '
+  .result.structuredContent == {"default_profile_id":"rust-test","profiles":[{"id":"mixed-test","default":false},{"id":"rust-test","default":true}]}' >/dev/null
 exec {observer_in}>&-
 wait "$observer_pid"
 exec {observer_out}<&-

@@ -73,4 +73,11 @@ group and other writes. The operator selects this root at startup.
 - `workspace_migration_status` reads the existing receipt or reports a missing migration.
 - `workspace_unregister_preview` counts project references and active workflows. It cannot remove a registration.
 
-For inventory alone, keep `--live-read-only`. Neither mode enables writes.
+Both observer modes expose `dev_test_profiles`. It reads only the operator's
+approved profile policy from the environment, without opening the registry.
+Omit `workspace_id` (or use null) for the global default; a matching override
+key selects its workspace default. Unknown keys use the global default.
+The response contains only profile IDs and default flags, never images or commands.
+Missing or invalid policy fails closed.
+
+For inventory and profile discovery alone, keep `--live-read-only`. Neither mode enables writes.

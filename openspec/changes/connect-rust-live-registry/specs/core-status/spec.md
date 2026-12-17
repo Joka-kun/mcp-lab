@@ -2,7 +2,7 @@
 
 ### Requirement: Native live observation
 
-An explicitly selected Rust observer SHALL restrict its tools to lab_status, workspace_list and project_list. It SHALL read the existing registry under its maintenance barrier and query only Broker health. It SHALL NOT create, migrate or mutate state, accept paths from callers or dispatch to Python.
+An explicitly selected Rust observer SHALL restrict its tools to lab_status, workspace_list, project_list and dev_test_profiles. It SHALL read the existing registry under its maintenance barrier and query only Broker health. It SHALL NOT create, migrate or mutate state, accept paths from callers or dispatch to Python.
 
 #### Scenario: Active registry and Broker
 
@@ -23,6 +23,20 @@ An explicitly selected Rust observer SHALL restrict its tools to lab_status, wor
 
 - **WHEN** the caller attempts to select a profile, path or mutation
 - **THEN** the observer rejects that call before state access
+
+### Requirement: Operator-approved test profile discovery
+
+Both live observer modes SHALL expose `dev_test_profiles` from operator-approved environment policy only. The tool SHALL NOT read the registry or a fixture, accept caller-supplied policy, reveal worker images or command arguments, or dispatch a worker.
+
+#### Scenario: Operator default and override
+
+- **WHEN** a caller supplies no workspace ID, null, or a string override key
+- **THEN** the observer returns only validated profile IDs and the applicable default, using the global default for an unknown key
+
+#### Scenario: Invalid policy or request
+
+- **WHEN** operator policy is missing or invalid, or the request contains an invalid argument type or an undeclared argument
+- **THEN** the observer rejects the call without creating or changing state
 
 ### Requirement: Shared operator registry reads
 
@@ -48,7 +62,7 @@ or open a checkout. Ordinary fixtures SHALL remain confined under /tmp.
 - **THEN** reads fail without a partial result, provisioning, repair or fallback
 
 ### Requirement: Explicit workspace observer
-The operator MAY select a separate --live-workspace-read-only server. It SHALL retain the three inventory tools and additionally expose only workspace_metadata_status, workspace_migration_status and workspace_unregister_preview. The original observer SHALL retain its three-tool catalog.
+The operator MAY select a separate --live-workspace-read-only server. It SHALL retain the four base observation tools and additionally expose only workspace_metadata_status, workspace_migration_status and workspace_unregister_preview. The original observer SHALL retain its four-tool catalog.
 
 #### Scenario: Scoped reads
 - **WHEN** a caller supplies only a registered canonical workspace UUID
