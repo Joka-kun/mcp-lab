@@ -722,14 +722,13 @@ fn object_format(target: &Repo, source: &Repo) -> Result<String, Failure> {
     Ok(format.to_owned())
 }
 
-fn fetch_repo(
-    scratch: &Scratch,
-    repo: &Repo,
-    branch: &str,
-    namespace: &str,
+fn fetch_objects(
+    path: &Path,
+    destination: &Directory,
+    source: &Directory,
+    refspec: &str,
 ) -> Result<(), Failure> {
-    let mut command = scratch_command(&scratch.path, &scratch.gitdir, Some(&repo.gitdir))?;
-    let refspec = format!("{}:refs/remotes/{namespace}/{branch}", branch_ref(branch));
+    let mut command = scratch_command(path, destination, Some(source))?;
     command.args([
         "fetch",
         "-q",
@@ -739,11 +738,12 @@ fn fetch_repo(
         "--no-auto-maintenance",
         "--upload-pack=/usr/bin/git-upload-pack",
         "/mcp-source.git",
-        &refspec,
+        "--refmap=",
+        refspec,
     ]);
     let result = bounded(
         &mut command,
-        &[scratch.gitdir.fd(), repo.gitdir.fd()],
+        &[destination.fd(), source.fd()],
         GIT_TIMEOUT,
         GIT_OUTPUT,
     )
@@ -752,6 +752,16 @@ fn fetch_repo(
         return Err("scratch Git fetch failed".into());
     }
     Ok(())
+}
+
+fn fetch_repo(
+    scratch: &Scratch,
+    repo: &Repo,
+    branch: &str,
+    namespace: &str,
+) -> Result<(), Failure> {
+    let refspec = format!("{}:refs/remotes/{namespace}/{branch}", branch_ref(branch));
+    fetch_objects(&scratch.path, &scratch.gitdir, &repo.gitdir, &refspec)
 }
 
 fn fetch_pair(
@@ -1530,67 +1540,45 @@ fn resolve_conflict_paths(
     sha(&checked(&["write-tree"])?)
 }
 
-pub(super) fn project_git_merge_preview(
-    fixture: &Fixture<'_>,
+struct ComputedMerge {
+    tree: String,
+    merge_base: Option<String>,
+    conflicts: Vec<String>,
+    resolved: Vec<String>,
+    changed_files: Vec<String>,
+}
+
+fn compute_merge(
+    scratch: &Scratch,
+    target: &Repo,
+    source: &Repo,
     request: &MergePreviewRequest,
-) -> Result<Payload, Failure> {
-    fixture.require_writable()?;
-    if !matches!(request.strategy.as_str(), "refuse" | "target" | "source") {
-        return Err("conflict strategy must be refuse, target or source".into());
-    }
-    let destination = request
-        .destination
-        .as_deref()
-        .map(|d| d.trim_matches('/').to_owned());
-    if let Some(dest) = &destination
-        && (dest.is_empty()
-            || !dest
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-')))
-    {
-        return Err("destination must be a plain relative path".into());
-    }
-    let target = resolve_repo(fixture, &request.target_workspace_id)?;
-    let source = resolve_repo(fixture, &request.source_workspace_id)?;
-    if request.target_branch != "HEAD" {
-        branch_name(&request.target_branch, "target branch")?;
-    }
-    if request.source_branch != "HEAD" {
-        branch_name(&request.source_branch, "source branch")?;
-    }
-    let target_head = sha(&git_checked(
-        &target.root,
-        &target.gitdir,
-        &["rev-parse", &branch_ref(&request.target_branch)],
-    )?)?;
-    let source_head = sha(&git_checked(
-        &source.root,
-        &source.gitdir,
-        &["rev-parse", &branch_ref(&request.source_branch)],
-    )?)?;
-    let scratch = Scratch::new(fixture, &object_format(&target, &source)?)?;
+    heads: (&str, &str),
+    destination: Option<&str>,
+) -> Result<ComputedMerge, Failure> {
+    let (target_head, source_head) = heads;
     fetch_pair(
-        &scratch,
-        &target,
+        scratch,
+        target,
         &request.target_branch,
-        &source,
+        source,
         &request.source_branch,
     )?;
     let target_ref = format!("refs/remotes/target/{}", request.target_branch);
     let source_ref = format!("refs/remotes/source/{}", request.source_branch);
-    for (reference, expected) in [(&target_ref, &target_head), (&source_ref, &source_head)] {
+    for (reference, expected) in [(&target_ref, target_head), (&source_ref, source_head)] {
         let fetched = sha(&scratch_checked(
             &scratch.path,
             &scratch.gitdir,
             &["rev-parse", reference],
         )?)?;
-        if fetched != *expected {
+        if fetched != expected {
             return Err("fetched Git refs changed during merge preparation".into());
         }
     }
-    let merge_base = merge_base(&scratch, &target_ref, &source_ref)?;
+    let merge_base = merge_base(scratch, &target_ref, &source_ref)?;
     let mut merge_ref = source_ref.clone();
-    if let Some(dest) = &destination {
+    if let Some(dest) = destination {
         scratch_checked(
             &scratch.path,
             &scratch.gitdir,
@@ -1605,10 +1593,14 @@ pub(super) fn project_git_merge_preview(
             &scratch.path,
             &scratch.gitdir,
             &[
+                "-c",
+                "user.name=MCP Lab",
+                "-c",
+                "user.email=mcp-lab@localhost",
                 "commit-tree",
                 tree.trim(),
                 "-p",
-                &source_head,
+                source_head,
                 "-m",
                 format!("MCP Lab: place {} under {dest}", request.source_branch).as_str(),
             ],
@@ -1649,11 +1641,74 @@ pub(super) fn project_git_merge_preview(
     if changed.returncode != 0 || (!changed.stdout.is_empty() && !changed.stdout.ends_with('\0')) {
         return Err("Git merge diff failed or returned incomplete output".into());
     }
-    let changed_files: Vec<&str> = changed
+    let changed_files: Vec<String> = changed
         .stdout
         .split_terminator('\0')
         .take(MAX_PATHS)
+        .map(str::to_owned)
         .collect();
+    Ok(ComputedMerge {
+        tree,
+        merge_base,
+        conflicts,
+        resolved,
+        changed_files,
+    })
+}
+
+pub(super) fn project_git_merge_preview(
+    fixture: &Fixture<'_>,
+    request: &MergePreviewRequest,
+) -> Result<Payload, Failure> {
+    fixture.require_writable()?;
+    if !matches!(request.strategy.as_str(), "refuse" | "target" | "source") {
+        return Err("conflict strategy must be refuse, target or source".into());
+    }
+    let destination = request
+        .destination
+        .as_deref()
+        .map(|d| d.trim_matches('/').to_owned());
+    if let Some(dest) = &destination
+        && (dest.is_empty()
+            || !dest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-')))
+    {
+        return Err("destination must be a plain relative path".into());
+    }
+    let target = resolve_repo(fixture, &request.target_workspace_id)?;
+    let source = resolve_repo(fixture, &request.source_workspace_id)?;
+    if request.target_branch != "HEAD" {
+        branch_name(&request.target_branch, "target branch")?;
+    }
+    if request.source_branch != "HEAD" {
+        branch_name(&request.source_branch, "source branch")?;
+    }
+    let target_head = sha(&git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", &branch_ref(&request.target_branch)],
+    )?)?;
+    let source_head = sha(&git_checked(
+        &source.root,
+        &source.gitdir,
+        &["rev-parse", &branch_ref(&request.source_branch)],
+    )?)?;
+    let scratch = Scratch::new(fixture, &object_format(&target, &source)?)?;
+    let ComputedMerge {
+        tree,
+        merge_base,
+        conflicts,
+        resolved,
+        changed_files,
+    } = compute_merge(
+        &scratch,
+        &target,
+        &source,
+        request,
+        (&target_head, &source_head),
+        destination.as_deref(),
+    )?;
     let plan_id = Uuid::new_v4().simple().to_string();
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1828,8 +1883,40 @@ pub(super) fn project_git_merge_apply(
         return Err("merge source branch changed since preview; create a new preview".into());
     }
 
-    let commit = sha(&git_write_checked(
-        &target.gitdir,
+    let request = MergePreviewRequest {
+        target_workspace_id: target.id.clone(),
+        source_workspace_id: source.id.clone(),
+        target_branch: target_branch.to_owned(),
+        source_branch: source_branch.to_owned(),
+        destination: plan
+            .get("destination")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+        strategy: plan
+            .get("strategy")
+            .and_then(|v| v.as_str())
+            .ok_or("malformed plan")?
+            .to_owned(),
+        branch: Some(branch.clone()),
+    };
+    if !matches!(request.strategy.as_str(), "refuse" | "target" | "source") {
+        return Err("invalid merge strategy in plan".into());
+    }
+    let scratch = Scratch::new(fixture, &object_format(&target, &source)?)?;
+    let computed = compute_merge(
+        &scratch,
+        &target,
+        &source,
+        &request,
+        (&target_head, &source_head),
+        request.destination.as_deref(),
+    )?;
+    if computed.tree != tree || !computed.conflicts.is_empty() {
+        return Err("merge result changed since preview; create a new preview".into());
+    }
+    let commit = sha(&scratch_checked(
+        &scratch.path,
+        &scratch.gitdir,
         &[
             "-c",
             "user.name=MCP Lab",
@@ -1843,6 +1930,9 @@ pub(super) fn project_git_merge_apply(
             "MCP Lab: merge",
         ],
     )?)?;
+    // Import the exact commit and its reachable objects, not a branch or
+    // FETCH_HEAD. The only visible ref is published by the CAS below.
+    fetch_objects(Path::new("/tmp"), &target.gitdir, &scratch.gitdir, &commit)?;
     // The all-zero old value makes creation conditional on the result ref
     // still being absent. A concurrent publisher can never be overwritten.
     let absent = "0".repeat(target_head.len());
@@ -3202,6 +3292,136 @@ mod tests {
             let before = fs::read_dir(&root)?.count();
             assert!(Scratch::new(&fixture, "invalid-format").is_err());
             assert_eq!(fs::read_dir(&root)?.count(), before);
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    #[ignore = "requires working bubblewrap user namespaces and the fixture Git runtime"]
+    fn merge_transfers_new_objects_without_publishing_refs() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open_disposable(&root, false)?;
+            for format in ["sha1", "sha256"] {
+                let target = Scratch::new(&fixture, format)?;
+                let source = Scratch::new(&fixture, format)?;
+                let commit = |repo: &Scratch, message: &str| {
+                    scratch_checked(
+                        &repo.path,
+                        &repo.gitdir,
+                        &[
+                            "-c",
+                            "user.name=Fixture",
+                            "-c",
+                            "user.email=fixture@example.invalid",
+                            "commit",
+                            "-q",
+                            "--allow-empty",
+                            "-m",
+                            message,
+                        ],
+                    )
+                };
+                commit(&target, "target")?;
+                fs::write(source.path.join(".git/test-blob"), b"new source content")?;
+                let blob = sha(&scratch_checked(
+                    &source.path,
+                    &source.gitdir,
+                    &["hash-object", "-w", ".git/test-blob"],
+                )?)?;
+                scratch_checked(
+                    &source.path,
+                    &source.gitdir,
+                    &[
+                        "update-index",
+                        "--add",
+                        "--cacheinfo",
+                        &format!("100644,{blob},new.txt"),
+                    ],
+                )?;
+                commit(&source, "source")?;
+                let head = |repo: &Scratch| {
+                    sha(&scratch_checked(
+                        &repo.path,
+                        &repo.gitdir,
+                        &["rev-parse", "HEAD"],
+                    )?)
+                };
+                let target_head = head(&target)?;
+                let source_head = head(&source)?;
+                let as_repo = |repo: &Scratch| -> Result<Repo, Failure> {
+                    Ok(Repo {
+                        id: String::new(),
+                        root: repo.path.clone(),
+                        gitdir: Directory::from_fd(repo.gitdir.fd().try_clone_to_owned()?),
+                    })
+                };
+                let target_repo = as_repo(&target)?;
+                let source_repo = as_repo(&source)?;
+                let request = MergePreviewRequest {
+                    target_workspace_id: String::new(),
+                    source_workspace_id: String::new(),
+                    target_branch: "HEAD".into(),
+                    source_branch: "HEAD".into(),
+                    destination: None,
+                    strategy: "refuse".into(),
+                    branch: None,
+                };
+                let scratch = Scratch::new(&fixture, format)?;
+                let computed = compute_merge(
+                    &scratch,
+                    &target_repo,
+                    &source_repo,
+                    &request,
+                    (&target_head, &source_head),
+                    None,
+                )?;
+                assert!(computed.conflicts.is_empty());
+                assert_eq!(computed.changed_files, ["new.txt"]);
+                assert!(
+                    scratch_checked(
+                        &target.path,
+                        &target.gitdir,
+                        &["cat-file", "-e", &computed.tree]
+                    )
+                    .is_err()
+                );
+                let refs = scratch_checked(&target.path, &target.gitdir, &["show-ref"])?;
+                let commit = sha(&scratch_checked(
+                    &scratch.path,
+                    &scratch.gitdir,
+                    &[
+                        "-c",
+                        "user.name=MCP Lab",
+                        "-c",
+                        "user.email=mcp-lab@localhost",
+                        "commit-tree",
+                        &computed.tree,
+                        "-p",
+                        &target_head,
+                        "-m",
+                        "MCP Lab: merge",
+                    ],
+                )?)?;
+                fetch_objects(Path::new("/tmp"), &target.gitdir, &scratch.gitdir, &commit)?;
+                assert_eq!(
+                    scratch_checked(&target.path, &target.gitdir, &["show-ref"])?,
+                    refs
+                );
+                assert!(!target.path.join(".git/FETCH_HEAD").exists());
+                assert_eq!(
+                    scratch_checked(
+                        &target.path,
+                        &target.gitdir,
+                        &["show", &format!("{commit}:new.txt")]
+                    )?,
+                    "new source content"
+                );
+                assert_eq!(head(&target)?, target_head);
+                assert_eq!(head(&source)?, source_head);
+            }
             Ok(())
         })();
         let _ = fs::remove_dir_all(&root);
