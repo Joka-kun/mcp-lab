@@ -14,6 +14,8 @@
 
 ### Текущая проверка
 
+**Rust Git inspect status · `6eca0f1f` / `12a1eef6`:** project_git_inspect проверяет returncode status, не выдаёт dirty=false при ошибке Git; использует один registered_git и закреплённые worktree/gitdir, без повторного открытия. RED на `94b9afc7` с удалённым nonempty HEAD tree: status exit 128/empty stdout, Python отказ, Rust false-clean; GREEN на кандидате и опубликованном exact commit. На `12a1eef6`: 231 Core PASS / 11 ignored, 56 Worker PASS / 1 ignored, release build PASS, 3/3 real Git differential tests PASS (missing tree, non-UTF-8, dirty/clean/detached all profiles). Clippy/diff/rustfmt changed file PASS на кандидате. Atomic ref CAS rejected concurrent HEAD; опубликованы два CAS-коммита, проверены полные blobs. 3 PR workspace Beads read_only/Dolt missing; production не изменён. Full CI/parity, performance measurement и durable workflow остаются открытыми.
+
 **Rust Beads · `b345059`:** повторное использование ASCII-буфера поиска, ранний пропуск невозможных совпадений, сохранение контекстного Unicode lowercase и тест эквивалентности. Mini-PC, base `e32bf17` + exact tested blob: release synthetic 4096 задач, 9 чередующихся серий ×30 поисков: absent ASCII 0.239079→0.185621 ms (1.288×), absent Cyrillic on ASCII 0.231199→0.054117 ms (4.272×), first 10 matches 0.007242→0.006852 ms (1.057×). In-memory fixture, без I/O; RSS/production throughput не измерены. 229 Core PASS / 11 ignored, 56 Worker PASS / 1 ignored, Clippy Core -D warnings и diff check PASS. Временный benchmark-код не опубликован; новых зависимостей/файлов нет; production не изменён.
 
 
