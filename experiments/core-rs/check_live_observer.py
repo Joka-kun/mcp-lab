@@ -56,6 +56,10 @@ class LiveReadOnly(unittest.TestCase):
     def test_inventory_and_health(self):
         with observer() as (session, root, endpoint), socket.socket(socket.AF_UNIX) as server:
             self.assertEqual(set(session.list_tools()), {"lab_status", "workspace_list", "project_list"})
+            database = root / "state.sqlite3"
+            before = database.read_bytes()
+            with sqlite3.connect(database) as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
             server.bind(str(endpoint))
             endpoint.chmod(0o600)
             server.listen()
@@ -82,6 +86,9 @@ class LiveReadOnly(unittest.TestCase):
             self.assertEqual(status["registered_workspace_count"], 3)
             self.assertEqual(len(invoke(session, "project_list")["result"]), 3)
             self.assertEqual(len(invoke(session, "workspace_list")["result"]), 3)
+            with sqlite3.connect(database) as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+            self.assertEqual(database.read_bytes(), before, "live observer changed the registry")
             with sqlite3.connect(root / "state.sqlite3") as db:
                 db.execute("UPDATE workspaces SET name='updated' WHERE name='alpha'")
             self.assertIn("updated", [r["name"] for r in invoke(session, "workspace_list")["result"]])
@@ -135,7 +142,9 @@ class LiveReadOnly(unittest.TestCase):
         with observer() as (session, root, endpoint):
             db = root / "state.sqlite3"
             with sqlite3.connect(db) as conn:
-                conn.execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
+                conn.execute(f"PRAGMA user_version={SCHEMA_VERSION - 1}")
+            self.assertEqual(invoke(session, "lab_status")["state_status"], "unavailable")
+            conn.execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
             self.assertEqual(invoke(session, "lab_status")["state_status"], "unavailable")
             conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             conn.execute("PRAGMA journal_mode=WAL")
