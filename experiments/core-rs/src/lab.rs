@@ -289,8 +289,9 @@ fn open_regular(dir: &impl rustix::fd::AsFd, name: &str) -> Result<File, Failure
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )?);
-    if !file.metadata()?.is_file() {
-        return Err(LabError("backup entry is not a regular file").into());
+    let info = file.metadata()?;
+    if !info.is_file() || info.nlink() != 1 || info.uid() != rustix::process::getuid().as_raw() {
+        return Err(LabError("backup entry is not an owned single-link regular file").into());
     }
     Ok(file)
 }
@@ -759,6 +760,36 @@ mod bounded_io_tests {
                 .collect();
             assert_eq!(hash_reader(bytes.as_slice()).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn backup_copy_rejects_external_hardlink_before_writing() -> Result<(), Failure> {
+        let path = std::env::temp_dir().join(format!("mcp-lab-backup-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&path)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&path);
+        let src = path.join("src");
+        let dst = path.join("dst");
+        std::fs::create_dir(&src)?;
+        std::fs::create_dir(&dst)?;
+        std::fs::write(path.join("outside"), b"outside")?;
+        std::fs::hard_link(path.join("outside"), src.join("payload"))?;
+        std::fs::write(dst.join("payload"), b"keep")?;
+        let src_fd = rustix::fs::open(&src, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        let dst_fd = rustix::fs::open(&dst, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        assert!(copy_tree(&src_fd, &dst_fd, "").is_err());
+        assert_eq!(std::fs::read(dst.join("payload"))?, b"keep");
+        assert_eq!(std::fs::read(path.join("outside"))?, b"outside");
+        std::fs::remove_file(src.join("payload"))?;
+        std::fs::write(src.join("payload"), b"owned")?;
+        copy_tree(&src_fd, &dst_fd, "")?;
+        assert_eq!(std::fs::read(dst.join("payload"))?, b"owned");
+        Ok(())
     }
 
     #[test]
