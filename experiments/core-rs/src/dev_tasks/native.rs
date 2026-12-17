@@ -183,14 +183,22 @@ impl<'a> Client<'a> {
         if output.returncode != 0 {
             return Err("Beads read failed".into());
         }
-        let rows: Vec<Value> = serde_json::from_str(&output.stdout)?;
-        for row in &rows {
-            if !row["id"].as_str().is_some_and(task_id_valid) {
-                return Err("invalid task id".into());
-            }
-        }
-        Ok(rows)
+        decode_native_rows(&output.stdout)
     }
+}
+
+fn decode_native_rows(stdout: &str) -> Result<Vec<Value>, Failure> {
+    let Value::Array(rows) =
+        crate::parse_unique_json(stdout.as_bytes()).map_err(|_| "invalid native Beads JSON")?
+    else {
+        return Err("invalid native Beads task list".into());
+    };
+    for row in &rows {
+        if !row["id"].as_str().is_some_and(task_id_valid) {
+            return Err("invalid task id".into());
+        }
+    }
+    Ok(rows)
 }
 
 fn fields(row: &Value, keys: &[&str]) -> Value {
@@ -649,7 +657,12 @@ fn dependencies(client: &Client<'_>, task: &str) -> Result<Vec<(String, String)>
     if output.returncode != 0 {
         return Err("native dependency listing failed".into());
     }
-    let data: Value = serde_json::from_str(&output.stdout)?;
+    decode_native_dependencies(&output.stdout, task)
+}
+
+fn decode_native_dependencies(stdout: &str, task: &str) -> Result<Vec<(String, String)>, Failure> {
+    let data =
+        crate::parse_unique_json(stdout.as_bytes()).map_err(|_| "invalid native Beads JSON")?;
     let rows = data
         .get("dependencies")
         .or_else(|| data.get("items"))
@@ -736,6 +749,37 @@ mod tests {
         search_count, select_search_page,
     };
     use serde_json::{Value, json};
+
+    #[test]
+    fn native_receipts_reject_ambiguous_json_without_echoing_content() -> Result<(), Failure> {
+        let marker = "private-native-receipt";
+        let rows = decode_native_rows(r#"[{"id":"task-a","title":"valid"}]"#)?;
+        assert_eq!(rows[0]["id"], "task-a");
+        for raw in [
+            format!(r#"[{{"id":"{marker}","id":"task-a"}}]"#),
+            format!(r#"[{{"id":"task-a","metadata":{{"secret":"{marker}","secret":"other"}}}}]"#),
+            r#"[{"id":"task-a","\u0069d":"task-b"}]"#.to_owned(),
+            r#"{"id":"task-a"}"#.to_owned(),
+            r#"[{"id":"bad id"}]"#.to_owned(),
+        ] {
+            let error = decode_native_rows(&raw).unwrap_err();
+            assert!(!error.to_string().contains(marker));
+        }
+        let edges = decode_native_dependencies(
+            r#"{"dependencies":[{"issue_id":"task-a","depends_on_id":"task-b","type":"blocks"}]}"#,
+            "task-a",
+        )?;
+        assert_eq!(edges, vec![("task-b".to_owned(), "blocks".to_owned())]);
+        for raw in [
+            r#"[{"id":"task-b","id":"task-c","dependency_type":"blocks"}]"#,
+            r#"[{"depends_on_id":"task-b","type":"blocks","type":"related"}]"#,
+            r#"{"items":[],"items":[{"id":"task-b","dependency_type":"blocks"}]}"#,
+            r#"[{"issue_id":"other","depends_on_id":"task-b","type":"blocks"}]"#,
+        ] {
+            assert!(decode_native_dependencies(raw, "task-a").is_err(), "{raw}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn preview_borrows_unicode_prefix_and_preserves_full_length() {
