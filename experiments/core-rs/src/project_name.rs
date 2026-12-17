@@ -64,10 +64,20 @@ pub(super) fn python_word(c: char) -> bool {
 }
 
 const MAX_NAME_CHARS: usize = 80;
+// Canonical decomposition of any scalar in the pinned Unicode table has
+// at most four scalars (verified below). NFC preserves NFD length; each
+// input scalar contributes at least one. Unassigned scalars are preserved.
+const MAX_NAME_INPUT_CHARS: usize = MAX_NAME_CHARS * 4;
 
-// Bound the normalized output, not the pre-normalized scalar count: an
-// accepted name may contain decomposed sequences that NFC composes.
 fn bounded_nfc(value: &str) -> Option<Cow<'_, str>> {
+    // Limit the normalization iterator's internal combining-mark buffer,
+    // not just its output. The byte fast path rejects huge invalid names.
+    if value.len() > MAX_NAME_INPUT_CHARS * 4
+        || (value.len() > MAX_NAME_INPUT_CHARS
+            && value.chars().take(MAX_NAME_INPUT_CHARS + 1).count() > MAX_NAME_INPUT_CHARS)
+    {
+        return None;
+    }
     if value.is_ascii() {
         return (value.len() <= MAX_NAME_CHARS).then_some(Cow::Borrowed(value));
     }
@@ -244,6 +254,24 @@ mod tests {
             name(&format!("\0{}", "a".repeat(80))).unwrap_err().0,
             "workspace name must contain 1-80 characters"
         );
+    }
+
+    #[test]
+    fn canonical_decomposition_bound_covers_all_unicode_scalars() {
+        let mut maximum = 0;
+        for scalar in (0..=0x10ffff).filter_map(char::from_u32) {
+            let mut count = 0;
+            unicode_normalization::char::decompose_canonical(scalar, |_| count += 1);
+            maximum = maximum.max(count);
+            assert!((1..=4).contains(&count), "{scalar:?}");
+        }
+        assert_eq!(maximum, 4);
+        // Four decomposed scalars can still compose into one valid name scalar.
+        let greek = "\u{03b1}\u{0313}\u{0300}\u{0345}".repeat(80);
+        assert_eq!(greek.chars().count(), MAX_NAME_INPUT_CHARS);
+        assert_eq!(bounded_nfc(&greek).unwrap().chars().count(), MAX_NAME_CHARS);
+        assert!(bounded_nfc(&format!("{greek}a")).is_none());
+        assert!(bounded_nfc(&"\u{0301}".repeat(1_048_576)).is_none());
     }
 
     #[test]
