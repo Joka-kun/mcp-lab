@@ -79,19 +79,82 @@ fn task_id_valid(value: &str) -> bool {
 }
 
 fn bounded_text(value: &str, label: &str, maximum: usize) -> Result<String, Failure> {
+    // At most four UTF-8 bytes per scalar. Reject oversized input before
+    // trimming or scanning for controls, preserving length-error precedence.
+    if value.len() > maximum.saturating_mul(4)
+        || (value.len() > maximum && value.chars().nth(maximum).is_some())
+    {
+        return Err(err(format!("{label} must contain 1-{maximum} characters")));
+    }
     let trimmed = value.trim();
-    if trimmed.is_empty() || value.chars().count() > maximum {
+    if trimmed.is_empty() {
         return Err(err(format!("{label} must contain 1-{maximum} characters")));
     }
     if value
-        .chars()
-        .any(|c| c == '\0' || (c < ' ' && !matches!(c, '\n' | '\r' | '\t')))
+        .bytes()
+        .any(|b| b < b' ' && !matches!(b, b'\n' | b'\r' | b'\t'))
     {
         return Err(err(format!(
             "{label} contains unsupported control characters"
         )));
     }
     Ok(trimmed.to_owned())
+}
+
+#[test]
+fn bounded_text_matches_old_validation() {
+    fn reference(value: &str, label: &str, maximum: usize) -> Result<String, Failure> {
+        let trimmed = value.trim();
+        if trimmed.is_empty() || value.chars().count() > maximum {
+            return Err(err(format!("{label} must contain 1-{maximum} characters")));
+        }
+        if value
+            .chars()
+            .any(|c| c == '\0' || (c < ' ' && !matches!(c, '\n' | '\r' | '\t')))
+        {
+            return Err(err(format!(
+                "{label} contains unsupported control characters"
+            )));
+        }
+        Ok(trimmed.to_owned())
+    }
+    for maximum in [0, 1, 4, 80, 256, 20_000] {
+        for scalar in [
+            "a", "é", "界", "🙂", "\t", "\0", "\u{1f}", "\u{85}", "\u{2003}", "\u{7f}",
+        ] {
+            for length in [0, 1, maximum, maximum + 1] {
+                let input = scalar.repeat(length);
+                assert_eq!(
+                    bounded_text(&input, "title", maximum).map_err(|e| e.to_string()),
+                    reference(&input, "title", maximum).map_err(|e| e.to_string()),
+                    "{scalar:?}, {length}, {maximum}"
+                );
+            }
+        }
+        for input in [
+            " a ",
+            "\0abc",
+            "é🙂\n ",
+            " \u{2003} ",
+            "\u{1f}a",
+            "a\r\n\tb",
+        ] {
+            assert_eq!(
+                bounded_text(input, "description", maximum).map_err(|e| e.to_string()),
+                reference(input, "description", maximum).map_err(|e| e.to_string())
+            );
+        }
+    }
+    for input in [
+        " ".repeat(1_048_576),
+        "🙂".repeat(262_144),
+        format!("\0{}", "a".repeat(1_048_576)),
+    ] {
+        assert_eq!(
+            bounded_text(&input, "title", 256).unwrap_err().to_string(),
+            "title must contain 1-256 characters"
+        );
+    }
 }
 
 fn digest(value: &str) -> String {
