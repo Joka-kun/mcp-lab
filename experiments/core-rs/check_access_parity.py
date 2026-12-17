@@ -301,6 +301,79 @@ class AccessParity(unittest.TestCase):
                     self.assertEqual(snapshot(root), before, f"{name} changed a read-only fixture")
 
 
+    def test_direct_filesystem_writes_require_writable_fixture(self):
+        if not RUST.is_file():
+            raise AssertionError("release Rust binary must be built before the access oracle")
+        workspace_a = "00000000-0000-4000-8000-000000000001"
+        workspace_b = "00000000-0000-4000-8000-000000000002"
+        with tempfile.TemporaryDirectory(prefix="mcp-lab-readonly-fs-", dir="/tmp") as temporary:
+            root = Path(temporary)
+            (root / "catalog").mkdir(mode=0o700)
+            env = {
+                "HOME": str(root),
+                "PATH": os.defpath,
+                "MCP_LAB_SPIKE_DIR": str(root),
+                "PYTHONDONTWRITEBYTECODE": "1",
+            }
+            calls = {
+                "project_import": {
+                    "name": "probe",
+                    "source": str(root / "missing.git"),
+                    "destination": "probe",
+                    "confirmed": True,
+                },
+                "project_move": {
+                    "workspace_id": workspace_a,
+                    "destination": "moved",
+                    "confirmed": True,
+                },
+                "project_git_merge_preview": {
+                    "target_workspace_id": workspace_a,
+                    "source_workspace_id": workspace_b,
+                },
+                "project_git_merge_apply": {
+                    "plan_id": "0" * 32,
+                    "confirmed": True,
+                },
+                "workspace_store_migrate": {
+                    "workspace_id": workspace_a,
+                    "preview_sha256": "0" * 64,
+                    "confirmed": True,
+                },
+                "workspace_migration_rollback": {
+                    "workspace_id": workspace_a,
+                    "confirmed": True,
+                },
+            }
+            with stdio(
+                [str(RUST), "server", "run"],
+                env,
+                10,
+                cwd=root,
+                stderr=subprocess.DEVNULL,
+            ) as (session, _started):
+                session.initialize("mcp-lab-readonly-filesystem-guard")
+                session.send("notifications/initialized", {})
+                tools = session.list_tools()
+                self.assertTrue(set(calls) <= tools.keys())
+                before = fixture_snapshot(root)
+                for name, arguments in calls.items():
+                    reply = session.rpc("tools/call", {"name": name, "arguments": arguments})
+                    result = reply.get("result")
+                    self.assertIsInstance(result, dict, (name, reply))
+                    self.assertIs(result.get("isError"), True, (name, reply))
+                    blocks = result.get("content") or []
+                    self.assertTrue(
+                        blocks
+                        and blocks[0].get("text")
+                        == f"Error executing tool {name}: writable fixture was not explicitly selected",
+                        (name, reply),
+                    )
+                    self.assertEqual(
+                        fixture_snapshot(root), before,
+                        f"{name} changed a read-only fixture",
+                    )
+
     def test_all_restricted_write_invocations_match_python_and_rust(self):
         if not RUST.is_file():
             raise AssertionError("release Rust binary must be built before the access oracle")
