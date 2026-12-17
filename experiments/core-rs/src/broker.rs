@@ -646,7 +646,7 @@ struct Totals {
     pids: u64,
 }
 
-fn read_frame(stream: &mut UnixStream) -> Result<Vec<u8>, Failure> {
+fn read_frame(stream: &mut impl Read) -> Result<Vec<u8>, Failure> {
     let mut frame = Vec::with_capacity(256);
     let mut chunk = [0_u8; 8192];
     loop {
@@ -657,20 +657,28 @@ fn read_frame(stream: &mut UnixStream) -> Result<Vec<u8>, Failure> {
                 "connection closed before a complete frame",
             ));
         }
-        if let Some(newline) = chunk[..read].iter().position(|b| *b == b'\n') {
-            frame.extend_from_slice(&chunk[..newline]);
-            return Ok(frame);
-        }
-        frame.extend_from_slice(&chunk[..read]);
-        if frame.len() > MAX_LINE {
+        let newline = chunk[..read].iter().position(|b| *b == b'\n');
+        let count = newline.unwrap_or(read);
+        if count > MAX_LINE - frame.len() {
             return Err(broker_error("protocol", "frame exceeds the size limit"));
+        }
+        frame.extend_from_slice(&chunk[..count]);
+        if newline.is_some() {
+            return Ok(frame);
         }
     }
 }
 
+#[cfg(target_os = "linux")]
+fn peer_uid(stream: &UnixStream) -> Option<u32> {
+    rustix::net::sockopt::socket_peercred(stream)
+        .ok()
+        .map(|credentials| credentials.uid.as_raw())
+}
+
+#[cfg(not(target_os = "linux"))]
 fn peer_uid(_stream: &UnixStream) -> Option<u32> {
-    // SO_PEERCRED is not exposed by rustix 1.1 without a dedicated feature;
-    // peer authorization is enforced only when an operator allowlist is set.
+    // An unsupported credential mechanism must never authorize an allowlisted peer.
     None
 }
 
@@ -1064,6 +1072,45 @@ mod tests {
         assert_eq!(response["ok"], json!(true));
         assert_eq!(response["result"]["status"], json!("ok"));
         drop(stream);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn socket_peer_uid_is_kernel_authenticated() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let uid = rustix::process::geteuid().as_raw();
+        assert_eq!(peer_uid(&server), Some(uid));
+        assert_eq!(peer_uid(&client), Some(uid));
+        let mut broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, 8 << 30, 256, 0);
+        broker.config.allowed_peer_uids = vec![uid];
+        let request = json!({"operation":"health", "peer_uid": uid.wrapping_add(1)});
+        assert_eq!(broker.handle(&request, peer_uid(&server))["ok"], true);
+        let recorded: u32 = broker
+            .store
+            .lock()
+            .unwrap()
+            .query_row("SELECT peer_uid FROM broker_audit", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(recorded, uid);
+        broker.config.allowed_peer_uids = vec![uid.wrapping_add(1)];
+        assert_eq!(broker.handle(&request, peer_uid(&server))["ok"], false);
+        assert_eq!(broker.handle(&request, None)["ok"], false);
+    }
+
+    #[test]
+    fn frame_limit_includes_bytes_before_newline() {
+        for (len, accepted) in [(MAX_LINE, true), (MAX_LINE + 1, false)] {
+            // Place the newline in the same read as the excess byte, not a later chunk.
+            let mut data = vec![b'x'; len];
+            data.push(b'\n');
+            let mut input = std::io::Cursor::new(data);
+            let result = read_frame(&mut input);
+            if accepted {
+                assert_eq!(result.unwrap().len(), len);
+            } else {
+                assert!(result.unwrap_err().to_string().contains("size limit"));
+            }
+        }
     }
 
     #[test]
