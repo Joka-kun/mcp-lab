@@ -1,5 +1,25 @@
 # MCP Lab roadmap
 
+## Стратегическая цель · Rust-only runtime
+
+**Единственный интеграционный PR: #281.** Не открывать параллельные PR для Core, Broker, Worker, Docker или отдельных оптимизаций. Полезные изменения сначала переносить в этот PR; остальные PR закрывать как superseded после проверки их содержимого.
+
+Текущее состояние подтверждено исходниками: production Core/Broker/CLI и Docker build остаются Python/uv; Rust Core в `experiments/core-rs` пока экспериментальный, release gate сообщает 27/89 реализованных инструментов и `release_ready=false`; Rust Worker — отдельный in-memory прототип, не подключённый к Broker; отдельного Rust Broker runtime пока нет.
+
+### Этапы перехода
+
+- [ ] P0 безопасность: независимая permission oracle, write capability, path/symlink confinement, атомарные receipts, транзакционные Git/registry операции и fault-injection.
+- [ ] Реальный Rust-паритет всех 89 MCP-инструментов, трёх профилей, prompts/resources и всех побочных эффектов; удалить заглушки и fixture JSON как замену Beads.
+- [ ] Native Beads task/lease lifecycle и полноценный dev workflow.
+- [ ] Rust Broker + интегрированный Rust Worker: admission, Docker lifecycle, cancellation, audit и recovery.
+- [ ] Rust CLI, installer, updater и диагностика; затем Rust-only Docker/Compose/CI/Tunnel.
+- [ ] Проверяемая миграция состояния, единственный writer, backup/restore/rollback.
+- [ ] Парные p50/p95/p99, throughput, CPU, RSS, startup и concurrency benchmarks на одинаковом workload.
+- [ ] Удалить Python/uv из production и финальной сборки; временный Python oracle удалить после переноса differential tests.
+
+**Cutover запрещён**, пока release gate не подтвердит 89/89 реальных операций, полную permission/side-effect matrix, stdio/HTTP/Tunnel/Broker/Docker E2E, migration/restore/rollback, отсутствие Python runtime и успешные CI/security/performance проверки на одном точном HEAD.
+
+
 Updated 2026-12-17 · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md)
 
 ## Current milestone · 0.3.0
