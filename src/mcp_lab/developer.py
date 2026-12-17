@@ -24,6 +24,7 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -362,38 +363,47 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
     return default_id, profiles
 
 
-_WS_PROFILE_CACHE: dict[tuple[str, str | None, str | None], str | None] = {}
-
-
-def _workspace_profile_default(workspace_id: str | None, default_id: str | None,
-                               profiles: dict[str, dict[str, Any]]) -> str | None:
-    """Optional operator-owned workspace defaults; never infer commands from a repo."""
-    raw = os.environ.get("MCP_LAB_WORKSPACE_TEST_PROFILES_JSON", "")
-    if not raw:
-        return default_id
-    if len(raw) > 32768:
-        raise ValueError("workspace test profile map exceeds its configuration limit")
-    key = (raw, workspace_id, default_id)
-    if key in _WS_PROFILE_CACHE:
-        return _WS_PROFILE_CACHE[key]
+@lru_cache(maxsize=64)
+def _workspace_profile_default_cached(
+    raw: str,
+    workspace_id: str | None,
+    default_id: str | None,
+    allowed_profiles: frozenset[str],
+) -> str | None:
     try:
         values = json.loads(raw)
     except ValueError as exc:
         raise ValueError("workspace test profile map must be valid JSON") from exc
     if not isinstance(values, dict):
         raise ValueError("workspace test profile map must be an object")
-    for key, selected in values.items():
+    for workspace_key, selected in values.items():
         try:
-            canonical = str(uuid.UUID(key))
+            canonical = str(uuid.UUID(workspace_key))
         except (ValueError, AttributeError, TypeError) as exc:
             raise ValueError("workspace test profile map requires canonical workspace IDs") from exc
-        if key != canonical or not isinstance(selected, str) or selected not in profiles:
+        if (
+            workspace_key != canonical
+            or not isinstance(selected, str)
+            or selected not in allowed_profiles
+        ):
             raise ValueError("workspace test profile map must name approved profiles by canonical workspace ID")
-    result = values.get(workspace_id, default_id)
-    if len(_WS_PROFILE_CACHE) > 64:
-        _WS_PROFILE_CACHE.clear()
-    _WS_PROFILE_CACHE[key] = result
-    return result
+    return values.get(workspace_id, default_id)
+
+
+def _workspace_profile_default(
+    workspace_id: str | None,
+    default_id: str | None,
+    profiles: dict[str, dict[str, Any]],
+) -> str | None:
+    """Optional operator-owned workspace defaults; never infer commands from a repo."""
+    raw = os.environ.get("MCP_LAB_WORKSPACE_TEST_PROFILES_JSON", "")
+    if not raw:
+        return default_id
+    if len(raw) > 32768:
+        raise ValueError("workspace test profile map exceeds its configuration limit")
+    return _workspace_profile_default_cached(
+        raw, workspace_id, default_id, frozenset(profiles)
+    )
 
 
 def list_test_profiles(workspace_id: str | None = None) -> dict[str, Any]:
