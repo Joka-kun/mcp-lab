@@ -1,5 +1,13 @@
-[... output truncated ...]
-,
+//! The one filesystem boundary for disposable operator-selected fixtures.
+use std::{
+    collections::VecDeque,
+    ffi::{OsStr, OsString},
+    fs::File,
+    io::Read,
+    os::{
+        fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+        unix::ffi::{OsStrExt, OsStringExt},
+    },
     path::{Component, Path, PathBuf},
     time::Duration,
 };
