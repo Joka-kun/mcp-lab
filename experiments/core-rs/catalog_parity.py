@@ -80,6 +80,20 @@ NOT_EXERCISED = {
     ),
 }
 
+def workflow_implementation_blockers():
+    """Report fail-closed Rust workflow handlers so descriptor parity cannot hide stubs."""
+    source = (HERE / "src" / "dev_workflow.rs").read_text(encoding="utf-8")
+    lines = source.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.startswith("pub(super) fn ")]
+    stubs = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(lines)
+        if any(line.strip() == "echo(serde_json::json!({" for line in lines[start:end]):
+            signature = lines[start]
+            stubs.append(signature.split("fn ", 1)[1].split("(", 1)[0])
+    return {"fail_closed_dev_workflow_stubs": stubs}
+
+
 # Classify canonical names for the report, never source a second tool catalog.
 FEATURES = (
     ("project_git", ("project_git_", "dev_git_")),
@@ -341,7 +355,12 @@ def release_report(reference, reference_caps, candidates):
             label = next((domain for domain, prefixes in FEATURES if name.startswith(prefixes)), "unclassified")
             missing_features.setdefault(label, []).append(name)
 
-    ready = not missing_features and not any(NOT_EXERCISED.values())
+    implementation_blockers = workflow_implementation_blockers()
+    ready = (
+        not missing_features
+        and not any(NOT_EXERCISED.values())
+        and not any(implementation_blockers.values())
+    )
     stdio_profiles = {}
     for profile, (tools, caps, _, smoke) in candidates.items():
         tool_delta = differences(reference, tools)
@@ -363,6 +382,7 @@ def release_report(reference, reference_caps, candidates):
         "missing_tools_in_all_profiles_by_feature": missing_features,
         "stdio_by_profile": stdio_profiles,
         "not_exercised_release_requirements": NOT_EXERCISED,
+        "implementation_blockers": implementation_blockers,
     }
 
 
