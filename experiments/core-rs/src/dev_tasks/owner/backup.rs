@@ -11,6 +11,7 @@ use crate::fixture::{SCHEMA, WRITABLE_DATABASE};
 use rusqlite::OpenFlags;
 use rustix::fs::{self, AtFlags};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
@@ -191,8 +192,33 @@ fn check_active(
 // consistent) store. Retain only the digest of the pinned all-status view.
 fn task_digest(client: &Client<'_>) -> Result<String, Failure> {
     let mut rows = client.read(&["list", "--all", "--json", "--flat", "--limit", "0"])?;
+    task_rows_digest(&mut rows)
+}
+
+fn task_rows_digest(rows: &mut [Value]) -> Result<String, Failure> {
     rows.sort_unstable_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    Ok(crate::dev_tasks::digest(&serde_json::to_string(&rows)?))
+    // Hash the same compact JSON bytes without materializing another full
+    // copy of the native Beads result. The backup schema stays unchanged.
+    struct HashWriter(Sha256);
+    impl std::io::Write for HashWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.update(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut digest = HashWriter(Sha256::new());
+    {
+        use std::io::Write;
+        let mut output = std::io::BufWriter::with_capacity(8192, &mut digest);
+        serde_json::to_writer(&mut output, rows)?;
+        output.flush()?;
+    }
+    Ok(crate::lower_hex(&digest.0.finalize()))
 }
 
 fn check_remote(client: &Client<'_>, id: &str) -> Result<(), Failure> {
@@ -537,6 +563,29 @@ fn commit(
 mod tests {
     use super::*;
     use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt};
+
+    #[test]
+    fn streaming_task_digest_preserves_existing_backup_hash() -> Result<(), Failure> {
+        for mut rows in [
+            vec![],
+            vec![
+                json!({"id":"b","text":"line\nЯ🙂","nested":{"x":true}}),
+                json!({"id":"a","text":"\u{0001}","number":1.0}),
+            ],
+            vec![json!({"id":"a","description":"é\n".repeat(65536)})],
+        ] {
+            let actual = task_rows_digest(&mut rows)?;
+            assert_eq!(
+                actual,
+                crate::dev_tasks::digest(&serde_json::to_string(&rows)?)
+            );
+            assert!(
+                rows.windows(2)
+                    .all(|pair| pair[0]["id"].as_str() <= pair[1]["id"].as_str())
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn failed_commit_sync_exchanges_the_original_generation_back() {
