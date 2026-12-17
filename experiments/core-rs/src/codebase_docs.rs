@@ -516,6 +516,22 @@ pub(super) fn documents_list(collection_id: &str, path: &str) -> Result<Payload,
     }))
 }
 
+fn read_document_data(mut file: std::fs::File, before: &Stat) -> Result<Vec<u8>, Failure> {
+    let mut data = Vec::with_capacity(before.st_size as usize);
+    (&mut file)
+        .take((DOC_MAX_FILE + 1) as u64)
+        .read_to_end(&mut data)
+        .map_err(|_| fail("document is unavailable, unsafe or unreadable"))?;
+    if data.len() as i64 > DOC_MAX_FILE {
+        return Err(fail("document exceeds the 256 KiB read limit"));
+    }
+    let after = fstat(&file).map_err(|_| fail("document is unavailable, unsafe or unreadable"))?;
+    if data.len() as i64 != after.st_size || !crate::fixture::same_file_version(before, &after) {
+        return Err(fail("document changed while being read"));
+    }
+    Ok(data)
+}
+
 pub(super) fn documents_read(collection_id: &str, path: &str) -> Result<Payload, Failure> {
     let root = doc_collection(collection_id)?;
     let parts = doc_parts(path, false)?;
@@ -553,12 +569,7 @@ pub(super) fn documents_read(collection_id: &str, path: &str) -> Result<Payload,
         drop(fd);
         return Err(fail("document exceeds the 256 KiB read limit"));
     }
-    let mut data = Vec::with_capacity(before.st_size as usize);
-    let mut file = std::fs::File::from(fd);
-    let read = file.take((DOC_MAX_FILE + 1) as u64).read_to_end(&mut data);
-    if read.is_err() || data.len() as i64 > DOC_MAX_FILE {
-        return Err(fail("document exceeds the 256 KiB read limit"));
-    }
+    let data = read_document_data(std::fs::File::from(fd), &before)?;
     if data.contains(&0) {
         return Err(fail("binary documents are not readable as text"));
     }
@@ -1731,6 +1742,42 @@ pub(super) fn codebase_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn document_read_rejects_changed_file_version() -> Result<(), Failure> {
+        let path =
+            std::env::temp_dir().join(format!("mcp-lab-doc-version-{}", uuid::Uuid::new_v4()));
+        let mut writer = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&path);
+        writer.write_all(b"original")?;
+        let file = std::fs::File::open(&path)?;
+        let before = fstat(&file)?;
+        assert_eq!(read_document_data(file, &before)?, b"original");
+        let file = std::fs::File::open(&path)?;
+        let before = fstat(&file)?;
+        writer.write_all(b" appended")?;
+        assert_eq!(
+            read_document_data(file, &before).unwrap_err().to_string(),
+            "document changed while being read"
+        );
+        let file = std::fs::File::open(&path)?;
+        let before = fstat(&file)?;
+        writer.set_len(1)?;
+        assert_eq!(
+            read_document_data(file, &before).unwrap_err().to_string(),
+            "document changed while being read"
+        );
+        Ok(())
+    }
 
     // Fixtures are private and removed even when an assertion panics.
     struct TestDirectory(PathBuf);
