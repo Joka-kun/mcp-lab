@@ -216,7 +216,7 @@ impl Observer {
                 }
                 "workspace_migration_status" => {
                     let value = crate::migration_receipt::status_value(root, id)?;
-                    if value.get("workspace_id").is_some_and(|v| v != id) {
+                    if value.get("workspace_id").and_then(|v| v.as_str()) != Some(id) {
                         return Err("receipt mismatch".into());
                     }
                     Payload::object(value)

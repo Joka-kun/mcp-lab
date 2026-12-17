@@ -398,6 +398,9 @@ fn scoped_inventory_and_receipts() {
         expected
     );
     for malformed in [
+        r#"{"schema":1,"status":"complete"}"#.to_owned(),
+        r#"{"schema":1,"workspace_id":null}"#.to_owned(),
+        r#"{"schema":1,"workspace_id":42}"#.to_owned(),
         r#"{"schema":2,"schema":1,"status":"complete"}"#.to_owned(),
         format!(r#"{{"schema":1,"workspace_id":"other","workspace_id":"{ID}"}}"#),
         r#"{"schema":1,"details":{"state":"pending","state":"complete"}}"#.to_owned(),
