@@ -441,8 +441,9 @@ mod view_tests {
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         assert!(
-            details.iter().any(|d| d.contains("SEARCH v ")
-                && d.contains("workflow_events_verified_run")),
+            details
+                .iter()
+                .any(|d| d.contains("SEARCH v ") && d.contains("workflow_events_verified_run")),
             "{details:?}"
         );
     }
