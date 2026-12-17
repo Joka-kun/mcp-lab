@@ -780,14 +780,7 @@ fn codebase(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed) -> i32
                 return missing(out, "codebase index --coverage-path");
             }
             let mode = parsed.flag("--mode").unwrap_or("fast");
-            match codebase_docs::codebase_index(
-                fixture,
-                id,
-                "unknown",
-                coverage,
-                mode.into(),
-                false,
-            ) {
+            match codebase_docs::codebase_index(fixture, id, "unknown", coverage, mode, false) {
                 Ok(p) => emit(out, &json!({"status": "indexed", "receipt": p.structured})),
                 Err(e) => {
                     let _ = writeln!(out, "mcp-lab: {e}");
@@ -1073,6 +1066,46 @@ fn missing(out: &mut impl Write, usage: &str) -> i32 {
     2
 }
 
+/// Host-terminal daemon: read JSON requests from stdin, run each against the
+/// host terminal transport and write the JSON response to stdout.
+fn host_terminal_cli(out: &mut impl Write) -> i32 {
+    let stdin = std::io::stdin();
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(_) => break,
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        match crate::infrastructure::host_terminal_from_json(&line) {
+            Ok(json) => {
+                let _ = writeln!(out, "{json}");
+            }
+            Err(error) => {
+                let _ = writeln!(out, "mcp-lab: {error}");
+            }
+        }
+    }
+    0
+}
+
+/// Owner self-update: run the Compose deployment update against MCP_LAB_ROOT.
+fn self_update_cli() -> i32 {
+    let root = std::env::var("MCP_LAB_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+        });
+    match crate::deploy::update_default(&root, false, None) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("mcp-lab: {error}");
+            1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1165,45 +1198,5 @@ mod tests {
         assert!(value.is_array());
         assert_eq!(value[0]["name"], "alpha");
         std::fs::remove_dir_all(&dir).ok();
-    }
-}
-
-/// Host-terminal daemon: read JSON requests from stdin, run each against the
-/// host terminal transport and write the JSON response to stdout.
-fn host_terminal_cli(out: &mut impl Write) -> i32 {
-    let stdin = std::io::stdin();
-    for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(_) => break,
-        };
-        if line.trim().is_empty() {
-            continue;
-        }
-        match crate::infrastructure::host_terminal_from_json(&line) {
-            Ok(json) => {
-                let _ = writeln!(out, "{json}");
-            }
-            Err(error) => {
-                let _ = writeln!(out, "mcp-lab: {error}");
-            }
-        }
-    }
-    0
-}
-
-/// Owner self-update: run the Compose deployment update against MCP_LAB_ROOT.
-fn self_update_cli() -> i32 {
-    let root = std::env::var("MCP_LAB_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-        });
-    match crate::deploy::update_default(&root, false, None) {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("mcp-lab: {error}");
-            1
-        }
     }
 }

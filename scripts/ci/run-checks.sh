@@ -134,6 +134,9 @@ maybe() {
 # Write the qualification receipt as JSON without depending on Python.
 write_receipt() {
     local status=$?
+    if [[ -n "$probe_root" ]]; then
+        rm -rf -- "$probe_root" || echo "Could not remove private CI probe tree" >&2
+    fi
     if [[ -n "$temporary_tag" ]]; then
         docker image rm --no-prune "$temporary_tag" >/dev/null || echo "Could not remove CI tag $temporary_tag" >&2
     fi
@@ -190,6 +193,7 @@ fi
 pending="$(mktemp "$receipt.tmp.XXXXXXXX")"
 worker_image=""
 temporary_tag=""
+probe_root=""
 trap write_receipt EXIT
 if [[ "$mode" == --qualify || "$mode" == --all ]]; then
     [[ "${2:-}" == "$sha" ]] || { echo "Qualification HEAD changed" >&2; exit 1; }
@@ -238,10 +242,23 @@ check "whitespace"          git diff --check
 
 # Phase 2 — bootstrap the pinned Developer Ecosystem when something is missing,
 # then resolve the checksum-verified component binaries for the smokes.
+# Rust's CLI fixtures must be private and below /tmp. Never install components
+# into the checkout or inherit a caller's component store for these checks.
+probe_root="$(mktemp -d /tmp/mcp-lab-ci-probes.XXXXXXXX)"
+mkdir -m 700 -- "$probe_root/versions" "$probe_root/component-registry"
+manifest=versions/components.lock.json
+git show "$sha:$manifest" > "$probe_root/$manifest"
+cmp -- "$manifest" "$probe_root/$manifest"
+
+component_cli() {
+    env -u MCP_LAB_BUNDLED_COMPONENTS_DIR MCP_LAB_ROOT="$probe_root" \
+        MCP_LAB_STATE_DIR="$probe_root/component-registry" "$rust_bin" "$@"
+}
+
 capture_components() {
     local name="$1" started=$SECONDS stderr rc
     stderr="$(mktemp "$logs/$name.stderr.XXXXXXXX")"
-    if bin_json="$("$rust_bin" components list 2>"$stderr")"; then
+    if bin_json="$(component_cli components list 2>"$stderr")"; then
         cat -- "$stderr" >&2
         rm -f -- "$stderr"
         return 0
@@ -261,22 +278,56 @@ capture_components() {
     return "$rc"
 }
 
+required_components_ready() {
+    jq -e --arg prefix "$probe_root/.state/components/" '
+        . as $inventory
+        | all(["beads", "openspec", "codebase-memory"][];
+            . as $id | [$inventory[] | select(.id == $id)]
+            | length == 1 and (.[0] | .installed == true and .integrity_verified == true
+              and (.binary | type == "string" and startswith($prefix))))
+    ' >/dev/null <<< "$bin_json"
+}
+
 capture_components components-inventory
-if ! printf '%s' "$bin_json" | jq -e 'all(.[]; .installed) and ([.[].id] | contains(["beads","openspec","codebase-memory"]))' >/dev/null; then
+if ! required_components_ready; then
     echo "== bootstrapping Developer Ecosystem =="
-    "$rust_bin" bootstrap
+    component_cli bootstrap
     capture_components components-inventory-after-bootstrap
+    if ! required_components_ready; then
+        echo "Required components failed isolated inventory verification after bootstrap" >&2
+        results+=("components-inventory-after-bootstrap fail 0")
+        fail=$((fail + 1))
+        exit 1
+    fi
 fi
 echo "== resolving component binaries =="
 BEADS_BIN="$(printf '%s' "$bin_json" | jq -r '.[] | select(.id=="beads") | .binary')"
 OPENSPEC_BIN="$(printf '%s' "$bin_json" | jq -r '.[] | select(.id=="openspec") | .binary')"
 export BEADS_BIN OPENSPEC_BIN
 
-# Phase 3 — Rust Core smokes for commands with a native equivalent.
-check "rust-status"          "$rust_bin" status
-check "rust-doctor"          "$rust_bin" doctor
-check "rust-workspace-list"  "$rust_bin" workspace list
-check "rust-components-list" "$rust_bin" components list
+# Phase 3 — seed closed, synthetic read-only inputs. Component inventory keeps
+# its own empty registry so activation lookup cannot mutate these databases.
+(
+    umask 077
+    if ! command -v sqlite3 >/dev/null 2>&1; then
+        echo "Rust CI probes require sqlite3 to create private schema-12 fixtures" >&2
+        exit 1
+    fi
+    mkdir -m 700 -- "$probe_root/registry"
+    : > "$probe_root/registry.maintenance.lock"
+    for database in "$probe_root/workspace-snapshot.sqlite3" "$probe_root/registry/state.sqlite3"; do
+        sqlite3 -batch -bail "$database" <<'SQL'
+PRAGMA user_version=12;
+CREATE TABLE workspaces(id TEXT PRIMARY KEY, name TEXT NOT NULL,
+    name_key TEXT NOT NULL, root_path TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE workflow_runs(status TEXT NOT NULL);
+SQL
+    done
+)
+check "rust-status"          env MCP_LAB_ROOT="$probe_root" MCP_LAB_STATE_DIR="$probe_root/registry" "$rust_bin" status
+check "rust-doctor"          env MCP_LAB_ROOT="$probe_root" MCP_LAB_STATE_DIR="$probe_root/registry" "$rust_bin" doctor
+check "rust-workspace-list"  env MCP_LAB_ROOT="$probe_root" MCP_LAB_STATE_DIR="$probe_root/registry" "$rust_bin" workspace list
+check "rust-components-list" component_cli components list
 
 # Phase 4 — integration smokes against the bootstrapped ecosystem.
 check "openspec-validate"   "$OPENSPEC_BIN" validate --all --strict --json --no-interactive

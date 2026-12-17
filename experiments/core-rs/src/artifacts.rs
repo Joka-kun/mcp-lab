@@ -86,16 +86,6 @@ fn safe_segment(value: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut digest = Sha256::new();
-    digest.update(bytes);
-    digest
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 fn sha256_path(path: &Path) -> Result<String, Failure> {
     let mut file = fs::File::open(path)?;
     let mut digest = Sha256::new();

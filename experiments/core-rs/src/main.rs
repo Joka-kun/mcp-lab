@@ -2264,11 +2264,11 @@ async fn main() -> Result<(), Failure> {
         ),
         _ => {}
     }
-    if let Some(first) = argv.first().and_then(|s| s.to_str()) {
-        if cli::is_cli_command(first) {
-            let state_dir = cli::resolve_state_dir(&argv[1..]);
-            std::process::exit(cli::dispatch_to(argv, &state_dir, &mut std::io::stdout()));
-        }
+    if let Some(first) = argv.first().and_then(|s| s.to_str())
+        && cli::is_cli_command(first)
+    {
+        let state_dir = cli::resolve_state_dir(&argv[1..]);
+        std::process::exit(cli::dispatch_to(argv, &state_dir, &mut std::io::stdout()));
     }
     let mut args = argv.into_iter().peekable();
     // Both the canonical stdio argv and the short fixture form use the same guards.
