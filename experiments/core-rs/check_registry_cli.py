@@ -41,6 +41,16 @@ def fingerprint(db):
             for p in db.parent.iterdir() if p.is_file()}
 
 
+def populate_workspaces(db, count):
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executemany(
+            "INSERT INTO workspaces(id, name, name_key, root_path, created_at) VALUES (?, ?, ?, ?, ?)",
+            ((f"00000000-0000-4000-8000-{i:012x}", f'Проект "{i:04d}"', f'проект "{i:04d}"',
+              f"/private/fixture/Проект {i:04d}", "2026-01-01T00:00:00+00:00") for i in range(count)),
+        )
+        conn.commit()
+
+
 class RegistryCLI(unittest.TestCase):
     def compare(self, env, *args, code=0):
         oracle = invoke(env, *args, python=True)
@@ -67,6 +77,22 @@ class RegistryCLI(unittest.TestCase):
                     self.assertEqual(self.compare(env, "project", "show", project["id"]), project)
                 self.compare(env, "project", "show", "missing", code=1)
                 self.assertEqual(fingerprint(db), before)
+
+    def test_large_workspace_output_preserves_exact_bytes_and_row_limit(self):
+        with registry(False) as (env, db):
+            populate_workspaces(db, 1000)
+            before = fingerprint(db)
+            rows = self.compare(env, "workspace", "list")
+            self.assertEqual(len(rows), 1000)
+            self.assertEqual(rows[0]["name"], 'Проект "0000"')
+            self.assertEqual(rows[-1]["name"], 'Проект "0999"')
+            self.assertEqual(fingerprint(db), before)
+
+        with registry(False) as (env, db):
+            populate_workspaces(db, 1001)
+            before = fingerprint(db)
+            self.refused(env, "workspace", "list")
+            self.assertEqual(fingerprint(db), before)
 
     def test_observer_and_cli_see_only_committed_generations(self):
         with registry() as (env, db), closing(sqlite3.connect(db)) as writer:

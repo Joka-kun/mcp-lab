@@ -88,6 +88,7 @@
 - На HEAD `2c180f2b` Rust tests/Clippy/release build, Worker lifecycle и bwrap/Beads fixture preparation завершились успешно; differential suite была отменена последующим push, benchmark evidence не создан.
 - На HEAD `184ff45f` parity упал только на `cargo fmt --check`; native.rs formatting fix вошёл в `f52e46b`, merge-plan storage после этого переведён на rooted directory FD. На code HEAD `bfe04c8` Secret Scan **PASS**, CI и Rust Core parity **PENDING**. Write-capability regression suite из `60456652` ещё не квалифицирована CI на точном текущем HEAD; PASS не заявляется.
 - Native Beads owner qualification — **BLOCKED** на hosted runner. Workflow явно сообщает BLOCKED и оставляет release gate false; opt-in `native-owner` job требует self-hosted runner с user namespaces. BLOCKED не засчитывается как PASS.
+- Локальная CLI-оптимизация на базе `9424ce7`: прямой JSON для `workspace list` и буферизация stdout без изменения формата или доступа к реестру. На 1000 строк, 201 паре свежих процессов (tmpfs), p50 6,335 → 3,251 мс, p95 8,412 → 5,461 мс; на 3 строках ускорение не подтверждено. Воспроизведение: `experiments/core-rs/bench_registry_cli.py`. Это замер CLI, не production/CI.
 - Benchmark harness теперь запускает `--bench` и `--bench-concurrent` и загружает JSONL artifacts на том же runner. Artifact для текущего HEAD ещё не получен. CPU, allocations и disk I/O явно остаются **NOT MEASURED**.
 - Полный differential parity и парные performance measurements на точном implementation HEAD пока не подтверждены.
 

@@ -57,6 +57,18 @@ core=experiments/core-rs/target/release/mcp-lab-core-spike
 Дифференциальная проверка: `.venv/bin/python experiments/core-rs/check_registry_cli.py -v`.
 Она использует одноразовый реестр в `/dev/shm`, не действующее состояние.
 
+Парный замер `workspace list` для двух release-бинарников:
+
+```sh
+.venv/bin/python experiments/core-rs/bench_registry_cli.py /path/to/baseline /path/to/candidate
+```
+
+Скрипт чередует процессы с одинаковыми данными и проверяет точное
+совпадение stdout/stderr и неизменность реестра. Замер включает запуск
+процесса и захват вывода, но не подготовку данных. Это замер CLI на
+tmpfs, а не оценка пропускной способности MCP или production.
+
+
 ## Чтение автономного снимка Beads
 
 На Linux amd64 с Bubblewrap и поддержкой `--tmp-overlay` установите

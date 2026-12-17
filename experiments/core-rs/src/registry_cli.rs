@@ -2,10 +2,11 @@
 //! No fixture mode, Python fallback, Broker dependency or checkout discovery.
 use crate::{Failure, inventory, observer::Registry, queue_ledger};
 use rusqlite::Connection;
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     ffi::OsString,
-    io::{self, Write},
+    io::{self, BufWriter, Write},
 };
 
 const USAGE: &str =
@@ -20,10 +21,22 @@ enum Read<'a> {
     Recent(u8),
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Output {
+    // Workspace fields are declared in the operator JSON key order.
+    Workspaces(Vec<inventory::Workspace>),
+    Json(Value),
+}
+
 impl Read<'_> {
-    fn query(&self, db: &Connection) -> Result<Option<Value>, Failure> {
+    fn query(&self, db: &Connection) -> Result<Option<Output>, Failure> {
         let value = match self {
-            Self::Workspaces => serde_json::to_value(inventory::operator_workspaces(db)?)?,
+            Self::Workspaces => {
+                return Ok(Some(Output::Workspaces(inventory::operator_workspaces(
+                    db,
+                )?)));
+            }
             Self::Projects => serde_json::to_value(inventory::projects(db)?)?,
             Self::Project(id) => {
                 let Some(project) = inventory::project_by_id(db, id)? else {
@@ -33,14 +46,17 @@ impl Read<'_> {
             }
             Self::Recent(limit) => Value::Array(queue_ledger::recent_runs(db, *limit)?),
         };
-        Ok(Some(value))
+        Ok(Some(Output::Json(value)))
     }
 }
 
-fn print_json(mut value: Value) -> Result<(), Failure> {
+fn print_json(mut value: Output) -> Result<(), Failure> {
     // Match the sorted, indented operator format, never the MCP envelope.
-    value.sort_all_objects();
-    let mut stdout = io::stdout().lock();
+    if let Output::Json(value) = &mut value {
+        value.sort_all_objects();
+    }
+    // Batch serializer writes instead of flushing every pretty-printed line.
+    let mut stdout = BufWriter::new(io::stdout().lock());
     serde_json::to_writer_pretty(&mut stdout, &value)?;
     stdout.write_all(b"\n")?;
     stdout.flush()?;
