@@ -539,7 +539,7 @@ struct LinuxProbe<'a> {
     cgroups: Option<OwnedFd>,
     unified_dirs: OnceCell<Option<GroupDirectories>>,
     cpu_dirs: OnceCell<Option<GroupDirectories>>,
-    cpuset_dirs: OnceCell<Option<GroupDirectories>>,
+    cpuset_dir: OnceCell<Option<OwnedFd>>,
     memory_dirs: OnceCell<Option<GroupDirectories>>,
     registry: BorrowedFd<'a>,
 }
@@ -560,7 +560,7 @@ impl<'a> LinuxProbe<'a> {
             cgroups,
             unified_dirs: OnceCell::new(),
             cpu_dirs: OnceCell::new(),
-            cpuset_dirs: OnceCell::new(),
+            cpuset_dir: OnceCell::new(),
             memory_dirs: OnceCell::new(),
             registry,
         }
@@ -608,10 +608,18 @@ impl Probe for LinuxProbe<'_> {
                 });
                 return read_ascii(dirs.as_ref()?.get(group)?, name, limit, CGROUP_V2_MAGIC);
             }
+            SourceDir::Legacy("cpuset") => {
+                // Both cpuset files are read at the same leaf. Do not retain
+                // the entire hierarchy when only one directory is needed.
+                let dir = self.cpuset_dir.get_or_init(|| {
+                    descent(&self.controller("cpuset")?, group_path(group)?)
+                        .filter(|fd| mount(fd, CGROUP_V1_MAGIC))
+                });
+                return read_ascii(dir.as_ref()?, name, limit, CGROUP_V1_MAGIC);
+            }
             SourceDir::Legacy(controller) => {
                 let cache = match controller {
                     "cpu" => &self.cpu_dirs,
-                    "cpuset" => &self.cpuset_dirs,
                     "memory" => &self.memory_dirs,
                     _ => return None,
                 };
@@ -818,5 +826,42 @@ fn pinned_group_walk_reuses_ancestors_and_refuses_other_paths() -> Result<(), Fa
     assert!(dirs.get("/x/missing").is_none());
     assert!(dirs.get("/x").is_some());
     assert!(GroupDirectories::new(&root, "/../x", magic).is_none());
+    Ok(())
+}
+
+#[test]
+fn live_resource_probe_reuses_verified_kernel_directories() -> Result<(), Failure> {
+    use std::os::fd::AsFd;
+
+    let registry = open("/tmp", DIR, Mode::empty())?;
+    let probe = LinuxProbe::new(registry.as_fd());
+    let membership = probe
+        .text(Input::Membership, "/")
+        .ok_or("membership unavailable")?;
+    let groups = memberships(&membership);
+    if let Some(group) = groups.v2 {
+        let _ = probe.text(Input::CpuMax, group);
+        if let Some(dirs) = probe.unified_dirs.get().and_then(Option::as_ref) {
+            for ancestor in group_ancestors(group) {
+                let pinned = dirs.get(ancestor);
+                let direct = descent(
+                    probe.cgroups.as_ref().unwrap(),
+                    group_path(ancestor).unwrap(),
+                )
+                .filter(|fd| mount(fd, CGROUP_V2_MAGIC));
+                if let (Some(left), Some(right)) = (pinned, direct.as_ref()) {
+                    let (left, right) = (fstat(left)?, fstat(right)?);
+                    assert_eq!((left.st_dev, left.st_ino), (right.st_dev, right.st_ino));
+                }
+            }
+        }
+    }
+    let report = report(&probe);
+    assert!(
+        report
+            .cpu_slots
+            .is_some_and(|cpu| cpu > 0.0 && cpu.is_finite())
+    );
+    assert!(report.disk_bytes.is_some());
     Ok(())
 }
