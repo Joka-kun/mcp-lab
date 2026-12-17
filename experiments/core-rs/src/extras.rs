@@ -3052,9 +3052,9 @@ pub(super) fn workspace_migration_rollback(
         return Err("the migration receipt lists an unknown tree".into());
     }
     let state = fixture.path().join("state");
-    let retired = state.join(format!("rollback-{}", Uuid::new_v4().simple()));
-    fs::create_dir(&retired)?;
-    let mut restored = serde_json::Map::new();
+    // Validate every recorded store before creating or moving anything.
+    // A changed second store must not partially restore the first one.
+    let mut moves = Vec::with_capacity(kinds.len());
     for (kind, entry) in &kinds {
         let target = PathBuf::from(
             entry
@@ -3097,6 +3097,12 @@ pub(super) fn workspace_migration_rollback(
                 format!("{kind} quarantine changed after migration; inspect both paths").into(),
             );
         }
+        moves.push((kind, target, quarantine, source));
+    }
+    let retired = state.join(format!("rollback-{}", Uuid::new_v4().simple()));
+    fs::create_dir(&retired)?;
+    let mut restored = serde_json::Map::new();
+    for (kind, target, quarantine, source) in moves {
         let retired_target = retired.join(kind);
         crate::store_migration::rename_path(fixture, &target, &retired_target)?;
         if let Err(error) = crate::store_migration::rename_path(fixture, &quarantine, &source) {
@@ -3566,6 +3572,95 @@ mod tests {
             assert_eq!(repository_bytes(&gitdir)?, 5);
             assert!(scan_repository_bytes(&gitdir, &mut 1, 0).is_err());
             assert!(scan_repository_bytes(&gitdir, &mut 1, MAX_NESTED_DEPTH + 1).is_err());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn rollback_validates_every_store_before_moving_any() -> Result<(), Failure> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let workspace_id = Uuid::new_v4().to_string();
+            let workspace = root.join("catalog/repo");
+            let state = root.join("state");
+            let receipt_dir = state.join("migrated").join(&workspace_id);
+            fs::create_dir_all(&workspace)?;
+            fs::create_dir_all(&receipt_dir)?;
+            let db_path = root.join(crate::fixture::WRITABLE_DATABASE);
+            let db = rusqlite::Connection::open(&db_path)?;
+            db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
+            db.execute_batch("CREATE TABLE workspaces(id TEXT PRIMARY KEY, root_path TEXT)")?;
+            db.execute(
+                "INSERT INTO workspaces VALUES (?1, ?2)",
+                rusqlite::params![workspace_id, workspace.to_str().unwrap()],
+            )?;
+            drop(db);
+            fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600))?;
+            let fixture = Fixture::open(&root, true)?;
+            let mut kinds = serde_json::Map::new();
+            for (kind, quarantine) in [
+                ("beads", workspace.join(".migrated")),
+                ("specs", workspace.join("openspec.migrated-test")),
+            ] {
+                let target = state.join(kind).join(&workspace_id);
+                fs::create_dir_all(&target)?;
+                fs::create_dir(&quarantine)?;
+                fs::write(target.join("data"), b"private")?;
+                fs::write(quarantine.join("data"), b"original")?;
+                let beads = kind == "beads";
+                if beads {
+                    for store in [&target, &quarantine] {
+                        fs::create_dir(store.join("embeddeddolt"))?;
+                        fs::write(store.join("config.yaml"), b"fixture")?;
+                    }
+                }
+                kinds.insert(kind.into(), serde_json::json!({
+                    "target": target,
+                    "quarantine": quarantine,
+                    "digest": crate::store_migration::tree_digest_path(&fixture, &target, beads)?,
+                    "snapshot": crate::store_migration::tree_digest_path(&fixture, &quarantine, beads)?,
+                }));
+            }
+            let receipt = receipt_dir.join("receipt.json");
+            fs::write(
+                &receipt,
+                serde_json::to_vec(&serde_json::json!({
+                    "schema": 1, "path": workspace, "kinds": kinds,
+                }))?,
+            )?;
+            let specs = state.join("specs").join(&workspace_id);
+            fs::write(specs.join("data"), b"changed")?;
+            let error = workspace_migration_rollback(&fixture, &workspace_id, true)
+                .err()
+                .expect("changed specs must refuse rollback");
+            assert!(
+                error.to_string().contains("specs changed after migration"),
+                "{error}"
+            );
+            assert_eq!(
+                fs::read(state.join("beads").join(&workspace_id).join("data"))?,
+                b"private"
+            );
+            assert_eq!(fs::read(workspace.join(".migrated/data"))?, b"original");
+            assert!(!workspace.join(".beads").exists());
+            assert!(!workspace.join("openspec").exists());
+            assert!(receipt.is_file());
+            assert!(!fs::read_dir(&state)?.any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("rollback-")
+            }));
+            // Once both stores match the receipt, the same request succeeds.
+            fs::write(specs.join("data"), b"private")?;
+            workspace_migration_rollback(&fixture, &workspace_id, true)?;
+            assert_eq!(fs::read(workspace.join(".beads/data"))?, b"original");
+            assert_eq!(fs::read(workspace.join("openspec/data"))?, b"original");
+            assert!(!receipt.exists());
             Ok(())
         })();
         let _ = fs::remove_dir_all(&root);
