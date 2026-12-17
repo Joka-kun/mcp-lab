@@ -912,11 +912,139 @@ struct Entry {
     unavailable: &'static str,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Profile {
     Full,
     ReadOnly,
     ProjectManagement,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AccessClass {
+    ReadOnly,
+    ProjectAttach,
+    FixtureWrite,
+    Full,
+    Backup,
+}
+
+// Keep the profile contract explicit for every published tool. Unknown names
+// fail closed to Full access; the descriptor test below forces new tools to be
+// classified before they can be released.
+fn access_class(name: &str) -> Option<AccessClass> {
+    use AccessClass::*;
+    Some(match name {
+        "project_attach" => ProjectAttach,
+        "lab_backup" => Backup,
+        "workspace_rename"
+        | "workspace_store_migration_preview"
+        | "workspace_store_migrate"
+        | "workspace_migration_rollback"
+        | "openspec_archive"
+        | "openspec_create_change"
+        | "openspec_write_artifact" => FixtureWrite,
+        "lab_update_status"
+        | "lab_update_preview"
+        | "lab_update_apply"
+        | "lab_update_rollback"
+        | "lab_update_history"
+        | "host_targets"
+        | "host_add"
+        | "host_remove"
+        | "host_terminal"
+        | "host_sudo"
+        | "infrastructure_plan"
+        | "infrastructure_confirm"
+        | "infrastructure_recovery"
+        | "infrastructure_execute"
+        | "infrastructure_reconcile"
+        | "documents_collections"
+        | "documents_list"
+        | "documents_read"
+        | "workspace_repair_preview"
+        | "workspace_repair"
+        | "workspace_unregister"
+        | "project_import"
+        | "project_move"
+        | "project_git_merge_preview"
+        | "project_git_merge_apply"
+        | "dev_read_file"
+        | "dev_publish_preview"
+        | "dev_publish_export"
+        | "dev_publish_local"
+        | "dev_task_create"
+        | "dev_task_update"
+        | "dev_task_complete"
+        | "dev_task_dependency"
+        | "dev_session_open"
+        | "dev_claim"
+        | "dev_handoff"
+        | "dev_submit_patch"
+        | "dev_rebase"
+        | "dev_review"
+        | "dev_record_publication"
+        | "dev_heartbeat"
+        | "dev_resume"
+        | "dev_complete"
+        | "codebase_index" => Full,
+        "lab_status"
+        | "developer_components"
+        | "host_diagnostics"
+        | "docker_inventory"
+        | "infrastructure_targets"
+        | "infrastructure_policy"
+        | "workspace_list"
+        | "workspace_unregister_preview"
+        | "workspace_migration_status"
+        | "project_list"
+        | "project_discover"
+        | "project_git_inspect"
+        | "project_git_branches"
+        | "project_git_history"
+        | "project_git_remotes"
+        | "project_git_validate"
+        | "project_git_compare"
+        | "dev_test_profiles"
+        | "dev_workspace_context"
+        | "dev_tasks"
+        | "workspace_metadata_status"
+        | "dev_git_status"
+        | "dev_task_search"
+        | "openspec_list"
+        | "openspec_show"
+        | "openspec_instructions"
+        | "openspec_read_artifact"
+        | "openspec_validate"
+        | "developer_skills_list"
+        | "developer_skill_read"
+        | "codebase_status"
+        | "dev_context"
+        | "dev_results"
+        | "dev_queue"
+        | "codebase_search"
+        | "codebase_trace" => ReadOnly,
+        _ => return None,
+    })
+}
+
+fn permission_allowed(
+    name: &str,
+    profile: Profile,
+    writable: bool,
+    arguments: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> bool {
+    match access_class(name).unwrap_or(AccessClass::Full) {
+        AccessClass::ReadOnly => true,
+        AccessClass::ProjectAttach => writable && profile != Profile::ReadOnly,
+        AccessClass::FixtureWrite => writable && profile == Profile::Full,
+        AccessClass::Full => profile == Profile::Full,
+        AccessClass::Backup => {
+            let action = arguments
+                .and_then(|args| args.get("action"))
+                .and_then(serde_json::Value::as_str);
+            matches!(action, Some("list") | Some("verify")) || profile == Profile::Full
+        }
+    }
 }
 
 // Keep admission with the actual blocking work, even if its MCP request is cancelled.
@@ -1062,18 +1190,12 @@ impl ServerHandler for Spike {
                 | FixtureTool::OpenspecCreateChange
                 | FixtureTool::OpenspecWriteArtifact
         );
-        let permitted = match read {
-            FixtureTool::ProjectAttach => writable && self.profile != Profile::ReadOnly,
-            FixtureTool::WorkspaceRename => writable && self.profile == Profile::Full,
-            FixtureTool::StoreMigrationPreview => writable && self.profile == Profile::Full,
-            FixtureTool::DevSessionOpen | FixtureTool::DevReadFile => self.profile == Profile::Full,
-            FixtureTool::WorkspaceStoreMigrate
-            | FixtureTool::WorkspaceMigrationRollback
-            | FixtureTool::OpenspecArchive
-            | FixtureTool::OpenspecCreateChange
-            | FixtureTool::OpenspecWriteArtifact => writable && self.profile == Profile::Full,
-            _ => true,
-        };
+        let permitted = permission_allowed(
+            &params.name,
+            self.profile,
+            writable,
+            params.arguments.as_ref(),
+        );
         // Permission must be checked before processing arguments or touching the fixture.
         if !permitted {
             if write_tools {
@@ -1935,6 +2057,77 @@ async fn main() -> Result<(), Failure> {
 
 #[cfg(test)]
 mod workflow_contract;
+
+#[cfg(test)]
+mod access_policy_tests {
+    use super::*;
+
+    #[test]
+    fn every_descriptor_has_an_explicit_access_class() {
+        for (descriptor, _, _) in DESCRIPTORS {
+            let tool: Tool = serde_json::from_str(descriptor).unwrap();
+            assert!(
+                access_class(&tool.name).is_some(),
+                "missing access policy for {}",
+                tool.name
+            );
+        }
+    }
+
+    #[test]
+    fn restricted_profiles_match_the_python_access_contract() {
+        for (descriptor, _, _) in DESCRIPTORS {
+            let tool: Tool = serde_json::from_str(descriptor).unwrap();
+            let class = access_class(&tool.name).unwrap();
+            for profile in [Profile::Full, Profile::ReadOnly, Profile::ProjectManagement] {
+                let expected = match class {
+                    AccessClass::ReadOnly => true,
+                    AccessClass::ProjectAttach => profile != Profile::ReadOnly,
+                    AccessClass::FixtureWrite | AccessClass::Full => profile == Profile::Full,
+                    AccessClass::Backup => profile == Profile::Full,
+                };
+                assert_eq!(
+                    permission_allowed(&tool.name, profile, true, None),
+                    expected,
+                    "wrong permission for {} under {:?}",
+                    tool.name,
+                    profile
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fixture_writes_require_writable_full_access() {
+        assert!(!permission_allowed("workspace_rename", Profile::Full, false, None));
+        assert!(permission_allowed("workspace_rename", Profile::Full, true, None));
+        assert!(!permission_allowed("project_attach", Profile::ProjectManagement, false, None));
+        assert!(permission_allowed("project_attach", Profile::ProjectManagement, true, None));
+    }
+
+    #[test]
+    fn backup_reads_are_allowed_but_mutations_require_full_access() {
+        let list = serde_json::json!({"action": "list"});
+        let verify = serde_json::json!({"action": "verify"});
+        let create = serde_json::json!({"action": "create"});
+        let restore = serde_json::json!({"action": "restore"});
+        for profile in [Profile::ReadOnly, Profile::ProjectManagement] {
+            assert!(permission_allowed("lab_backup", profile, true, list.as_object()));
+            assert!(permission_allowed("lab_backup", profile, true, verify.as_object()));
+            assert!(!permission_allowed("lab_backup", profile, true, create.as_object()));
+            assert!(!permission_allowed("lab_backup", profile, true, restore.as_object()));
+        }
+        assert!(permission_allowed("lab_backup", Profile::Full, true, create.as_object()));
+        assert!(permission_allowed("lab_backup", Profile::Full, true, restore.as_object()));
+    }
+
+    #[test]
+    fn unknown_tools_fail_closed_for_restricted_profiles() {
+        assert!(!permission_allowed("future_tool", Profile::ReadOnly, true, None));
+        assert!(!permission_allowed("future_tool", Profile::ProjectManagement, true, None));
+        assert!(permission_allowed("future_tool", Profile::Full, true, None));
+    }
+}
 
 #[cfg(test)]
 mod argument_tests {
