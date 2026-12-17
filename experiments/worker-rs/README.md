@@ -1,9 +1,10 @@
 # Worker check-receipt experiment
 
-Only a private qualification harness. The Python queue and Broker are unchanged.
-This library admits already selected run IDs into bounded process-local slots.
-The caller is responsible for authorization, tree and workspace binding, profile
-selection, resource limits and the durable journal.
+A private qualification harness; the Python queue and Broker remain the production
+runtime. This library admits already selected run IDs into bounded process-local
+slots and now includes a bounded Unix-socket client for the existing Broker.
+The caller remains responsible for authorization, tree and workspace binding,
+profile selection, resource limits and the durable journal.
 
 Use `Supervisor::reserve_check` with the run ID and the verification attempt ID
 (not an ownership capability). `Check::take_request` yields one current ticket
@@ -25,14 +26,20 @@ cargo clippy --manifest-path experiments/worker-rs/Cargo.toml --locked --all-tar
 openspec validate evaluate-rust-worker-dispatch --strict --no-interactive
 ```
 
-The Python step runs the otherwise ignored test against eleven disposable traces
-from the actual in-process Python BrokerService. The cancellation/launch-error trace checks that an acknowledged cancellation followed by a launcher exception can commit a failed receipt and release its reservation. A private Git workspace, staging,
-reservation records, deduplication and audit are real. Docker and the launcher are
-mocked. Exit 124 models a timeout; no timeout enforcement is measured. Inputs to the
-Rust test exclude command lines, images, file paths and process logs. The library
-has no runtime dependencies. The JSON adapter is test-only.
+The Rust Broker client uses one Unix connection per request, bounded 4 MiB JSON-line
+framing and explicit read/write deadlines. It derives operation and worker identity
+from the current state-machine ticket, maps only typed start refusals to definitive
+outcomes, and rejects inconsistent worker receipts. The Python step runs the
+otherwise ignored test against eleven disposable traces from the actual in-process
+Python BrokerService. The cancellation/launch-error trace checks that an acknowledged
+cancellation followed by a launcher exception can commit a failed receipt and release
+its reservation. A private Git workspace, staging, reservation records, deduplication
+and audit are real. Docker and the launcher are mocked. Exit 124 models a timeout;
+no container timeout enforcement is measured. Inputs to the trace test exclude command
+lines, images, file paths and process logs.
 
-There is no production transport, persistent run writer, automatic recovery after
-a coordinator restart, scheduler, Docker launch or MCP integration. A missing
-reply or lost handle never produces a clean drain. The caller must enforce
-deadlines, backoff and authoritative recovery. This is not a release signal.
+There is still no production Rust persistent run writer, automatic recovery after
+a coordinator restart, scheduler, Docker launcher or MCP integration. The transport
+speaks to the existing Python Broker; it does not replace that service. A missing
+reply or lost handle never produces a clean drain. The caller must enforce backoff
+and authoritative recovery. This is not a release signal.
