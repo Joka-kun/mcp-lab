@@ -51,7 +51,7 @@ impl Fixture {
         db.execute_batch(
             "CREATE TABLE workspaces(id TEXT PRIMARY KEY, name TEXT, name_key TEXT, root_path TEXT, created_at TEXT);
              CREATE TABLE workflow_runs(id TEXT PRIMARY KEY, status TEXT, payload TEXT);
-             CREATE TABLE workspace_bindings(workspace_id TEXT PRIMARY KEY, private_specs INTEGER DEFAULT 0);",
+             CREATE TABLE workspace_bindings(workspace_id TEXT PRIMARY KEY, private_specs INTEGER DEFAULT 0, git_anchor TEXT);",
         )
         .unwrap();
         db.execute(
@@ -398,6 +398,10 @@ fn rollback_after_state_move_keeps_receipt_and_restores_target() {
 #[test]
 fn control_migration_publishes_and_rollback_restores_original_layout() {
     let fixture = Fixture::new();
+    Connection::open(fixture.db()).unwrap().execute(
+        "INSERT INTO workspace_bindings(workspace_id, private_specs, git_anchor) VALUES (?1,0,'anchor')",
+        [WORKSPACE_ID],
+    ).unwrap();
     let mut server = Server::start(&fixture, None);
     let (is_error, detail) = migrate(&mut server);
     assert!(!is_error, "migration failed: {detail}");
@@ -425,4 +429,64 @@ fn control_migration_publishes_and_rollback_restores_original_layout() {
         !fixture.target().exists(),
         "target must be removed on rollback"
     );
+    let db = Connection::open(fixture.db()).unwrap();
+    let private: i64 = db
+        .query_row(
+            "SELECT COALESCE((SELECT private_specs FROM workspace_bindings WHERE workspace_id=?1),0)",
+            [WORKSPACE_ID],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        private, 0,
+        "rollback must release the private OpenSpec binding"
+    );
+    let anchor: String = db
+        .query_row(
+            "SELECT git_anchor FROM workspace_bindings WHERE workspace_id=?1",
+            [WORKSPACE_ID],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(anchor, "anchor");
+}
+
+#[test]
+fn rollback_binding_failure_preserves_published_store_and_receipt() {
+    let fixture = Fixture::new();
+    let mut server = Server::start(&fixture, None);
+    let (is_error, detail) = migrate(&mut server);
+    assert!(!is_error, "migration failed: {detail}");
+    let receipt_before = fs::read(fixture.receipt()).unwrap();
+    let receipt: Value = serde_json::from_slice(&receipt_before).unwrap();
+    let quarantine = Path::new(receipt["kinds"]["specs"]["quarantine"].as_str().unwrap());
+    let db = Connection::open(fixture.db()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_binding BEFORE UPDATE OF private_specs ON workspace_bindings
+         WHEN NEW.private_specs=0 BEGIN SELECT RAISE(ABORT,'injected binding failure'); END;",
+    )
+    .unwrap();
+    drop(db);
+    let (is_error, detail) = server.call(
+        4,
+        "workspace_migration_rollback",
+        json!({"workspace_id":WORKSPACE_ID,"confirmed":true}),
+    );
+    assert!(is_error, "rollback must fail: {detail}");
+    assert_eq!(fs::read(fixture.receipt()).unwrap(), receipt_before);
+    assert_eq!(
+        fs::read(fixture.target().join("spec.md")).unwrap(),
+        ORIGINAL
+    );
+    assert_eq!(fs::read(quarantine.join("spec.md")).unwrap(), ORIGINAL);
+    assert!(!fixture.ws().join("openspec").exists());
+    let db = Connection::open(fixture.db()).unwrap();
+    let private: i64 = db
+        .query_row(
+            "SELECT private_specs FROM workspace_bindings WHERE workspace_id=?1",
+            [WORKSPACE_ID],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(private, 1);
 }

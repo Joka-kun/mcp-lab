@@ -3344,17 +3344,54 @@ pub(super) fn workspace_migration_rollback(
     let retired = state.join(format!("rollback-{}", Uuid::new_v4().simple()));
     fs::create_dir(&retired)?;
     let mut restored = serde_json::Map::new();
-    for (kind, target, quarantine, source) in moves {
-        let retired_target = retired.join(kind);
-        crate::store_migration::rename_path(fixture, &target, &retired_target)?;
-        if let Err(error) = crate::store_migration::rename_path(fixture, &quarantine, &source) {
-            let _ = crate::store_migration::rename_path(fixture, &retired_target, &target);
-            return Err(error);
+    let mut completed = Vec::with_capacity(moves.len());
+    let mut move_all = || -> Result<(), Failure> {
+        for (kind, target, quarantine, source) in &moves {
+            let retired_target = retired.join(kind);
+            crate::store_migration::rename_path(fixture, target, &retired_target)?;
+            if let Err(error) = crate::store_migration::rename_path(fixture, quarantine, source) {
+                if let Err(undo) =
+                    crate::store_migration::rename_path(fixture, &retired_target, target)
+                {
+                    return Err(format!("{error}; target restore failed: {undo}").into());
+                }
+                return Err(error);
+            }
+            completed.push((target, quarantine, source, retired_target));
+            restored.insert(
+                (*kind).clone(),
+                serde_json::json!(source.display().to_string()),
+            );
         }
-        restored.insert(
-            kind.clone(),
-            serde_json::json!(source.display().to_string()),
-        );
+        Ok(())
+    };
+    let result = if kinds.contains_key("specs") {
+        fixture.write(|tx| {
+            // The restored OpenSpec tree is local. Legacy Rust receipts did
+            // not capture the original binding; never delete an existing Git
+            // anchor or infer one from those receipts.
+            tx.execute(
+                "UPDATE workspace_bindings SET private_specs = 0 WHERE workspace_id = ?1",
+                [workspace_id],
+            )?;
+            move_all()
+        })
+    } else {
+        move_all()
+    };
+    if let Err(error) = result {
+        for (target, quarantine, source, retired_target) in completed.into_iter().rev() {
+            if let Err(undo) = crate::store_migration::rename_path(fixture, source, quarantine)
+                .and_then(|_| crate::store_migration::rename_path(fixture, &retired_target, target))
+            {
+                return Err(format!(
+                    "{error}; rollback compensation failed: {undo}; receipt retained"
+                )
+                .into());
+            }
+        }
+        let _ = fs::remove_dir(&retired);
+        return Err(error);
     }
     unlinkat(receipt_dir.fd(), "receipt.json", AtFlags::empty())?;
     if let Ok(current) = parent.closed_subdir(Path::new(workspace_id))
@@ -3957,7 +3994,8 @@ mod tests {
             db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
             db.execute_batch(
                 "CREATE TABLE workspaces(id TEXT PRIMARY KEY, root_path TEXT);
-                              CREATE TABLE workflow_runs(status TEXT, payload TEXT)",
+                              CREATE TABLE workflow_runs(status TEXT, payload TEXT);
+                              CREATE TABLE workspace_bindings(workspace_id TEXT PRIMARY KEY, private_specs INTEGER NOT NULL)",
             )?;
             db.execute(
                 "INSERT INTO workspaces VALUES (?1, ?2)",
