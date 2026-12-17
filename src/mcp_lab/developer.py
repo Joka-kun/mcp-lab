@@ -1327,10 +1327,26 @@ def run_results(
 _QUEUE_CURSOR_LIMIT = 512
 
 
+_WS_HEAD_CACHE: dict[str, tuple[float, tuple]] = {}
+
+
+def _cached_workspace(workspace_id: str):
+    """Workspace identity/HEAD, memoized for a few seconds so dev_queue does not
+    spawn git on every call."""
+    now = time.monotonic()
+    hit = _WS_HEAD_CACHE.get(workspace_id)
+    if hit is not None and now - hit[0] < 5.0:
+        return hit[1]
+    from mcp_lab.workspace_files import _workspace
+    value = _workspace(workspace_id)
+    _WS_HEAD_CACHE[workspace_id] = (now, value)
+    return value
+
+
 def _workspace_queue(workspace_id: str, cursor: str | None, limit: int, view: str) -> dict[str, Any]:
     from mcp_lab.workspace_files import _workspace
 
-    workspace, _, head_sha, _ = _workspace(workspace_id)
+    workspace, _, head_sha, _ = _cached_workspace(workspace_id)
     workspace_id = workspace.id
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
         raise ValueError("limit must be an integer from 1 to 100")
