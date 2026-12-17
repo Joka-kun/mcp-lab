@@ -422,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn unverified_run_cannot_be_reviewed_or_published() -> Result<(), Failure> {
+    fn status_without_evidence_cannot_authorize_workflow_mutation() -> Result<(), Failure> {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         let root = std::path::Path::new("/tmp")
             .join(format!("mcp-lab-unverified-{}", uuid::Uuid::new_v4()));
@@ -495,56 +495,77 @@ mod tests {
             "expected_branch": "candidate", "expected_candidate_sha256": "4".repeat(64),
         });
         let args = args.as_object().unwrap();
-        for (name, handler) in [
-            (
-                "review",
-                dev_review
-                    as fn(
-                        &Fixture<'_>,
-                        &serde_json::Map<String, serde_json::Value>,
-                    ) -> Result<Payload, Failure>,
-            ),
-            ("complete", dev_complete),
-            ("local", dev_publish_local),
-            ("export", dev_publish_export),
-            ("receipt", dev_record_publication),
-            ("claim", dev_claim),
-            ("heartbeat", dev_heartbeat),
-            ("resume", dev_resume),
-            ("rebase", dev_rebase),
-            ("submit", dev_submit_patch),
-            ("handoff-save", dev_handoff),
-        ] {
-            let error = handler(&fixture, args)
-                .err()
-                .unwrap_or_else(|| panic!("{name} accepted an unverified run"));
-            assert!(!error.to_string().contains(marker));
-            assert_eq!(std::fs::read(&issue_path)?, issues, "{name} modified Beads");
-            let stored: String = db.query_row(
-                "SELECT payload FROM workflow_runs WHERE id=?1",
-                [&id],
-                |r| r.get(0),
+        // A status string is not a trusted worker result or publication receipt.
+        for status in ["submitted", "verified"] {
+            let mut row: serde_json::Value = serde_json::from_str(&payload)?;
+            row["status"] = serde_json::json!(status);
+            let baseline = row.to_string();
+            db.execute(
+                "UPDATE workflow_runs SET status=?1, payload=?2 WHERE id=?3",
+                rusqlite::params![status, baseline, id],
             )?;
-            assert_eq!(stored, payload, "{name} modified the run");
+            assert_eq!(
+                crate::workflow_runs::stored_run(&db, &id)?
+                    .unwrap()
+                    .status(),
+                status
+            );
+            for (name, handler) in [
+                (
+                    "review",
+                    dev_review
+                        as fn(
+                            &Fixture<'_>,
+                            &serde_json::Map<String, serde_json::Value>,
+                        ) -> Result<Payload, Failure>,
+                ),
+                ("complete", dev_complete),
+                ("local", dev_publish_local),
+                ("export", dev_publish_export),
+                ("receipt", dev_record_publication),
+                ("claim", dev_claim),
+                ("heartbeat", dev_heartbeat),
+                ("resume", dev_resume),
+                ("rebase", dev_rebase),
+                ("submit", dev_submit_patch),
+                ("handoff-save", dev_handoff),
+            ] {
+                let error = handler(&fixture, args)
+                    .err()
+                    .unwrap_or_else(|| panic!("{name} accepted {status} without evidence"));
+                assert!(!error.to_string().contains(marker));
+                assert_eq!(std::fs::read(&issue_path)?, issues, "{name} modified Beads");
+                let stored: (String, String, Option<String>) = db.query_row(
+                    "SELECT status, payload, attempt_id FROM workflow_runs WHERE id=?1",
+                    [&id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                assert_eq!(stored.0, status);
+                assert_eq!(stored.1, baseline);
+                assert_eq!(stored.2.as_deref(), Some(attempt.as_str()));
+                let events: i64 =
+                    db.query_row("SELECT COUNT(*) FROM workflow_events", [], |r| r.get(0))?;
+                assert_eq!(events, 0, "{name} wrote a workflow event");
+            }
+            let mut release = args.clone();
+            release.insert("action".into(), serde_json::json!("release"));
+            let error = dev_handoff(&fixture, &release)
+                .err()
+                .expect("foreign release must fail");
+            assert!(!error.to_string().contains(marker));
+            assert_eq!(std::fs::read(&issue_path)?, issues);
+            let stored: (String, String, Option<String>) = db.query_row(
+                "SELECT status, payload, attempt_id FROM workflow_runs WHERE id=?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            assert_eq!(stored.0, status);
+            assert_eq!(stored.1, baseline);
+            assert_eq!(stored.2.as_deref(), Some(attempt.as_str()));
             let events: i64 =
                 db.query_row("SELECT COUNT(*) FROM workflow_events", [], |r| r.get(0))?;
-            assert_eq!(events, 0, "{name} wrote a workflow event");
+            assert_eq!(events, 0);
         }
-        let mut release = args.clone();
-        release.insert("action".into(), serde_json::json!("release"));
-        let error = dev_handoff(&fixture, &release)
-            .err()
-            .expect("foreign release must fail");
-        assert!(!error.to_string().contains(marker));
-        assert_eq!(std::fs::read(&issue_path)?, issues);
-        let stored: String = db.query_row(
-            "SELECT payload FROM workflow_runs WHERE id=?1",
-            [&id],
-            |r| r.get(0),
-        )?;
-        assert_eq!(stored, payload);
-        let events: i64 = db.query_row("SELECT COUNT(*) FROM workflow_events", [], |r| r.get(0))?;
-        assert_eq!(events, 0);
         Ok(())
     }
 
