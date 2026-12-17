@@ -3341,8 +3341,8 @@ mod host_frame_tests {
             assert_eq!(host_name(alias).unwrap(), alias);
         }
         for alias in [
-            "", "_node", "-node", ".node", " node", "node ", "node\n",
-            "node\t", "a\u{301}", "a🙂", "a\u{a0}b", "a/b", "a\\b",
+            "", "_node", "-node", ".node", " node", "node ", "node\n", "node\t", "a\u{301}", "a🙂",
+            "a\u{a0}b", "a/b", "a\\b",
         ] {
             assert!(host_name(alias).is_err(), "{alias:?}");
         }
