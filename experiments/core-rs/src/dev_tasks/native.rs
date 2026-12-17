@@ -273,6 +273,18 @@ pub(super) fn search(
     )?)
 }
 
+fn search_count(limit: i64, offset: i64) -> Result<i64, Failure> {
+    if limit < 0 || offset < 0 {
+        return Err("task search limit and offset must be nonnegative".into());
+    }
+    if limit == 0 {
+        return Ok(0);
+    }
+    offset
+        .checked_add(limit)
+        .ok_or_else(|| "task search page exceeds supported range".into())
+}
+
 pub(super) fn search_from(
     reader: &Client<'_>,
     query: &str,
@@ -280,12 +292,7 @@ pub(super) fn search_from(
     offset: i64,
     brief: bool,
 ) -> Result<Vec<Value>, Failure> {
-    let count = if limit == 0 {
-        0
-    } else {
-        offset.checked_add(limit).unwrap_or_default()
-    }
-    .to_string();
+    let count = search_count(limit, offset)?.to_string();
     let mut list = vec!["list", "--all"];
     let mut merged = Map::new();
     if !query.is_empty() {
@@ -332,4 +339,20 @@ pub(super) fn text_value<'a>(row: &'a Value, field: &str) -> Result<&'a str, Fai
 
 pub(super) fn detail(row: &Value) -> Result<Value, Failure> {
     project(row, false, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_count;
+
+    #[test]
+    fn search_page_overflow_never_becomes_an_unlimited_native_scan() {
+        assert_eq!(search_count(20, 10).unwrap(), 30);
+        assert_eq!(search_count(1, i64::MAX - 1).unwrap(), i64::MAX);
+        assert_eq!(search_count(0, i64::MAX).unwrap(), 0);
+        assert!(search_count(1, i64::MAX).is_err());
+        assert!(search_count(i64::MAX, 1).is_err());
+        assert!(search_count(-1, 0).is_err());
+        assert!(search_count(0, -1).is_err());
+    }
 }
