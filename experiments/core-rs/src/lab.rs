@@ -287,18 +287,24 @@ fn backup_database(files: &Map<String, Value>) -> Result<&'static str, Failure> 
     }
 }
 
-fn open_regular(dir: &impl rustix::fd::AsFd, name: &str) -> Result<File, Failure> {
+fn open_regular(
+    dir: &impl rustix::fd::AsFd,
+    name: &str,
+) -> Result<(File, rustix::fs::Stat), Failure> {
     let file = File::from(rustix::fs::openat(
         dir,
         name,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )?);
-    let info = file.metadata()?;
-    if !info.is_file() || info.nlink() != 1 || info.uid() != rustix::process::getuid().as_raw() {
+    let info = rustix::fs::fstat(&file)?;
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_nlink != 1
+        || info.st_uid != rustix::process::getuid().as_raw()
+    {
         return Err(LabError("backup entry is not an owned single-link regular file").into());
     }
-    Ok(file)
+    Ok((file, info))
 }
 
 const HASH_BUFFER_SIZE: usize = 64 * 1024;
@@ -398,6 +404,29 @@ fn check_database(fd: &File) -> Result<(), Failure> {
     Ok(())
 }
 
+fn copy_backup_file(
+    input: File,
+    before: &rustix::fs::Stat,
+    output: &mut File,
+) -> Result<(), Failure> {
+    let dst = rustix::fs::fstat(&*output)?;
+    if FileType::from_raw_mode(dst.st_mode) != FileType::RegularFile
+        || dst.st_nlink != 1
+        || (before.st_dev, before.st_ino) == (dst.st_dev, dst.st_ino)
+    {
+        return Err(LabError("backup destination is not an independent regular file").into());
+    }
+    let size = u64::try_from(before.st_size)?;
+    output.set_len(0)?;
+    let mut bounded = input.take(size);
+    let copied = std::io::copy(&mut bounded, output)?;
+    let after = rustix::fs::fstat(bounded.get_ref())?;
+    if copied != size || !crate::fixture::same_file_version(before, &after) {
+        return Err(LabError("backup source changed while being copied").into());
+    }
+    Ok(())
+}
+
 fn copy_tree(
     source: &impl rustix::fd::AsFd,
     dest: &impl rustix::fd::AsFd,
@@ -433,7 +462,7 @@ fn copy_tree(
             // Exclude only the top-level backup destination, not nested data.
             copy_tree(&child, &created, "")?;
         } else {
-            let mut input = open_regular(source, name)?;
+            let (input, before) = open_regular(source, name)?;
             let mut output = File::from(rustix::fs::openat(
                 dest,
                 name,
@@ -444,18 +473,7 @@ fn copy_tree(
                     | OFlags::CLOEXEC,
                 Mode::from_raw_mode(0o600),
             )?);
-            let src = input.metadata()?;
-            let dst = output.metadata()?;
-            if !dst.is_file()
-                || dst.nlink() != 1
-                || (src.dev(), src.ino()) == (dst.dev(), dst.ino())
-            {
-                return Err(
-                    LabError("backup destination is not an independent regular file").into(),
-                );
-            }
-            output.set_len(0)?;
-            std::io::copy(&mut input, &mut output)?;
+            copy_backup_file(input, &before, &mut output)?;
         }
     }
     Ok(())
@@ -937,6 +955,50 @@ mod bounded_io_tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn backup_copy_rejects_changed_source_version() -> Result<(), Failure> {
+        let root = std::env::temp_dir().join(format!("mcp-lab-copy-version-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let source = root.join("source");
+        let target = root.join("target");
+        let dir = rustix::fs::open(&root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        for data in [b"original".as_slice(), b"".as_slice()] {
+            std::fs::write(&source, data)?;
+            let (input, before) = open_regular(&dir, "source")?;
+            let mut output = File::create(&target)?;
+            copy_backup_file(input, &before, &mut output)?;
+            assert_eq!(std::fs::read(&target)?, data);
+        }
+        std::fs::write(&source, b"original")?;
+        let (input, before) = open_regular(&dir, "source")?;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&source)?
+            .write_all(b" appended")?;
+        let mut output = File::create(&target)?;
+        assert!(copy_backup_file(input, &before, &mut output).is_err());
+        assert_eq!(std::fs::read(&target)?, b"original");
+        let (input, before) = open_regular(&dir, "source")?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)?
+            .set_len(1)?;
+        let mut output = File::create(&target)?;
+        assert!(copy_backup_file(input, &before, &mut output).is_err());
+        let (input, before) = open_regular(&dir, "source")?;
+        std::fs::hard_link(&source, root.join("alias"))?;
+        let mut output = File::create(&target)?;
+        assert!(copy_backup_file(input, &before, &mut output).is_err());
+        Ok(())
     }
 
     #[test]
