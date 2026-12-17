@@ -13,7 +13,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from mcp_lab.state import _database, _restore_intent_path, maintenance_lock
+from mcp_lab.state import _SCHEMA_VERSION, _database, _restore_intent_path, maintenance_lock
 from tests import HermeticStateMixin
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -151,6 +151,8 @@ class WorkflowReadOnlyTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
         with _database() as db:
             db.execute("DROP INDEX workflow_runs_workspace")
             db.execute("DROP INDEX workflow_events_run")
+            db.execute("DROP INDEX IF EXISTS workflow_events_verified_run")
+            db.execute("DROP INDEX IF EXISTS workflow_events_verified")
             db.execute("PRAGMA user_version=9")
         self.legacy()
         before = self.snapshot(self.state.parent)
@@ -164,7 +166,7 @@ class WorkflowReadOnlyTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
             result = await session.call_tool("dev_results", {"run_id": RUN_ID})
             self.assertFalse(result.is_error, result.content)
         with closing(sqlite3.connect(self.state.joinpath("state.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], _SCHEMA_VERSION)
         imported = [(RUN_ID, "verified", "attempt-1")]
         self.assertEqual(self.history(), (imported, imported))
 
