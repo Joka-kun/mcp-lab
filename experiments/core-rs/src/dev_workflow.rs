@@ -573,6 +573,72 @@ mod tests {
     }
 
     #[test]
+    fn all_unqualified_routes_refuse_even_with_writable_fixture() -> Result<(), Failure> {
+        use std::os::unix::fs::DirBuilderExt;
+        type Route = fn(
+            &Fixture<'_>,
+            &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<Payload, Failure>;
+        let root = std::path::Path::new("/tmp")
+            .join(format!("mcp-lab-wf-refusal-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let fixture = Fixture::open_disposable(&root, true)?;
+        let args = serde_json::json!({
+            "workspace_id": "00000000-0000-4000-8000-000000000001",
+            "run_id": "a".repeat(32), "attempt_id": "b".repeat(32),
+            "session_token": "fixture-only-capability",
+            "task_id": "ml-1", "target": "run", "action": "save",
+            "patch": "fixture patch", "confirmed": true,
+            "expected_base": "c".repeat(40), "expected_head": "d".repeat(40),
+            "expected_branch": "main", "expected_candidate_sha256": "e".repeat(64),
+            "repository": "example/repo", "base": "main",
+            "base_commit": "c".repeat(40), "branch": "candidate",
+            "commit_sha": "f".repeat(40), "tree_sha": "0".repeat(40),
+            "pull_request_url": "https://example.invalid/pr/1",
+        });
+        let args = args.as_object().unwrap();
+        let routes: [(&str, Route); 14] = [
+            ("dev_claim", dev_claim),
+            ("dev_complete", dev_complete),
+            ("dev_context", dev_context),
+            ("dev_handoff", dev_handoff),
+            ("dev_heartbeat", dev_heartbeat),
+            ("dev_publish_export", dev_publish_export),
+            ("dev_publish_local", dev_publish_local),
+            ("dev_publish_preview", dev_publish_preview),
+            ("dev_rebase", dev_rebase),
+            ("dev_record_publication", dev_record_publication),
+            ("dev_resume", dev_resume),
+            ("dev_review", dev_review),
+            ("dev_submit_patch", dev_submit_patch),
+            ("dev_workspace_context", dev_workspace_context),
+        ];
+        for (name, route) in routes {
+            let Err(error) = route(&fixture, args) else {
+                panic!("{name} reported success without a qualified lifecycle");
+            };
+            assert_eq!(
+                error.to_string(),
+                "workflow operation is not implemented on this fixture",
+                "{name}"
+            );
+            assert_eq!(
+                std::fs::read_dir(&root)?.count(),
+                0,
+                "{name} modified fixture"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn integration_selection_matches_python_bounds_and_uniqueness() -> Result<(), Failure> {
         for args in [
             serde_json::json!({}),
