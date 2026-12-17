@@ -11,7 +11,11 @@ use rustix::{
     net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with, sockopt},
     process::geteuid,
 };
-use serde::ser::{Serialize, SerializeMap, Serializer};
+use serde::{
+    Deserialize,
+    de::{self, MapAccess, Visitor},
+    ser::{Serialize, SerializeMap, Serializer},
+};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::io::{self, Read, Write};
@@ -112,14 +116,12 @@ impl BrokerClient {
         // Do not retain up to one wire budget of request bytes while waiting
         // for the reply. The original request remains owned by the caller.
         drop(encoded);
-        let mut payload: Value = {
+        let mut object = {
             let frame = read_frame(&mut stream, started, self.timeout)?;
-            serde_json::from_slice(&frame)
-                .map_err(|_| BrokerError::protocol("broker sent invalid JSON"))?
+            serde_json::from_slice::<UniqueObject<true>>(&frame)
+                .map_err(|_| BrokerError::protocol("broker sent invalid or ambiguous JSON"))?
+                .0
         };
-        let object = payload
-            .as_object_mut()
-            .ok_or_else(|| BrokerError::protocol("broker response must be a JSON object"))?;
         match object.get("ok").and_then(Value::as_bool) {
             Some(true) if !object.contains_key("error") => {
                 let result = object
@@ -178,6 +180,43 @@ impl BrokerClient {
             Err(error) => return Err(error),
         };
         parse_reply(ticket.operation(), &result)
+    }
+}
+
+// serde_json::Value normally keeps the last value of a repeated key.
+// Reject duplicates at the envelope and immediate result/error boundaries,
+// where operation, identity and lifecycle evidence are interpreted.
+struct UniqueObject<const ENVELOPE: bool>(Map<String, Value>);
+
+impl<'de, const ENVELOPE: bool> Deserialize<'de> for UniqueObject<ENVELOPE> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<const ENVELOPE: bool>;
+
+        impl<'de, const ENVELOPE: bool> Visitor<'de> for ObjectVisitor<ENVELOPE> {
+            type Value = UniqueObject<ENVELOPE>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a JSON object without duplicate keys")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+                let mut fields = Map::new();
+                while let Some(key) = input.next_key::<String>()? {
+                    if fields.contains_key(&key) {
+                        return Err(de::Error::custom("duplicate broker response field"));
+                    }
+                    let value = if ENVELOPE && matches!(key.as_str(), "result" | "error") {
+                        Value::Object(input.next_value::<UniqueObject<false>>()?.0)
+                    } else {
+                        input.next_value::<Value>()?
+                    };
+                    fields.insert(key, value);
+                }
+                Ok(UniqueObject(fields))
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor::<ENVELOPE>)
     }
 }
 
@@ -709,6 +748,29 @@ mod tests {
         let error = client.exchange(&ticket, Some(&start_fields())).unwrap_err();
         assert_eq!(error.code(), "error");
         let _ = server.join().unwrap();
+    }
+
+    #[test]
+    fn ambiguous_broker_receipts_never_release_an_admitted_check() {
+        for response in [
+            r#"{"ok":true,"ok":false,"error":{"code":"admission","message":"busy"}}"#,
+            r#"{"ok":false,"error":{"code":"error","code":"admission","message":"busy"}}"#,
+            r#"{"ok":true,"result":{"worker_id":"0000000000000000000000000000000a","state":"running","state":"done","exit_code":0}}"#,
+            r#"{"ok":true,"result":{"worker_id":"0000000000000000000000000000000a","state":"done","exit_code":1,"exit_code":0}}"#,
+            r#"{"ok":true,"result":{},"result":{"worker_id":"0000000000000000000000000000000a","state":"done","exit_code":0}}"#,
+        ] {
+            let directory = SocketDir::new();
+            let server = serve_once(&directory, format!("{response}\n").into_bytes());
+            let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+            let (mut supervisor, mut check, ticket) = start_ticket();
+            let error = client.exchange(&ticket, Some(&start_fields())).unwrap_err();
+            assert_eq!(error.code(), "protocol");
+            check.receive(&ticket, Reply::Uncertain).unwrap();
+            assert_eq!(check.take_request().unwrap().operation(), Operation::Status);
+            assert_eq!(supervisor.in_flight(), 1);
+            assert!(supervisor.finish_check(&mut check, |_| panic!()).is_err());
+            server.join().unwrap();
+        }
     }
 
     #[test]
