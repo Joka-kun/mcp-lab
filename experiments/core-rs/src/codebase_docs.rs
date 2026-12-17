@@ -16,7 +16,7 @@ use std::{
 
 use regex_lite::Regex;
 use rustix::{
-    fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, openat, statat},
+    fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, renameat, statat, unlinkat},
     io::Errno,
     process::getuid,
 };
@@ -265,12 +265,14 @@ fn statat_at(path: &Path) -> Result<Stat, Errno> {
 }
 
 fn openat_parent(path: &Path) -> Result<OwnedFd, Errno> {
-    let mut fd = openat(
-        rustix::fs::CWD,
-        "",
+    // All callers pass absolute state paths. Anchor traversal at /, not at the
+    // process working directory, then refuse symlinks in every parent segment.
+    let mut fd = open(
+        "/",
         OFlags::RDONLY
             .union(OFlags::DIRECTORY)
-            .union(OFlags::NOFOLLOW),
+            .union(OFlags::NOFOLLOW)
+            .union(OFlags::CLOEXEC),
         Mode::empty(),
     )?;
     for part in path.components().skip(1) {
@@ -1400,20 +1402,41 @@ fn write_receipt(path: &Path, receipt: &Value) -> Result<(), Failure> {
         return Err(fail("Codebase Memory receipt exceeds its size limit"));
     }
     let parent = path.parent().ok_or_else(|| fail("invalid receipt path"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| fail("invalid receipt path"))?;
     let dir = openat_parent(parent)
         .map_err(|_| fail("cannot inspect existing Codebase Memory receipt"))?;
+    let temp_name = format!(
+        ".index-receipt-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    );
     let temp = openat(
         &dir,
-        format!(".index-receipt-{}", std::process::id()).as_bytes(),
-        OFlags::WRONLY.union(OFlags::CREATE).union(OFlags::EXCL),
+        temp_name.as_str(),
+        OFlags::WRONLY
+            .union(OFlags::CREATE)
+            .union(OFlags::EXCL)
+            .union(OFlags::NOFOLLOW)
+            .union(OFlags::CLOEXEC),
         Mode::from_bits_truncate(0o600),
     )
     .map_err(|_| fail("cannot create Codebase Memory receipt"))?;
     rustix::fs::fchmod(&temp, Mode::from_bits_truncate(0o600)).ok();
     let mut file = std::fs::File::from(temp);
-    file.write_all(encoded.as_bytes())
-        .map_err(|_| fail("cannot write Codebase Memory receipt"))?;
-    drop(dir);
+    if file.write_all(encoded.as_bytes()).is_err() || file.sync_all().is_err() {
+        let _ = unlinkat(&dir, temp_name.as_str(), AtFlags::empty());
+        return Err(fail("cannot write Codebase Memory receipt"));
+    }
+    drop(file);
+    if renameat(&dir, temp_name.as_str(), &dir, name).is_err() {
+        let _ = unlinkat(&dir, temp_name.as_str(), AtFlags::empty());
+        return Err(fail("cannot publish Codebase Memory receipt"));
+    }
+    std::fs::File::from(dir)
+        .sync_all()
+        .map_err(|_| fail("cannot sync Codebase Memory receipt directory"))?;
     Ok(())
 }
 
@@ -1753,6 +1776,63 @@ mod tests {
         assert!(coverage_path(ws, "../src").is_err());
         assert!(coverage_path(ws, "/abs").is_err());
         assert!(coverage_path(ws, "-flag").is_err());
+    }
+
+
+    fn sample_receipt() -> Value {
+        json!({
+            "schema_version": CBM_SCHEMA,
+            "project_id": "mcp-lab-0123456789abcdef",
+            "canonical_root": "/tmp/workspace",
+            "git_head_sha": "0123456789012345678901234567890123456789",
+            "working_tree_clean": true,
+            "working_tree_status_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "codebase_memory_version": "0.12.1",
+            "codebase_memory_artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "codebase_memory_binary_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "index_mode": "fast",
+            "indexed_at": "2026-12-17T00:00:00Z",
+            "coverage": {"src": "metadata_match"}
+        })
+    }
+
+    #[test]
+    fn receipt_is_atomically_published_at_its_canonical_path() {
+        let root = std::env::temp_dir().join(format!("mcp-lab-cbm-{}", uuid::Uuid::new_v4()));
+        let receipts = root.join("codebase-memory").join("receipts");
+        std::fs::create_dir_all(&receipts).unwrap();
+        let path = receipts.join("mcp-lab-0123456789abcdef.json");
+
+        let first = sample_receipt();
+        write_receipt(&path, &first).unwrap();
+        assert_eq!(read_receipt(&path).unwrap(), Some(first.clone()));
+
+        let mut replacement = first.clone();
+        replacement["index_mode"] = json!("moderate");
+        write_receipt(&path, &replacement).unwrap();
+        assert_eq!(read_receipt(&path).unwrap(), Some(replacement));
+
+        let entries = std::fs::read_dir(&receipts)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(entries, vec![path.file_name().unwrap().to_os_string()]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_receipt_does_not_replace_the_last_valid_receipt() {
+        let root = std::env::temp_dir().join(format!("mcp-lab-cbm-{}", uuid::Uuid::new_v4()));
+        let receipts = root.join("codebase-memory").join("receipts");
+        std::fs::create_dir_all(&receipts).unwrap();
+        let path = receipts.join("mcp-lab-0123456789abcdef.json");
+
+        let valid = sample_receipt();
+        write_receipt(&path, &valid).unwrap();
+        let invalid = json!({"schema_version": 999});
+        assert!(write_receipt(&path, &invalid).is_err());
+        assert_eq!(read_receipt(&path).unwrap(), Some(valid));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
