@@ -252,23 +252,41 @@ fn encode_ticket(ticket: &Ticket, start_fields: Option<&Value>) -> Result<Vec<u8
     })
 }
 
+// Share the allocation ceiling across both wire directions. Irregular read
+// chunks can otherwise make Vec's geometric growth exceed the wire budget.
+// Keep one byte available for the terminating newline.
+fn append_frame_payload(frame: &mut Vec<u8>, bytes: &[u8]) -> bool {
+    let Some(needed) = frame
+        .len()
+        .checked_add(bytes.len())
+        .and_then(|len| len.checked_add(1))
+    else {
+        return false;
+    };
+    if needed > MAX_LINE_BYTES {
+        return false;
+    }
+    if needed > frame.capacity() {
+        let capacity = frame
+            .capacity()
+            .saturating_mul(2)
+            .max(needed)
+            .min(MAX_LINE_BYTES);
+        frame.reserve_exact(capacity - frame.len());
+    }
+    frame.extend_from_slice(bytes);
+    true
+}
+
 // Limit encoded bytes during serialization, not after allocating an oversized
-// JSON string. Reserve one byte for the terminating newline.
+// JSON string.
 struct RequestFrame(Vec<u8>);
 
 impl Write for RequestFrame {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_LINE_BYTES - 1 - self.0.len() {
+        if !append_frame_payload(&mut self.0, bytes) {
             return Err(io::Error::other("broker request too large"));
         }
-        // A large chunk followed by a small one must not double the
-        // allocation past the wire budget. Include the final delimiter.
-        let needed = self.0.len() + bytes.len() + 1;
-        if needed > self.0.capacity() {
-            let capacity = (self.0.capacity() * 2).max(needed).min(MAX_LINE_BYTES);
-            self.0.reserve_exact(capacity - self.0.len());
-        }
-        self.0.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
@@ -462,21 +480,19 @@ fn read_frame(
         };
         remaining_timeout(started, timeout)?;
         if let Some(newline) = chunk[..read].iter().position(|byte| *byte == b'\n') {
-            if frame.len() + newline + 1 > MAX_LINE_BYTES {
-                return Err(BrokerError::protocol("broker response too large"));
-            }
             if newline + 1 != read {
                 return Err(BrokerError::protocol(
                     "broker sent more than one response frame",
                 ));
             }
-            frame.extend_from_slice(&chunk[..newline]);
+            if !append_frame_payload(&mut frame, &chunk[..newline]) {
+                return Err(BrokerError::protocol("broker response too large"));
+            }
             return Ok(frame);
         }
-        if frame.len() + read >= MAX_LINE_BYTES {
+        if !append_frame_payload(&mut frame, &chunk[..read]) {
             return Err(BrokerError::protocol("broker response too large"));
         }
-        frame.extend_from_slice(&chunk[..read]);
     }
 }
 
@@ -951,6 +967,45 @@ mod tests {
                 .code(),
             "timeout"
         );
+    }
+
+    #[test]
+    fn irregular_response_chunks_keep_capacity_within_wire_budget() {
+        let mut frame = Vec::with_capacity(4096);
+        let chunk = [b'x'; 8192];
+        assert!(append_frame_payload(&mut frame, &chunk[..4000]));
+        while frame.len() < MAX_LINE_BYTES - 1 {
+            let len = (MAX_LINE_BYTES - 1 - frame.len()).min(chunk.len());
+            assert!(append_frame_payload(&mut frame, &chunk[..len]));
+            assert!(frame.capacity() <= MAX_LINE_BYTES);
+        }
+        assert_eq!(frame.len(), MAX_LINE_BYTES - 1);
+        let capacity = frame.capacity();
+        assert!(!append_frame_payload(&mut frame, b"x"));
+        assert_eq!(frame.len(), MAX_LINE_BYTES - 1);
+        assert_eq!(frame.capacity(), capacity);
+    }
+
+    #[test]
+    fn response_frame_limit_includes_newline() {
+        for payload_len in [MAX_LINE_BYTES - 1, MAX_LINE_BYTES] {
+            let (mut client, mut peer) = UnixStream::pair().unwrap();
+            let writer = thread::spawn(move || {
+                let payload = vec![b'x'; payload_len];
+                let _ = peer.write_all(&payload);
+                let _ = peer.write_all(b"\n");
+            });
+            let result = read_frame(&mut client, Instant::now(), Duration::from_secs(5));
+            if payload_len < MAX_LINE_BYTES {
+                let frame = result.unwrap();
+                assert_eq!(frame.len(), payload_len);
+                assert!(frame.capacity() <= MAX_LINE_BYTES);
+            } else {
+                assert_eq!(result.unwrap_err().code(), "protocol");
+            }
+            drop(client);
+            writer.join().unwrap();
+        }
     }
 
     #[test]
