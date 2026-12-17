@@ -218,6 +218,13 @@ impl Write for RequestFrame {
         if bytes.len() > MAX_LINE_BYTES - 1 - self.0.len() {
             return Err(io::Error::other("broker request too large"));
         }
+        // A large chunk followed by a small one must not double the
+        // allocation past the wire budget. Include the final delimiter.
+        let needed = self.0.len() + bytes.len() + 1;
+        if needed > self.0.capacity() {
+            let capacity = (self.0.capacity() * 2).max(needed).min(MAX_LINE_BYTES);
+            self.0.reserve_exact(capacity - self.0.len());
+        }
         self.0.extend_from_slice(bytes);
         Ok(bytes.len())
     }
@@ -769,6 +776,19 @@ mod tests {
                 .code(),
             "timeout"
         );
+    }
+
+    #[test]
+    fn request_frame_capacity_stays_within_wire_budget() {
+        let mut frame = RequestFrame(Vec::with_capacity(256));
+        let chunk = vec![b'a'; MAX_LINE_BYTES * 3 / 4];
+        frame.write_all(&chunk).unwrap();
+        frame
+            .write_all(&vec![b'b'; MAX_LINE_BYTES / 4 - 1])
+            .unwrap();
+        frame.0.push(b'\n');
+        assert_eq!(frame.0.len(), MAX_LINE_BYTES);
+        assert!(frame.0.capacity() <= MAX_LINE_BYTES);
     }
 
     #[test]
