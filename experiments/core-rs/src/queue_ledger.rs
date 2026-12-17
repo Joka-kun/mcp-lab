@@ -153,14 +153,18 @@ fn read_in(db: &Connection) -> Result<Snapshot, Error> {
 const RECENT_EVENT_SCAN: usize = 1024;
 const RECENT_EVENT_SCAN_LARGE_HISTORY: usize = 2048;
 const EXTENDED_SCAN_ROWID_HINT: i64 = 256;
-const DISTINCT_RECENT: &str = "WITH RECURSIVE ids(id) AS (
-    SELECT MIN(run_id) FROM workflow_events
+// A reverse seek on (run_id, sequence) yields the newest event for the
+// next distinct ID. Carry its sequence forward so ordering does not need
+// a second index seek for MAX(sequence) on every historical run.
+const DISTINCT_RECENT: &str = "WITH RECURSIVE recent(sequence,run_id) AS (
+    SELECT e.sequence, e.run_id FROM workflow_events e
+    WHERE e.sequence = (SELECT sequence FROM workflow_events
+                        WHERE run_id IS NOT NULL ORDER BY run_id DESC, sequence DESC LIMIT 1)
     UNION ALL
-    SELECT (SELECT run_id FROM workflow_events WHERE run_id > ids.id
-            ORDER BY run_id LIMIT 1) FROM ids WHERE id IS NOT NULL
-) SELECT id FROM ids WHERE id IS NOT NULL
-  ORDER BY (SELECT MAX(sequence) FROM workflow_events WHERE run_id=ids.id) DESC
-  LIMIT ?1";
+    SELECT e.sequence, e.run_id FROM recent r JOIN workflow_events e
+    ON e.sequence = (SELECT sequence FROM workflow_events
+                     WHERE run_id < r.run_id ORDER BY run_id DESC, sequence DESC LIMIT 1)
+) SELECT run_id FROM recent ORDER BY sequence DESC LIMIT ?1";
 
 pub(super) fn recent_runs(db: &Connection, limit: u8) -> Result<Vec<Value>, Error> {
     let (ids, _) = latest_ids(db, limit)?;
@@ -354,6 +358,39 @@ fn short_burst_preserves_recent_order_without_scanning_distinct_history() {
         "unrelated distinct history must not be scanned"
     );
     assert!(large.1 < 10_000);
+}
+
+#[test]
+fn dense_fallback_agrees_with_grouped_history_and_limits_index_work() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL);
+         CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence);
+         WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<999)
+         INSERT INTO workflow_events(run_id) SELECT printf('id-%04d',(i*37)%1000) FROM n;
+         INSERT INTO workflow_events(run_id) VALUES ('Ω'),('é'),('É'),('Ω'),('id-0000');
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<24000)
+         INSERT INTO workflow_events(run_id) SELECT 'id-0000' FROM n;",
+    )
+    .unwrap();
+    let mut oracle = db
+        .prepare("SELECT run_id FROM workflow_events GROUP BY run_id ORDER BY MAX(sequence) DESC LIMIT ?1")
+        .unwrap();
+    let mut candidate = db.prepare(DISTINCT_RECENT).unwrap();
+    for limit in [1, 10, 100, 1004] {
+        let ids = |query: &mut rusqlite::Statement<'_>| {
+            query
+                .query_map([limit], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        candidate.reset_status(StatementStatus::VmStep);
+        assert_eq!(ids(&mut candidate), ids(&mut oracle));
+        if limit == 100 {
+            assert!(candidate.get_status(StatementStatus::VmStep) < 42_000);
+        }
+    }
 }
 
 #[test]

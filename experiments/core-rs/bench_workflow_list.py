@@ -48,7 +48,7 @@ def main():
     binaries = [args.baseline.resolve(strict=True), args.candidate.resolve(strict=True)]
     randomizer = random.Random(281)
     for count, repeats in ((100, 0), (100, 24_000), (10_000, 0),
-                           (10_000, 1_600), (10_000, 24_000)):
+                           (10_000, 1_600), (10_000, 24_000), (10_000, 120_000)):
         with registry(False) as (env, db):
             populate(db, count, repeats)
             before = fingerprint(db)
