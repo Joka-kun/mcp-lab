@@ -245,11 +245,7 @@ impl Observer {
                     crate::workspace_metadata::status_for(root, &self.registry.path, id, &known)
                 }
                 "workspace_migration_status" => {
-                    let value = crate::migration_receipt::status_value(root, id)?;
-                    if value.get("workspace_id").and_then(|v| v.as_str()) != Some(id) {
-                        return Err("receipt mismatch".into());
-                    }
-                    Payload::object(value)
+                    Payload::object(crate::migration_receipt::status_value(root, id)?)
                 }
                 "workspace_unregister_preview" => {
                     inventory::unregister_preview_in(db, id, |p| Ok(p == known.workspace))

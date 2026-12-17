@@ -2317,16 +2317,26 @@ async fn main() -> Result<(), Failure> {
     if argv == ["registry", "init"] {
         return registry_init::initialize(std::path::Path::new("/state"));
     }
-    // The checkout-only launcher promises these two exact invocations.
-    // Keep them on their established paths before broader CLI dispatch.
+    // Operator reads must bypass the writable fixture CLI. Route even malformed
+    // arguments for these subcommands to the read-only parser (no fixture fallback).
     match argv.as_slice() {
         [version] if version == "--version" => {
             println!("mcp-lab-core-spike {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        [workspace, list] if workspace == "workspace" && list == "list" => std::process::exit(
-            registry_cli::run(workspace.clone(), std::iter::once(list.clone())),
-        ),
+        [command, action, ..]
+            if matches!(
+                (command.to_str(), action.to_str()),
+                (Some("workspace"), Some("list" | "store-status"))
+                    | (Some("project"), Some("list" | "show"))
+                    | (Some("workflow"), Some("list"))
+            ) =>
+        {
+            std::process::exit(registry_cli::run(
+                command.clone(),
+                argv[1..].iter().cloned(),
+            ))
+        }
         _ => {}
     }
     if let Some(first) = argv.first().and_then(|s| s.to_str())

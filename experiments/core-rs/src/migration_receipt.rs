@@ -14,6 +14,7 @@ pub(super) const MAX_RECEIPT: u64 = 128 * 1024;
 pub(super) enum StatusError {
     InvalidId,
     Schema,
+    WorkspaceMismatch,
 }
 
 impl fmt::Display for StatusError {
@@ -21,6 +22,7 @@ impl fmt::Display for StatusError {
         f.write_str(match self {
             Self::InvalidId => "a canonical registered workspace ID is required",
             Self::Schema => "unsupported migration receipt schema",
+            Self::WorkspaceMismatch => "migration receipt workspace mismatch",
         })
     }
 }
@@ -53,6 +55,9 @@ pub(super) fn status_value(root: &Directory, workspace_id: &str) -> Result<Value
         Some(Value::Bool(true)) => (),
         Some(Value::Number(schema)) if schema.as_f64() == Some(1.0) => (),
         _ => return Err(StatusError::Schema.into()),
+    }
+    if receipt.get("workspace_id").and_then(Value::as_str) != Some(workspace_id) {
+        return Err(StatusError::WorkspaceMismatch.into());
     }
     // Paths and other data in the receipt are returned as data, never opened.
     Ok(receipt)
