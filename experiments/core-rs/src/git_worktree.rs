@@ -18,7 +18,7 @@ const GIT_FAILED: ReadError =
     ReadError("Git inspection failed; check the registered repository and its HEAD");
 const OUTPUT_LIMIT: &str = "Git inspection exceeded its output limit";
 const UNKNOWN_WORKSPACE: &str = "unknown or unavailable registered workspace";
-const STATUS_FALLBACKS: [(&'static str, &'static str); 3] = [
+const STATUS_FALLBACKS: [(&str, &str); 3] = [
     ("--untracked-files=all", "all"),
     ("--untracked-files=normal", "collapsed-untracked"),
     ("--untracked-files=no", "tracked-only"),
