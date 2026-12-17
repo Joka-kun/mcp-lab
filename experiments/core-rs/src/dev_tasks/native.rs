@@ -206,7 +206,19 @@ pub(super) fn ready(root: &Fixture<'_>, id: &str) -> Result<Payload, Failure> {
 
 pub(super) fn ready_from(client: &Client<'_>) -> Result<Payload, Failure> {
     let rows = client.read(&["ready", "--brief", "--limit", "0", "--json"])?;
-    Payload::json_rows(rows.iter().map(|r| fields(r, READY)).collect())
+    Payload::json_rows(rows.into_iter().map(ready_row).collect())
+}
+
+fn ready_row(row: Value) -> Value {
+    let Value::Object(mut source) = row else {
+        return Value::Object(Map::new());
+    };
+    Value::Object(
+        READY
+            .iter()
+            .filter_map(|&key| source.remove(key).map(|value| (key.to_owned(), value)))
+            .collect(),
+    )
 }
 
 fn project(row: &Value, brief: bool, detailed: bool) -> Result<Value, Failure> {
@@ -387,8 +399,32 @@ pub(super) fn detail(row: &Value) -> Result<Value, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{project, project_with_mode, search_count, select_search_page};
+    use super::{
+        READY, fields, project, project_with_mode, ready_row, search_count, select_search_page,
+    };
     use serde_json::{Value, json};
+
+    #[test]
+    fn ready_projection_moves_selected_values_without_changing_shape() {
+        let row = json!({
+            "status": "open",
+            "title": "a".repeat(4096),
+            "id": "test-a",
+            "assignee": null,
+            "description": "omitted",
+            "priority": 2
+        });
+        let expected = fields(&row, READY);
+        let title_ptr = row["title"].as_str().unwrap().as_ptr();
+        let actual = ready_row(row);
+        assert_eq!(actual, expected);
+        assert_eq!(actual.to_string(), expected.to_string());
+        assert_eq!(actual["title"].as_str().unwrap().as_ptr(), title_ptr);
+        for row in [json!({"id": "test-b"}), json!(null), json!([])] {
+            let expected = fields(&row, READY);
+            assert_eq!(ready_row(row), expected);
+        }
+    }
 
     #[test]
     fn skipped_search_rows_validate_without_projecting() {
