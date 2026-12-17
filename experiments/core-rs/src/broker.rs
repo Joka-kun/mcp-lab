@@ -795,9 +795,17 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
             "broker socket path must be absolute",
         ));
     }
+    if !max_cpus.is_finite() || max_cpus < 0.0 {
+        return Err(broker_error(
+            "invalid",
+            "max cpus must be finite and nonnegative",
+        ));
+    }
     let max_total_cpus = if max_cpus > 0.0 { max_cpus } else { 8.0 };
     let max_total_memory = if max_memory_mib > 0 {
-        max_memory_mib * 1024 * 1024
+        max_memory_mib
+            .checked_mul(1024 * 1024)
+            .ok_or_else(|| broker_error("invalid", "max memory exceeds byte range"))?
     } else {
         8 * 1024 * 1024 * 1024
     };
@@ -1041,6 +1049,39 @@ mod tests {
             active_connections: std::sync::atomic::AtomicUsize::new(0),
             store: Mutex::new(store),
         }
+    }
+
+    #[test]
+    fn broker_rejects_invalid_resource_limits() {
+        let parse = |flag: &str, value: &str| {
+            let args = [
+                "--socket",
+                "/tmp/broker.sock",
+                "--execution-root",
+                "/tmp",
+                "--data-dir",
+                "/tmp",
+                flag,
+                value,
+            ]
+            .map(OsString::from);
+            parse_args(&args)
+        };
+        for value in ["NaN", "inf", "-inf", "-1", "1e999"] {
+            assert!(parse("--max-total-cpus", value).is_err(), "{value}");
+        }
+        assert!(parse("--max-total-memory-mib", "18446744073709551615").is_err());
+        assert_eq!(parse("--max-total-cpus", "0").unwrap().max_total_cpus, 8.0);
+        assert_eq!(
+            parse("--max-total-cpus", "0.5").unwrap().max_total_cpus,
+            0.5
+        );
+        assert_eq!(
+            parse("--max-total-memory-mib", "2048")
+                .unwrap()
+                .max_total_memory_bytes,
+            2 << 30
+        );
     }
 
     fn start_request(worker_id: &str, argv: &[&str]) -> Value {
