@@ -1365,6 +1365,28 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in view["recent_runs"]], [prior])
         self.assertEqual(run_store.recent_runs(1)[0]["id"], other["id"])
 
+    def test_scoped_queue_rechecks_head_before_accepting_cursor(self):
+        head = self.git("rev-parse", "HEAD")
+        for index in (1, 2):
+            run_store.save({
+                "id": f"{index:032x}", "workspace_id": self.workspace,
+                "status": "verified", "base_commit": head,
+                "beads_task": f"test-{index}",
+                "attempts": [{"verified_tree": f"{index:040x}"}],
+            })
+        first = developer.queue_view(self.workspace, limit=1)
+        self.assertEqual(first["head_sha"], head)
+        self.assertIsNotNone(first["next_cursor"])
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                 "commit", "-qm", "move HEAD", "--allow-empty")
+        moved = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(head, moved)
+        with self.assertRaisesRegex(ValueError, "queue cursor does not match this workspace and HEAD"):
+            developer.queue_view(self.workspace, first["next_cursor"])
+        fresh = developer.queue_view(self.workspace, limit=1)
+        self.assertEqual(fresh["head_sha"], moved)
+        self.assertTrue(all(item["stale_base"] for item in fresh["candidates"]))
+
     def test_unfinished_queue_binds_cursor_and_filters_closed_and_foreign_work(self):
         def save(index, **extra):
             run_store.save({
