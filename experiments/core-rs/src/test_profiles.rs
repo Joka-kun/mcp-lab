@@ -432,10 +432,35 @@ pub(super) fn discover(
         .map_err(|_| ProfileError::from("invalid or unavailable closed operator fixture"))?;
     // The string is an opaque override key, not a path or a registry lookup.
     // No DB, resource sampling or Broker call is needed even for an unknown ID.
+    discovery(&read_config(&fixture)?, workspace_id)
+}
+
+pub(super) fn discover_live(workspace_id: Option<&str>) -> Result<Payload, Failure> {
+    // Read only the operator's approved profile settings, never request data
+    // or a fixture file. Do not copy unrelated environment variables.
+    let mut config = Config::new();
+    for key in [PROFILES, DEFAULT, OVERRIDES]
+        .into_iter()
+        .chain(OVERLAY.map(|(_, key)| key))
+    {
+        match std::env::var(key) {
+            Ok(value) => {
+                config.insert(key.to_owned(), value);
+            }
+            Err(std::env::VarError::NotPresent) => {}
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err("invalid operator profile configuration".into());
+            }
+        }
+    }
+    discovery(&config, workspace_id)
+}
+
+fn discovery(config: &Config, workspace_id: Option<&str>) -> Result<Payload, Failure> {
     let Approved {
         profiles,
         default_id,
-    } = load(&read_config(&fixture)?, workspace_id)?;
+    } = load(config, workspace_id)?;
     let profiles = profiles
         .into_keys()
         .map(|id| ProfileId {

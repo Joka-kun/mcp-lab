@@ -18,7 +18,7 @@ docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
 安装程序会创建空的 SQLite 注册表并启动 Core、Broker 和集成服务。应用使用 Rust，共享 CI 检查无需 Python。
-只读模式支持 `lab_status`、`workspace_list` 和 `project_list`。
+只读模式支持 `lab_status`、`workspace_list`、`project_list` 和 `dev_test_profiles`。后者仅返回操作员批准的配置标识符和默认配置；缺失或无效配置会被拒绝。
 [`--live-workspace-read-only`](../../INSTALL.md#workspace-observer) 还可检查 Beads 和 OpenSpec 元数据、迁移记录及注销工作区前的依赖关系。
 集成服务每 30 秒检查一次，将同一项目的 2 至 8 个已批准结果合并为一个补丁。合并后仍需单独测试和审查。
 [通用 AGENTS.md 模板](../templates/AGENTS.md)。

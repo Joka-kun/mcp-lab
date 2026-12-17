@@ -102,7 +102,15 @@ fn inventory_and_health() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["lab_status", "project_list", "workspace_list"]);
+    assert_eq!(
+        names,
+        [
+            "dev_test_profiles",
+            "lab_status",
+            "project_list",
+            "workspace_list"
+        ]
+    );
     let before = fs::read(&lab.db).unwrap();
     assert_eq!(&before[60..64], &12u32.to_be_bytes());
     let server = UnixListener::bind(&lab.socket).unwrap();
@@ -361,6 +369,7 @@ fn scoped_inventory_and_receipts() {
     assert_eq!(
         names,
         [
+            "dev_test_profiles",
             "lab_status",
             "project_list",
             "workspace_list",
@@ -499,4 +508,66 @@ fn scoped_reads_refuse_replaced_source_root() {
         true
     );
     assert_eq!(fs::read(&lab.db).unwrap(), before);
+}
+
+#[test]
+fn live_test_profiles_use_operator_policy_only() {
+    let lab = Lab::new();
+    let before = fs::read(&lab.db).unwrap();
+    let policy = json!({
+        "rust-test":{"worker_image":"private-image","check":["/usr/bin/private-check"]},
+        "mixed-test":{"worker_image":"other-image","check":["/usr/bin/other-check"]}
+    });
+    let mut cmd = lab.command();
+    cmd.env("MCP_LAB_TEST_PROFILES_JSON", policy.to_string())
+        .env("MCP_LAB_DEFAULT_TEST_PROFILE", "rust-test")
+        .env(
+            "MCP_LAB_WORKSPACE_TEST_PROFILES_JSON",
+            json!({(ID):"mixed-test"}).to_string(),
+        );
+    let mut s = Session::connect(cmd, &[], true);
+    for (args, default) in [
+        (json!({}), "rust-test"),
+        (json!({"workspace_id":null}), "rust-test"),
+        (json!({"workspace_id":ID}), "mixed-test"),
+        (json!({"workspace_id":"unknown"}), "rust-test"),
+    ] {
+        let reply = s.call("dev_test_profiles", args);
+        assert_eq!(
+            reply["result"]["structuredContent"],
+            json!({"default_profile_id":default,"profiles":[
+                {"id":"mixed-test","default":default=="mixed-test"},
+                {"id":"rust-test","default":default=="rust-test"}
+            ]}),
+            "{reply}"
+        );
+        assert!(!reply.to_string().contains("private-image"));
+        assert!(!reply.to_string().contains("private-check"));
+    }
+    for args in [
+        json!({"workspace_id":1}),
+        json!({"MCP_LAB_TEST_PROFILES_JSON":policy}),
+        json!({"access_profile":"full"}),
+    ] {
+        let reply = s.call("dev_test_profiles", args);
+        assert!(reply.get("error").is_some() || reply["result"]["isError"] == true);
+    }
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+    fs::remove_file(&lab.db).unwrap();
+    assert_eq!(
+        invoke(&mut s, "dev_test_profiles")["default_profile_id"],
+        "rust-test"
+    );
+    let mut missing = lab.observe();
+    assert_eq!(
+        missing.call("dev_test_profiles", json!({}))["result"]["isError"],
+        true
+    );
+    let mut cmd = lab.command();
+    cmd.env("MCP_LAB_TEST_PROFILES_JSON", "not-json");
+    let mut invalid = Session::connect(cmd, &[], true);
+    assert_eq!(
+        invalid.call("dev_test_profiles", json!({}))["result"]["isError"],
+        true
+    );
 }

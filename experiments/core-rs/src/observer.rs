@@ -182,7 +182,10 @@ impl Observer {
     }
 
     pub(super) fn supports(name: &str) -> bool {
-        matches!(name, "lab_status" | "workspace_list" | "project_list")
+        matches!(
+            name,
+            "lab_status" | "workspace_list" | "project_list" | "dev_test_profiles"
+        )
     }
 
     pub(super) fn workspace_tool(name: &str) -> bool {
@@ -242,6 +245,9 @@ impl Observer {
     }
 
     pub(super) fn call(&self, name: &str, id: Option<&str>) -> Result<Payload, Failure> {
+        if name == "dev_test_profiles" {
+            return crate::test_profiles::discover_live(id);
+        }
         if let Some(id) = id {
             return self.workspace(name, id);
         }

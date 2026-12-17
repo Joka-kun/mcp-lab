@@ -39,7 +39,7 @@ Connect a trusted stdio MCP client to the following command.
 docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
-The basic observer exposes lab_status, workspace_list and project_list.
+The basic observer exposes `lab_status`, `workspace_list`, `project_list` and `dev_test_profiles`. The last tool lists only operator-approved profile IDs and defaults; an absent or invalid profile configuration is rejected.
 The [workspace observer](INSTALL.md#workspace-observer) also checks Beads and OpenSpec metadata, migration receipts and dependencies before unregistering a workspace.
 A fresh install creates a private SQLite registry. Both lists start empty.
 The application runs on Rust. Shell scripts bootstrap Docker. The shared CI checks run without Python.
