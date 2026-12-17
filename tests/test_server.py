@@ -143,6 +143,21 @@ def _clean_root_with_manifest():
         yield root
 
 class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
+    async def test_delivery_destinations_parser_is_bounded_and_cached(self):
+        from mcp_lab.server import _parse_delivery_destinations
+
+        _parse_delivery_destinations.cache_clear()
+        self.addCleanup(_parse_delivery_destinations.cache_clear)
+        raw = json.dumps({"workspace-id": "worker-output"})
+        first = _parse_delivery_destinations(raw)
+        second = _parse_delivery_destinations(raw)
+        self.assertIs(first, second)
+        self.assertEqual(_parse_delivery_destinations.cache_info().hits, 1)
+        with self.assertRaisesRegex(ValueError, "must be a JSON object"):
+            _parse_delivery_destinations("[]")
+        with self.assertRaisesRegex(ValueError, "configuration limit"):
+            _parse_delivery_destinations(" " * 32769)
+
     async def test_stale_graph_guidance_excludes_native_error_text(self):
         from mcp_lab.codebase import CodebaseMemoryError
         with patch("mcp_lab.codebase.query_graph", side_effect=CodebaseMemoryError("private diagnostic")):
