@@ -150,6 +150,13 @@ pub(super) fn read(
     if !writable {
         return Err(RunError::WriteOptInRequired.into());
     }
+    // JSON normalization can expand a receipt (for example 1e1 -> 10.0).
+    // Never persist a row that stored_run cannot subsequently read. Serialize
+    // before acquiring the writer lock so large receipts do not extend it.
+    let payload = serde_json::to_string(legacy.data())?;
+    if payload.len() > MAX_RUN_BYTES {
+        return Err("fixture workflow row exceeds its size limit".into());
+    }
     fixture.write(|tx| {
         // Another full process may have imported this receipt while we read it.
         if let Some(run) = stored_run(tx, run_id)? {
@@ -158,12 +165,7 @@ pub(super) fn read(
         let attempt_id = legacy.attempts().last().and_then(|a| a["id"].as_str());
         tx.execute(
             "INSERT INTO workflow_runs(id, status, attempt_id, payload) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                run_id,
-                legacy.status(),
-                attempt_id,
-                serde_json::to_string(legacy.data())?
-            ],
+            params![run_id, legacy.status(), attempt_id, payload],
         )?;
         tx.execute(
             "INSERT INTO workflow_events(run_id, status, attempt_id) VALUES (?1, ?2, ?3)",
@@ -176,6 +178,80 @@ pub(super) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanded_legacy_receipt_is_rejected_without_writing() -> Result<(), Failure> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+        let root =
+            std::path::Path::new("/tmp").join(format!("mcp-lab-run-size-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        (|| -> Result<(), Failure> {
+            let path = root.join(crate::fixture::WRITABLE_DATABASE);
+            let db = Connection::open(&path)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
+            db.execute_batch(
+                "CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, attempt_id TEXT, payload TEXT NOT NULL);
+                 CREATE TABLE workflow_events (run_id TEXT, status TEXT, attempt_id TEXT);",
+            )?;
+            drop(db);
+            let id = "a".repeat(32);
+            let runs = root.join("runs");
+            let run_path = runs.join(&id);
+            for dir in [&runs, &run_path] {
+                std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+            }
+            let receipt = format!(
+                r#"{{"id":"{id}","status":"verified","attempts":[],"extra":[{}0]}}"#,
+                "1e1,".repeat(225_000)
+            );
+            assert!(receipt.len() < MAX_RUN_BYTES);
+            let parsed: Value = serde_json::from_str(&receipt)?;
+            assert!(serde_json::to_string(&parsed)?.len() > MAX_RUN_BYTES);
+            let file = run_path.join("run.json");
+            std::fs::write(&file, receipt)?;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+
+            let fixture = Fixture::open_disposable(&root, true)?;
+            let dir = directory(&fixture, &id)?;
+            assert!(read(&fixture, dir.as_ref(), &id, false, false).is_ok());
+            let refused = read(&fixture, dir.as_ref(), &id, true, true);
+            let db = fixture.database()?;
+            for table in ["workflow_runs", "workflow_events"] {
+                let count: i64 =
+                    db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+                assert_eq!(count, 0, "oversized import mutated {table}");
+            }
+            let Err(error) = refused else {
+                panic!("oversized import reported success");
+            };
+            assert_eq!(
+                error.to_string(),
+                "fixture workflow row exceeds its size limit"
+            );
+
+            // A smaller receipt must still import exactly once and remain readable.
+            std::fs::write(
+                &file,
+                format!(r#"{{"id":"{id}","status":"verified","attempts":[]}}"#),
+            )?;
+            read(&fixture, dir.as_ref(), &id, true, true)?;
+            read(&fixture, dir.as_ref(), &id, true, true)?;
+            assert!(stored_run(&db, &id)?.is_some());
+            let count: i64 =
+                db.query_row("SELECT COUNT(*) FROM workflow_events", [], |r| r.get(0))?;
+            assert_eq!(count, 1);
+            Ok(())
+        })()
+    }
 
     #[test]
     fn validate_id_accepts_32_lowercase_hex() {
