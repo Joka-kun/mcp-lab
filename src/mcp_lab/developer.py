@@ -1327,6 +1327,10 @@ def run_results(
 _QUEUE_CURSOR_LIMIT = 512
 
 
+class _DuplicateCursorField(ValueError):
+    """A syntactically valid but ambiguous queue cursor."""
+
+
 def _workspace_queue(workspace_id: str, cursor: str | None, limit: int, view: str) -> dict[str, Any]:
     from mcp_lab.workspace_files import _workspace
 
@@ -1345,7 +1349,16 @@ def _workspace_queue(workspace_id: str, cursor: str | None, limit: int, view: st
             raise ValueError("invalid queue cursor")
         try:
             raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-            token = json.loads(raw)
+            # Reject ambiguous objects instead of letting the last field win.
+            def unique_fields(pairs):
+                fields = dict(pairs)
+                if len(fields) != len(pairs):
+                    raise _DuplicateCursorField
+                return fields
+
+            token = json.loads(raw, object_pairs_hook=unique_fields)
+        except _DuplicateCursorField as exc:
+            raise ValueError("queue cursor does not match this workspace and HEAD") from exc
         except (ValueError, json.JSONDecodeError) as exc:
             raise ValueError("invalid queue cursor") from exc
         if (not isinstance(token, dict) or set(token) != {*scope, "sequence", "offset"}
