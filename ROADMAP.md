@@ -8,7 +8,7 @@
 
 ### Текущая проверка
 
-В PR #281 добавлены hardening-изменения для Codebase Memory receipt, fixture write-capability/path confinement, Superpowers skill file traversal/size bound и action-level backup permissions. Они остаются **неподтверждёнными до успешного CI на актуальном HEAD**; не отмечать P0 закрытыми только по факту коммита.
+В PR #281 добавлены hardening-изменения для Codebase Memory receipt, fixture write-capability/path confinement, Superpowers skill file traversal/size bound и action-level backup permissions. На точном HEAD `571e79c1c6c304b551689f514adc6546063f8b91c02e9496f94c969a972ffdb6` прошли Rust Core parity, основной CI и Secret Scan. Это подтверждает проверки текущего коммита, но **не закрывает P0 целиком**: остаются независимая permission oracle, side-effect/fault-injection проверки, native Beads lifecycle и полноценный workflow/Broker/Worker parity. Не отмечать P0 закрытыми только по факту CI.
 
 ### Этапы перехода
 
