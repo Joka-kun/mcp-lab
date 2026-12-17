@@ -699,7 +699,7 @@ fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {
     // Python's process adapter strips stdout before hashing or previewing it.
     let status = status
         .stdout
-        .trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c));
+        .trim_matches(crate::python_text::is_whitespace);
     let status_sha = crate::lower_hex(&Sha256::digest(status.as_bytes()));
     Ok(json!({
         "head_sha": head,
