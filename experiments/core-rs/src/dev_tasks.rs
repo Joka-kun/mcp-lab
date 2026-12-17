@@ -1097,6 +1097,7 @@ pub(super) fn dev_task_dependency(
     let operation = optional_str(&args, "operation")?.unwrap_or_else(|| "add".to_owned());
     let dependency_type =
         optional_str(&args, "dependency_type")?.unwrap_or_else(|| "blocks".to_owned());
+    validate_edge(&task_id, &depends_on, &operation, &dependency_type)?;
     if native::available(fixture, &workspace) {
         let client = native::client(fixture, &workspace)?;
         return native::edge(

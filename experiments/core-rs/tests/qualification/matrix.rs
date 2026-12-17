@@ -282,6 +282,31 @@ fn rejected_task_creation_leaves_fixture_unchanged() {
 }
 
 #[test]
+fn rejected_task_dependency_leaves_fixture_unchanged() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    private(dir.path());
+    let root = dir.path().join("fixture");
+    seed(&root);
+    let valid = json!({
+        "workspace_id":"00000000-0000-4000-8000-000000000000",
+        "task_id":"mcp-1", "depends_on":"mcp-2"
+    });
+    for args in [
+        valid.clone(),
+        json!({"workspace_id":valid["workspace_id"],"task_id":"mcp-1","depends_on":"mcp-1"}),
+        json!({"workspace_id":valid["workspace_id"],"task_id":"mcp-1","depends_on":"mcp-2","operation":"invalid"}),
+    ] {
+        let before = snapshot(&root);
+        let reply = Session::start(&root, &[], false).call("dev_task_dependency", args);
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(
+            before == snapshot(&root),
+            "rejected dependency changed fixture"
+        );
+    }
+}
+
+#[test]
 #[ignore = "run explicitly against the CI-selected binary"]
 fn parity_matrix() {
     let dir = tempfile::Builder::new()
