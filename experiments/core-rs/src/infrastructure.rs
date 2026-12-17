@@ -3601,3 +3601,236 @@ mod sudo_consent_tests {
         );
     }
 }
+// ---------------------------------------------------------------------------
+// Target registration (src/mcp_lab/infrastructure_state.py register_target).
+// ---------------------------------------------------------------------------
+
+/// Read-only operation IDs a provider may grant, mirroring the trusted catalog.
+fn provider_read_only_operations(provider: &str) -> &'static [&'static str] {
+    match provider {
+        "docker" => &[
+            "docker.inventory",
+            "docker.privilege",
+            "docker.container.inspect",
+            "docker.container.logs",
+            "docker.container.stats",
+            "docker.images.list",
+            "docker.networks.list",
+            "docker.volumes.list",
+        ],
+        "compose" => &["compose.config", "compose.ps"],
+        "linux" => &[
+            "linux.host",
+            "linux.modules",
+            "linux.processes",
+            "linux.services",
+            "linux.journal",
+            "linux.filesystem",
+            "linux.service.status",
+        ],
+        "network" => &[
+            "network.interfaces",
+            "network.routes",
+            "network.dns",
+            "network.connectivity",
+            "network.route.show",
+        ],
+        _ => &[],
+    }
+}
+
+fn provider_capabilities(provider: &str) -> &'static [&'static str] {
+    match provider {
+        "docker" => &[
+            "docker.inventory",
+            "docker.container.inspect",
+            "docker.container.logs",
+            "docker.container.stats",
+            "docker.images.list",
+            "docker.networks.list",
+            "docker.volumes.list",
+            "docker.privilege",
+        ],
+        "compose" => &["compose.ps", "compose.config"],
+        "linux" => &[
+            "linux.host",
+            "linux.modules",
+            "linux.processes",
+            "linux.services",
+            "linux.journal",
+            "linux.filesystem",
+            "linux.service.status",
+            "linux.service.start",
+            "linux.service.stop",
+            "linux.service.restart",
+            "linux.service.enable",
+            "linux.service.disable",
+        ],
+        "network" => &[
+            "network.interfaces",
+            "network.routes",
+            "network.dns",
+            "network.connectivity",
+            "network.route.add",
+            "network.route.show",
+            "network.route.del",
+        ],
+        _ => &[],
+    }
+}
+
+fn name_key(value: &str) -> String {
+    value.chars().flat_map(char::to_lowercase).collect()
+}
+
+fn validate_name(name: &str) -> Result<String, Failure> {
+    let normalized = name.to_string();
+    let trimmed = normalized.trim();
+    let mut chars = trimmed.chars();
+    let Some(first) = chars.next() else {
+        return Err("target name must contain 1-64 safe characters".into());
+    };
+    if !first.is_alphanumeric() && first != '_' {
+        return Err("target name must contain 1-64 safe characters".into());
+    }
+    let rest: String = chars.collect();
+    if trimmed.chars().count() > 64
+        || !rest
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == ' ' || c == '.' || c == '-')
+        || trimmed.chars().any(|c| (c as u32) < 32)
+    {
+        return Err("target name must contain 1-64 safe characters".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_endpoint(endpoint: &str) -> Result<(), Failure> {
+    if endpoint.len() > 512 {
+        return Err("target endpoint is invalid".into());
+    }
+    if endpoint == "local" {
+        return Ok(());
+    }
+    let Some(rest) = endpoint.strip_prefix("ssh://") else {
+        return Err("SSH target endpoint is invalid".into());
+    };
+    let (userinfo, hostport) = rest.split_once('@').ok_or("SSH target endpoint is invalid")?;
+    let (host, port) = match hostport.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (hostport, None),
+    };
+    if userinfo.is_empty()
+        || !userinfo
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
+        || host.is_empty()
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
+    {
+        return Err("remote targets require ssh://user@host[:port] without paths or options".into());
+    }
+    if let Some(port) = port {
+        let Ok(port) = port.parse::<u16>() else {
+            return Err("SSH port is invalid".into());
+        };
+        if port == 0 {
+            return Err("SSH port is invalid".into());
+        }
+    }
+    Ok(())
+}
+
+fn sha256_valid(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn identifier_valid(value: &str) -> bool {
+    let mut chars = value.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphanumeric())
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
+}
+
+/// Register one operator-provided read-only diagnostic target.
+pub(super) fn infrastructure_register(
+    name: &str,
+    provider: &str,
+    endpoint: &str,
+    host_key_sha256: Option<&str>,
+    credential_ref: Option<&str>,
+    operations: &[String],
+) -> Result<Payload, Failure> {
+    if !matches!(provider, "docker" | "compose" | "linux" | "network") {
+        return Err("provider must be docker, compose, linux or network".into());
+    }
+    let normalized_name = validate_name(name)?;
+    validate_endpoint(endpoint)?;
+    if endpoint != "local" {
+        if !host_key_sha256.is_some_and(|sha| sha256_valid(sha)) {
+            return Err("remote targets require a pinned host-key SHA-256".into());
+        }
+        if !credential_ref.is_some_and(|cred| identifier_valid(cred)) {
+            return Err("remote targets require a valid credential reference".into());
+        }
+    } else if host_key_sha256.is_some() || credential_ref.is_some() {
+        return Err("local targets cannot use SSH host keys or credentials".into());
+    }
+    // The CLI grants only read-only operations; validate membership and duplicates.
+    let allowed = provider_read_only_operations(provider);
+    let mut sorted: Vec<String> = operations.to_vec();
+    sorted.sort();
+    if sorted.len() != operations.len() {
+        return Err("allowed operations must not contain duplicates".into());
+    }
+    for op in &sorted {
+        if !allowed.contains(&op.as_str()) {
+            return Err("allowed operation is not supported by this provider".into());
+        }
+    }
+    let now = now_utc();
+    let target_id = uuid::Uuid::new_v4().to_string();
+    let mut db = register_database()?;
+    let transaction = db.transaction()?;
+    let existing: Option<String> = transaction
+        .query_row(
+            "SELECT id FROM infrastructure_targets WHERE name_key = ?1",
+            [name_key(&normalized_name)],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if existing.is_some() {
+        return Err("target name is already registered".into());
+    }
+    transaction.execute(
+        "INSERT INTO infrastructure_targets (
+            id, name, name_key, provider, endpoint, host_key_sha256, credential_ref,
+            privilege_level, enabled, capabilities_json, allowed_operations_json,
+            rootful_accepted, created_at, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, 0, ?11, ?11)",
+        params![
+            target_id,
+            normalized_name,
+            name_key(&normalized_name),
+            provider,
+            endpoint,
+            host_key_sha256,
+            credential_ref,
+            "unknown",
+            serde_json::to_string(provider_capabilities(provider))?,
+            serde_json::to_string(&sorted)?,
+            now,
+        ],
+    )?;
+    transaction.commit()?;
+    let created = get_target(&db, &target_id)?.ok_or("registered target disappeared")?;
+    Payload::object(serde_json::to_value(created)?)
+}
+
+fn register_database() -> Result<Connection, Failure> {
+    let dir = std::env::var_os("MCP_LAB_SPIKE_DIR").ok_or("MCP_LAB_SPIKE_DIR is required")?;
+    Ok(crate::fixture::Fixture::open(Path::new(&dir), true)?.database()?)
+}

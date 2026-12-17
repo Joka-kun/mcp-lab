@@ -1,8 +1,12 @@
 #![forbid(unsafe_code)]
 //! MCP and operator CLI. Only observation and explicit inventory commands read live state.
+mod artifacts;
+mod broker;
 mod broker_health;
 mod capacity;
+mod cli;
 mod codebase_docs;
+mod deploy;
 mod dev_queue;
 mod dev_tasks;
 mod dev_workflow;
@@ -23,6 +27,7 @@ mod openspec_native;
 mod project_catalog;
 mod project_name;
 mod project_remotes;
+mod projects_cli;
 mod python_text;
 mod queue_ledger;
 mod registry_cli;
@@ -2243,7 +2248,14 @@ impl ServerHandler for Spike {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
-    let mut args = env::args_os().skip(1).peekable();
+    let argv: Vec<std::ffi::OsString> = env::args_os().skip(1).collect();
+    if let Some(first) = argv.first().and_then(|s| s.to_str()) {
+        if cli::is_cli_command(first) {
+            let state_dir = cli::resolve_state_dir(&argv[1..]);
+            std::process::exit(cli::dispatch_to(argv, &state_dir, &mut std::io::stdout()));
+        }
+    }
+    let mut args = argv.into_iter().peekable();
     // Both the canonical stdio argv and the short fixture form use the same guards.
     let flag = match args.next() {
         Some(cmd) if cmd == "--version" && args.peek().is_none() => {

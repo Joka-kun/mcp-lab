@@ -1490,3 +1490,106 @@ mod backup_tests {
         backup_can_be_verified(false, "state.sqlite3");
     }
 }
+/// Restore one workspace's Beads store from a backup bundle.
+///
+/// Mirrors `src/mcp_lab/backup.py` restore_beads: verify the bundle manifest,
+/// select the workspace's export (or the legacy managed backup), stage it and
+/// run the pinned Beads restore.
+pub(super) fn lab_restore_beads(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    bundle: &str,
+    quiesced: bool,
+) -> Result<Payload, Failure> {
+    if !quiesced {
+        return Err(
+            "stop independent Beads writers and pass --beads-quiesced to confirm replacement".into(),
+        );
+    }
+    let manifest = verify_backup(fixture, bundle)?;
+    let workspace_root: String = {
+        let db = fixture.database()?;
+        db.query_row(
+            "SELECT root_path FROM workspaces WHERE id = ?1",
+            [workspace_id],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(|_| "unknown workspace ID".to_string())?
+    };
+    let (source, records): (std::path::PathBuf, Map<String, Value>) =
+        if let Some(stores) = manifest.get("beads_stores").and_then(Value::as_object) {
+            let entry = stores
+                .get(workspace_id)
+                .and_then(Value::as_object)
+                .ok_or("Beads restore requires an export captured for the original registered workspace")?;
+            if entry.get("path").and_then(Value::as_str) != Some(workspace_root.as_str()) {
+                return Err(
+                    "Beads restore requires an export captured for the original registered workspace".into(),
+                );
+            }
+            let prefix = format!("{workspace_id}/");
+            let records: Map<String, Value> = manifest
+                .get("beads_files")
+                .and_then(Value::as_object)
+                .map(|files| {
+                    files
+                        .iter()
+                        .filter(|(key, _)| key.starts_with(&prefix))
+                        .map(|(key, value)| (key[prefix.len()..].to_string(), value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if records.is_empty() {
+                return Err("the bundle does not contain this workspace's Beads backup".into());
+            }
+            (std::path::Path::new(bundle).join("beads").join(workspace_id), records)
+        } else {
+            let managed = manifest.get("beads_workspace");
+            let expected = json!({ "id": workspace_id, "path": workspace_root });
+            if managed != Some(&expected) {
+                return Err(
+                    "Beads restore requires a managed backup for the original registered workspace".into(),
+                );
+            }
+            let records = manifest
+                .get("beads_files")
+                .and_then(Value::as_object)
+                .ok_or("the bundle does not contain a Beads backup")?
+                .clone();
+            if records.is_empty() {
+                return Err("the bundle does not contain a Beads backup".into());
+            }
+            (std::path::Path::new(bundle).join("beads"), records)
+        };
+    if !source.is_dir() {
+        return Err("the bundle does not contain this workspace's Beads backup".into());
+    }
+    let staged = fixture.path().join("restore-beads-tmp").join("beads");
+    copy_beads_tree(&source, &staged)?;
+    let binary = crate::artifacts::component_binary(fixture.path(), "beads")?;
+    let mut command = std::process::Command::new(binary);
+    command.arg("restore").arg(&staged).arg("--force");
+    command.current_dir(fixture.path());
+    let output = crate::native_process::bounded(&mut command, &[], Duration::from_secs(120), 8192)
+        .map_err(|error| format!("Beads restore failed: {error:?}"))?;
+    if output.returncode != 0 {
+        return Err(format!("Beads restore failed: {}", output.stderr.trim()).into());
+    }
+    let _ = std::fs::remove_dir_all(&staged);
+    Payload::object(json!({ "workspace_id": workspace_id, "restored": true }))
+}
+
+fn copy_beads_tree(source: &std::path::Path, destination: &std::path::Path) -> Result<(), Failure> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if path.is_dir() {
+            copy_beads_tree(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}

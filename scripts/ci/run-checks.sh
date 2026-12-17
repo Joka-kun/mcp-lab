@@ -90,6 +90,17 @@ export PATH="$venv_dir/bin:$PATH"
 export MCP_LAB_STDIO_COMMAND="$venv_dir/bin/mcp-lab"
 export GITHUB_WORKSPACE="$root"
 
+# The Rust Core is the single executable surface for smokes that have a native
+# equivalent. Resolve it the same way the ./mcp-lab wrapper does.
+rust_bin="$root/experiments/core-rs/target/release/mcp-lab-core-spike"
+if [ ! -x "$rust_bin" ]; then
+    rust_bin="$root/experiments/core-rs/target/debug/mcp-lab-core-spike"
+fi
+if [ ! -x "$rust_bin" ]; then
+    echo "run-checks: Rust Core binary not found; run: cd experiments/core-rs && cargo build --release" >&2
+    exit 1
+fi
+
 pass=0
 fail=0
 skip=0
@@ -266,15 +277,15 @@ check "whitespace"          git diff --check
 
 # Phase 2 — bootstrap the pinned Developer Ecosystem when something is missing,
 # then resolve the checksum-verified component binaries for the smokes.
-bin_json="$(mcp-lab components list)"
+bin_json="$("$rust_bin" components list)"
 if ! printf '%s' "$bin_json" | "$py" -c '
 import json, sys
 items = {i["id"]: i for i in json.load(sys.stdin)}
 sys.exit(0 if all(items.get(c, {}).get("installed") for c in ("beads", "openspec", "codebase-memory")) else 1)
 '; then
     echo "== bootstrapping Developer Ecosystem =="
-    mcp-lab bootstrap --profile developer
-    bin_json="$(mcp-lab components list)"
+    "$rust_bin" bootstrap
+    bin_json="$("$rust_bin" components list)"
 fi
 echo "== resolving component binaries =="
 BEADS_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="beads"][0])')"
@@ -290,6 +301,12 @@ registry_status=missing
 if [ -d "$MCP_LAB_STATE_DIR" ]; then registry_status=present; fi
 "$py" -c 'from mcp_lab import state; state.private_state_dir()' > /dev/null || true
 echo "Phase 3 state: root=$MCP_LAB_ROOT registry=$MCP_LAB_STATE_DIR ($registry_status)"
+
+# Phase 3.5 — Rust Core smokes for commands with a native equivalent.
+check "rust-status"          "$rust_bin" status
+check "rust-doctor"          "$rust_bin" doctor
+check "rust-workspace-list"  "$rust_bin" workspace list
+check "rust-components-list" "$rust_bin" components list
 
 # Phase 4 — integration smokes against the bootstrapped ecosystem.
 check "public-metadata" "$py" scripts/check_public_metadata.py
