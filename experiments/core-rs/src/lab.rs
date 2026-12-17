@@ -344,34 +344,43 @@ fn hash_backup_file(
 }
 
 fn inventory(dir: &Directory) -> Result<Map<String, Value>, Failure> {
-    // Reuse the read buffer throughout this walk. Only bytes from the current
-    // read are hashed, and each file gets a fresh digest.
-    inventory_with_buffer(dir, &mut [0; HASH_BUFFER_SIZE])
+    // One map and reusable path/read buffers for the whole traversal.
+    let mut records = Map::new();
+    inventory_with_buffer(
+        dir,
+        &mut [0; HASH_BUFFER_SIZE],
+        &mut String::new(),
+        &mut records,
+    )?;
+    Ok(records)
 }
 
 fn inventory_with_buffer(
     dir: &Directory,
     buffer: &mut [u8; HASH_BUFFER_SIZE],
-) -> Result<Map<String, Value>, Failure> {
-    let mut records = Map::new();
+    path: &mut String,
+    records: &mut Map<String, Value>,
+) -> Result<(), Failure> {
     for entry in dir.entries()? {
         let entry = entry?;
         let name = entry.file_name().to_str()?;
         if name == "." || name == ".." {
             continue;
         }
+        let parent_len = path.len();
+        path.push_str(name);
         if entry.file_type() == FileType::Directory {
-            for (key, value) in inventory_with_buffer(&dir.subdir(name)?, buffer)? {
-                records.insert(format!("{name}/{key}"), value);
-            }
+            path.push('/');
+            inventory_with_buffer(&dir.subdir(name)?, buffer, path, records)?;
         } else {
             let file = dir.open_file(name, u64::MAX)?;
             let before = rustix::fs::fstat(&file)?;
             let digest = hash_backup_file(file, &before, buffer)?;
-            records.insert(name.to_owned(), json!(digest));
+            records.insert(path.clone(), json!(digest));
         }
+        path.truncate(parent_len);
     }
-    Ok(records)
+    Ok(())
 }
 fn check_database(fd: &File) -> Result<(), Failure> {
     let path = format!("/proc/self/fd/{}", fd.as_raw_fd());
@@ -1043,6 +1052,40 @@ mod bounded_io_tests {
 mod backup_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn backup_inventory_preserves_nested_paths_and_digests() -> Result<(), Failure> {
+        let root = std::env::temp_dir().join(format!("mcp-lab-inventory-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        std::fs::create_dir_all(root.join("alpha/日本語/deep"))?;
+        std::fs::create_dir_all(root.join("beta/empty"))?;
+        let files = [
+            ("root.txt", b"root".as_slice()),
+            ("alpha/leaf.txt", b"first".as_slice()),
+            ("alpha/日本語/deep/leaf.txt", b"nested".as_slice()),
+            ("beta/leaf.txt", b"".as_slice()),
+        ];
+        let mut expected = Map::new();
+        for (name, data) in files {
+            std::fs::write(root.join(name), data)?;
+            expected.insert(name.to_owned(), json!(hash_reader(data)?));
+        }
+        let fd = rustix::fs::open(
+            &root,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let directory = Directory::from_fd(fd);
+        assert_eq!(inventory(&directory)?, expected);
+        Ok(())
+    }
 
     #[test]
     fn backup_manifest_rejects_duplicate_fields() -> Result<(), Failure> {
