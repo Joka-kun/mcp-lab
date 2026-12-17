@@ -1184,42 +1184,61 @@ fn permission_allowed_for_class(
     }
 }
 
+// Bound the number of RPCs waiting for admission, not only those running. A
+// pending permit is acquired before the slots semaphore and released as soon as
+// the blocking job starts, so a flood cannot grow the waiting queue without
+// bound. Overload is an explicit, fixed rejection.
+const MAX_PENDING_ADMISSION: usize = 256;
+
+#[derive(Debug)]
+struct Overload;
+
 // Keep admission with the actual blocking work, even if its MCP request is cancelled.
 async fn run_blocking<T: Send + 'static>(
     slots: &Arc<Semaphore>,
+    pending: &Arc<Semaphore>,
     cancelled: impl std::future::Future<Output = ()>,
     work: impl FnOnce() -> T + Send + 'static,
-) -> Option<T> {
+) -> Result<Option<T>, Overload> {
+    let pending_permit = Arc::clone(pending)
+        .try_acquire_owned()
+        .map_err(|_| Overload)?;
     tokio::select! {
         biased;
-        _ = cancelled => None,
+        _ = cancelled => Ok(None),
         result = async {
             let permit = Arc::clone(slots).acquire_owned().await.ok()?;
+            drop(pending_permit);
             tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 work()
             })
             .await
             .ok()
-        } => result,
+        } => Ok(result),
     }
 }
 
 async fn run_async<T: Send + 'static>(
     slots: &Arc<Semaphore>,
+    pending: &Arc<Semaphore>,
     cancelled: impl std::future::Future<Output = ()>,
     work: impl std::future::Future<Output = T> + Send + 'static,
-) -> Option<T> {
+) -> Result<Option<T>, Overload> {
+    let pending_permit = Arc::clone(pending)
+        .try_acquire_owned()
+        .map_err(|_| Overload)?;
     tokio::select! {
         biased;
-        _ = cancelled => None,
+        _ = cancelled => Ok(None),
         result = async {
             let permit = Arc::clone(slots).acquire_owned().await.ok()?;
+            drop(pending_permit);
             tokio::spawn(async move {
                 let _permit = permit;
                 work.await
             }).await.ok()
-        } => result,
+        } => Ok(result),
     }
 }
 
@@ -1232,6 +1251,7 @@ struct Spike {
     profile: Profile,
     sessions: sessions::Sessions,
     blocking: Arc<Semaphore>,
+    pending: Arc<Semaphore>,
     catalog: Catalog,
     scope: Option<local_transport::Scope>,
 }
@@ -1414,12 +1434,16 @@ impl ServerHandler for Spike {
         let dir = self.dir.clone();
         macro_rules! blocking {
             ($work:expr) => {
-                run_blocking(&self.blocking, context.ct.cancelled(), $work).await
+                run_blocking(&self.blocking, &self.pending, context.ct.cancelled(), $work)
+                    .await
+                    .unwrap_or(None)
             };
         }
         macro_rules! async_work {
             ($work:expr $(,)?) => {
-                run_async(&self.blocking, context.ct.cancelled(), $work).await
+                run_async(&self.blocking, &self.pending, context.ct.cancelled(), $work)
+                    .await
+                    .unwrap_or(None)
             };
         }
         if self.native_owner && !matches!(read, FixtureTool::DevSessionOpen) {
@@ -2384,6 +2408,7 @@ async fn main() -> Result<(), Failure> {
         blocking: Arc::new(Semaphore::new(
             std::thread::available_parallelism().map_or(1, |count| count.get()),
         )),
+        pending: Arc::new(Semaphore::new(MAX_PENDING_ADMISSION)),
         catalog,
         scope,
     };
@@ -2812,14 +2837,21 @@ mod blocking_admission_tests {
     #[tokio::test]
     async fn cancellation_keeps_slot_until_blocking_work_exits() {
         let slots = Arc::new(Semaphore::new(1));
+        let pending = Arc::new(Semaphore::new(MAX_PENDING_ADMISSION));
         let (started_tx, started_rx) = oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let worker_slots = Arc::clone(&slots);
+        let pending_for_task = Arc::clone(&pending);
         let request = tokio::spawn(async move {
-            run_blocking(&worker_slots, std::future::pending(), move || {
-                started_tx.send(()).unwrap();
-                release_rx.recv().unwrap();
-            })
+            run_blocking(
+                &worker_slots,
+                &pending_for_task,
+                std::future::pending(),
+                move || {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                },
+            )
             .await
         });
         started_rx.await.unwrap();
@@ -2829,7 +2861,9 @@ mod blocking_admission_tests {
         release_tx.send(()).unwrap();
         assert!(retained);
         assert_eq!(
-            run_blocking(&slots, std::future::pending(), || 42).await,
+            run_blocking(&slots, &pending, std::future::pending(), || 42)
+                .await
+                .unwrap(),
             Some(42)
         );
     }
@@ -2837,12 +2871,18 @@ mod blocking_admission_tests {
     #[tokio::test]
     async fn cancelled_waiter_never_starts_blocking_work() {
         let slots = Arc::new(Semaphore::new(1));
+        let pending = Arc::new(Semaphore::new(MAX_PENDING_ADMISSION));
         let occupied = slots.acquire().await.unwrap();
         let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = Arc::clone(&started);
-        let mut queued = Box::pin(run_blocking(&slots, std::future::pending(), move || {
-            flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        }));
+        let mut queued = Box::pin(run_blocking(
+            &slots,
+            &pending,
+            std::future::pending(),
+            move || {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            },
+        ));
         std::future::poll_fn(|cx| {
             assert!(queued.as_mut().poll(cx).is_pending());
             Poll::Ready(())
@@ -2851,7 +2891,9 @@ mod blocking_admission_tests {
         drop(queued);
         drop(occupied);
         assert_eq!(
-            run_blocking(&slots, std::future::pending(), || 7).await,
+            run_blocking(&slots, &pending, std::future::pending(), || 7)
+                .await
+                .unwrap(),
             Some(7)
         );
         assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
@@ -2860,12 +2902,14 @@ mod blocking_admission_tests {
     #[tokio::test]
     async fn cancellation_signal_prevents_queued_work() {
         let slots = Arc::new(Semaphore::new(1));
+        let pending = Arc::new(Semaphore::new(MAX_PENDING_ADMISSION));
         let occupied = slots.acquire().await.unwrap();
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = Arc::clone(&started);
         let mut queued = Box::pin(run_blocking(
             &slots,
+            &pending,
             async {
                 let _ = cancel_rx.await;
             },
@@ -2880,20 +2924,23 @@ mod blocking_admission_tests {
         .await;
         cancel_tx.send(()).unwrap();
         drop(occupied);
-        assert_eq!(queued.await, None);
+        assert_eq!(queued.await.unwrap(), None);
         assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[tokio::test]
     async fn cancellation_signal_retains_running_permit() {
         let slots = Arc::new(Semaphore::new(1));
+        let pending = Arc::new(Semaphore::new(MAX_PENDING_ADMISSION));
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let (started_tx, started_rx) = oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let worker_slots = Arc::clone(&slots);
+        let pending_for_task = Arc::clone(&pending);
         let request = tokio::spawn(async move {
             run_blocking(
                 &worker_slots,
+                &pending_for_task,
                 async {
                     let _ = cancel_rx.await;
                 },
@@ -2906,13 +2953,39 @@ mod blocking_admission_tests {
         });
         started_rx.await.unwrap();
         cancel_tx.send(()).unwrap();
-        assert_eq!(request.await.unwrap(), None);
+        assert!(matches!(request.await.unwrap(), Ok(None)));
         let retained = slots.try_acquire().is_err();
         release_tx.send(()).unwrap();
         assert!(retained);
         assert_eq!(
-            run_blocking(&slots, std::future::pending(), || 42).await,
+            run_blocking(&slots, &pending, std::future::pending(), || 42)
+                .await
+                .unwrap(),
             Some(42)
         );
+    }
+
+    #[tokio::test]
+    async fn pending_queue_is_bounded_and_releases_after_completion() {
+        let slots = Arc::new(Semaphore::new(1));
+        let pending = Arc::new(Semaphore::new(2));
+        let occupied = slots.acquire().await.unwrap();
+        let mut q1 = Box::pin(run_blocking(&slots, &pending, std::future::pending(), || 1));
+        let mut q2 = Box::pin(run_blocking(&slots, &pending, std::future::pending(), || 2));
+        std::future::poll_fn(|cx| {
+            assert!(q1.as_mut().poll(cx).is_pending());
+            assert!(q2.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        // The pending queue is full: a third caller is rejected without starting work.
+        assert!(matches!(
+            run_blocking(&slots, &pending, std::future::pending(), || 3).await,
+            Err(Overload)
+        ));
+        drop(occupied);
+        assert_eq!(q1.await.unwrap(), Some(1));
+        assert_eq!(q2.await.unwrap(), Some(2));
+        assert_eq!(pending.available_permits(), 2);
     }
 }
