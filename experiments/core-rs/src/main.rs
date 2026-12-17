@@ -458,6 +458,43 @@ enum FixtureTool {
     WorkspaceUnregister,
 }
 
+fn restricted_denial_message(name: &str, unavailable: &str) -> String {
+    // Match the canonical Python MCP error envelope. Only handlers with
+    // structured domain errors expose the static permission reason.
+    if matches!(
+        name,
+        "lab_backup"
+            | "workspace_repair_preview"
+            | "workspace_repair"
+            | "workspace_store_migration_preview"
+            | "workspace_store_migrate"
+            | "workspace_migration_rollback"
+            | "project_git_merge_preview"
+            | "dev_read_file"
+            | "dev_publish_preview"
+            | "dev_publish_export"
+            | "dev_publish_local"
+            | "dev_task_create"
+            | "dev_task_update"
+            | "dev_task_complete"
+            | "dev_task_dependency"
+            | "dev_session_open"
+            | "dev_claim"
+            | "dev_handoff"
+            | "dev_submit_patch"
+            | "dev_rebase"
+            | "dev_review"
+            | "dev_record_publication"
+            | "dev_heartbeat"
+            | "dev_resume"
+            | "dev_complete"
+    ) {
+        format!("{unavailable}: this connection does not authorize the requested operation")
+    } else {
+        unavailable.into()
+    }
+}
+
 // The stage-2 fixture lifecycle lacks owner authorization, durable worker
 // receipts and real publication. Preserve catalog discovery, but never let
 // an experimental state transition impersonate completed verification.
@@ -1158,6 +1195,7 @@ impl ServerHandler for Spike {
                 | FixtureTool::DevTaskComplete
                 | FixtureTool::DevTaskDependency
         ) && !writable
+            && self.profile == Profile::Full
         {
             return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
         }
@@ -1165,6 +1203,21 @@ impl ServerHandler for Spike {
             permission_allowed_for_class(access, self.profile, writable, params.arguments.as_ref());
         // Permission must be checked before processing arguments or touching the fixture.
         if !permitted {
+            // Role denial takes precedence over the independent fixture gate.
+            // Match Python before decoding arguments or accessing any state.
+            if self.profile != Profile::Full
+                && !permission_allowed_for_class(
+                    access,
+                    self.profile,
+                    true,
+                    params.arguments.as_ref(),
+                )
+            {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    restricted_denial_message(&params.name, unavailable),
+                )])
+                .into());
+            }
             // A full-profile request for these filesystem operations can
             // fail the fixture opt-in independently of the connection role.
             // Report the static reason without opening the fixture or
@@ -2143,6 +2196,28 @@ mod workflow_contract;
 #[cfg(test)]
 mod access_policy_tests {
     use super::*;
+
+    #[test]
+    fn restricted_denials_keep_canonical_error_envelopes() {
+        for name in [
+            "dev_task_create",
+            "workspace_store_migrate",
+            "lab_backup",
+            "dev_claim",
+        ] {
+            let unavailable = format!("Error executing tool {name}");
+            assert_eq!(
+                restricted_denial_message(name, &unavailable),
+                format!(
+                    "{unavailable}: this connection does not authorize the requested operation"
+                )
+            );
+        }
+        for name in ["codebase_index", "openspec_archive", "project_import"] {
+            let unavailable = format!("Error executing tool {name}");
+            assert_eq!(restricted_denial_message(name, &unavailable), unavailable);
+        }
+    }
 
     #[test]
     fn incomplete_fixture_workflow_is_not_a_qualified_mcp_route() {
