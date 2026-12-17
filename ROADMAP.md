@@ -109,7 +109,7 @@ private operator journal holds deployment receipts and rollback details.
 
 - Upstream qualification is already tracked in Beads `mcplab-c744743a80847476`: evaluate OpenSpec 2.4.1, Codebase Memory 0.13.0 and Superpowers 7.1.0 in disposable copies. Keep Beads 1.3.4 as default; Beads 1.4.0 remains opt-in because its schema migration is one-way and the Linux amd64 x86-64-v3 compatibility issue remains open upstream (#8779). The current mini-PC supports v3, but the universal deployment target may not. Codebase Memory 0.13.0 requires a full reindex and has an open Linux symlink-path installer regression (#3337); the current `/home/core/.local/bin` is not symlinked, but qualification must include symlinked paths. Do not adopt OpenSpec's beta dedicated-store feature as a replacement for `spec_storage` without parity tests.
 
-- Broker idle healthcheck: same-image isolated A/B (20 × 1s samples, 0.1 CPU) measured 2s = 2.43%, 5s = 1.15%, no probe = 0.00%. Candidate: 5s interval / 12 retries preserves the nominal ~60s failure window. Tracked in Beads `mcplab-0c41166691606691`; CI and fault-injection qualification pending. Production unchanged.
+- Broker idle healthcheck: same-image isolated A/B (20 × 1s samples, 0.1 CPU) measured 2s = 2.43%, 5s = 1.15%, no probe = 0.00%. Candidate: 5s interval / 12 retries preserves the nominal ~60s failure window. Tracked in Beads `mcplab-0c41166691606691` and draft PR #308; fault-injection passed, full CI pending. Production unchanged.
 
 - Compare v10 queue reads and write costs on representative datasets.
   Keep a pre-migration snapshot: v9 cannot open a v10 registry.
