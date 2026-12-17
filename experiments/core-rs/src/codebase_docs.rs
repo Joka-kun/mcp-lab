@@ -294,7 +294,7 @@ fn openat_parent(path: &Path) -> Result<OwnedFd, Errno> {
 }
 
 fn doc_parts(value: &str, empty: bool) -> Result<Vec<String>, Failure> {
-    if value.len() > DOC_MAX_PATH {
+    if value.chars().count() > DOC_MAX_PATH {
         return Err(fail("path must be a bounded relative path"));
     }
     if value.is_empty() && empty {
@@ -436,14 +436,18 @@ pub(super) fn documents_collections() -> Result<Payload, Failure> {
     Payload::object(json!({ "collections": collections }))
 }
 
+fn document_child_budget(path: &str, part_count: usize) -> usize {
+    if part_count < DOC_MAX_PARTS {
+        DOC_MAX_PATH.saturating_sub(path.chars().count() + usize::from(!path.is_empty()))
+    } else {
+        0
+    }
+}
+
 pub(super) fn documents_list(collection_id: &str, path: &str) -> Result<Payload, Failure> {
     let root = doc_collection(collection_id)?;
     let parts = doc_parts(path, true)?;
-    let max_child_length = if parts.len() < DOC_MAX_PARTS {
-        DOC_MAX_PATH - path.len() - usize::from(!path.is_empty())
-    } else {
-        0
-    };
+    let max_child_length = document_child_budget(path, parts.len());
     let fd = doc_open_dir(&root, &parts)?;
     let (entries, truncated) = list_document_entries(fd, max_child_length)?;
     Payload::object(json!({
@@ -487,7 +491,7 @@ fn list_document_entries(
         let Ok(name) = filename.to_str() else {
             continue;
         };
-        if name.len() > max_child_length {
+        if name.chars().count() > max_child_length {
             continue;
         }
         if doc_parts(name, false).is_err() {
@@ -2003,6 +2007,53 @@ mod tests {
             "Codebase Memory receipt exceeds its size limit"
         );
         assert_eq!(growing.limit(), (limit - 1) as u64);
+    }
+
+    #[test]
+    fn document_child_budget_handles_path_boundaries() -> Result<(), Failure> {
+        // Five 204-character components plus four slashes reach the exact limit.
+        let path = (0..5)
+            .map(|_| "a".repeat(204))
+            .collect::<Vec<_>>()
+            .join("/");
+        assert_eq!(path.len(), DOC_MAX_PATH);
+        assert!(doc_parts(&path, false).is_ok());
+        assert_eq!(document_child_budget(&path, 5), 0);
+        assert_eq!(document_child_budget(&path[..1023], 5), 0);
+        assert_eq!(document_child_budget(&path[..1022], 5), 1);
+        assert_eq!(document_child_budget("", 0), DOC_MAX_PATH);
+        assert_eq!(document_child_budget("a", DOC_MAX_PARTS), 0);
+        let unicode_path = path.replace('a', "é");
+        assert!(unicode_path.len() > DOC_MAX_PATH);
+        assert!(doc_parts(&unicode_path, false).is_ok());
+        assert_eq!(document_child_budget(&unicode_path, 5), 0);
+        assert!(doc_parts(&(unicode_path + "é"), false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn document_listing_counts_unicode_child_characters() -> Result<(), Failure> {
+        let root =
+            std::env::temp_dir().join(format!("mcp-lab-doc-budget-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        std::fs::write(root.join("é.txt"), b"ok")?;
+        let fd = open(&root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        let (entries, truncated) = list_document_entries(fd, 5)?;
+        assert!(!truncated);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["name"], "é.txt");
+        let fd = open(&root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        let (entries, truncated) = list_document_entries(fd, 0)?;
+        assert!(entries.is_empty());
+        assert!(!truncated);
+        Ok(())
     }
 
     #[test]
