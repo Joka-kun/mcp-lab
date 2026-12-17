@@ -2,6 +2,8 @@
 
 ## Стратегическая цель · Rust-only runtime
 
+**Rust CLI · сохранение проверенных read-only команд:** новый общий CLI-роутер перехватывал точные `--version` и `workspace list`. Восстановлены прежний идентификатор версии и путь чтения операторского реестра без записи. На fb311db один и тот же интеграционный тест дал 0/2 до исправления и 2/2 после; SQLite не изменилась. Прочий CLI, Broker и production не изменены; полный CI не подтверждён.
+
 **Rust Core · общие Unicode-классы · `56ac9db4`, `78d21b65`:** Codebase Memory snapshot переиспользует общий `python_text::is_whitespace`; постоянный регрессионный тест проверяет все 1 112 064 Unicode scalar values против явных Python whitespace/splitlines tables. Mini-PC, `28fc7552` и повтор на `ebfb37ea`: isolated rustc --test -O 2/2 PASS; Python oracle подтвердил 29 whitespace и 10 line-break codepoints, rustfmt обоих файлов PASS. Общая ref CAS-публикация остановлена движущимся HEAD; два точных проверенных blob опубликованы последовательно с blob CAS, параллельная CBM pagination сохранена. Новых файлов/зависимостей нет; full Core CI и performance не измерены. Production не изменён.
 
 **Rust Core · локальный комплект и контракт stdio:** экспериментальная сборка из кеша Cargo 1.99.1 выдаёт комплект с SHA-256 для Linux x86-64; на совместимой машине запуск help/version/workspace list не требует Rust, Cargo, Python или uv. Проверены отказ от опасных для этой полосы команд, отсутствие перезаписи каталога и неизменность реестра. Два release-теста stdio прошли для трёх ролей, включая каталог и ошибки доступа без записи в SQLite. Это не Rust-only Broker или production-релиз.

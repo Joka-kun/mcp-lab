@@ -2249,6 +2249,18 @@ impl ServerHandler for Spike {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
     let argv: Vec<std::ffi::OsString> = env::args_os().skip(1).collect();
+    // The checkout-only launcher promises these two exact invocations.
+    // Keep them on their established paths before broader CLI dispatch.
+    match argv.as_slice() {
+        [version] if version == "--version" => {
+            println!("mcp-lab-core-spike {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        [workspace, list] if workspace == "workspace" && list == "list" => std::process::exit(
+            registry_cli::run(workspace.clone(), std::iter::once(list.clone())),
+        ),
+        _ => {}
+    }
     if let Some(first) = argv.first().and_then(|s| s.to_str()) {
         if cli::is_cli_command(first) {
             let state_dir = cli::resolve_state_dir(&argv[1..]);
@@ -2258,10 +2270,6 @@ async fn main() -> Result<(), Failure> {
     let mut args = argv.into_iter().peekable();
     // Both the canonical stdio argv and the short fixture form use the same guards.
     let flag = match args.next() {
-        Some(cmd) if cmd == "--version" && args.peek().is_none() => {
-            println!("mcp-lab-core-spike {}", env!("CARGO_PKG_VERSION"));
-            return Ok(());
-        }
         Some(cmd) if cmd == "workspace" && args.peek().is_some_and(|s| s == "add") => {
             std::process::exit(workspace_cli::run(args))
         }
