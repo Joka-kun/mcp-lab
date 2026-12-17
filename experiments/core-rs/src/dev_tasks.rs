@@ -369,21 +369,9 @@ fn project<Text: AsRef<str>>(task: &Task<Text>, brief: bool) -> Value {
         "dependent_count": task.dependents.len(),
     });
     if !brief {
-        let description = task
-            .description
-            .as_ref()
-            .chars()
-            .take(PREVIEW_CHARS)
-            .collect::<String>();
-        let notes = task
-            .notes
-            .as_ref()
-            .chars()
-            .take(PREVIEW_CHARS)
-            .collect::<String>();
+        let (description, description_length) = native::preview_text(task.description.as_ref());
+        let (notes, notes_length) = native::preview_text(task.notes.as_ref());
         row["description"] = json!(description);
-        let description_length = task.description.as_ref().chars().count();
-        let notes_length = task.notes.as_ref().chars().count();
         row["description_truncated"] = json!(description_length > PREVIEW_CHARS);
         row["description_sha256"] = json!(digest(task.description.as_ref()));
         row["description_length"] = json!(description_length);
@@ -1177,6 +1165,32 @@ mod tests {
         assert!(bounded_text("", "task title", 200).is_err());
         assert!(bounded_text("a\0b", "task title", 200).is_err());
         assert!(bounded_text(&"a".repeat(201), "task title", 200).is_err());
+    }
+
+    #[test]
+    fn shared_preview_matches_fixture_projection() {
+        for scalar in ["a", "é", "界", "🙂"] {
+            for length in [
+                0,
+                1,
+                PREVIEW_CHARS - 1,
+                PREVIEW_CHARS,
+                PREVIEW_CHARS + 1,
+                2000,
+            ] {
+                let text = scalar.repeat(length);
+                let (preview, count) = native::preview_text(&text);
+                assert_eq!(
+                    preview,
+                    text.chars().take(PREVIEW_CHARS).collect::<String>()
+                );
+                assert_eq!(count, text.chars().count());
+            }
+        }
+        let text = format!("{}🙂é", "a".repeat(PREVIEW_CHARS - 1));
+        let (preview, count) = native::preview_text(&text);
+        assert!(preview.ends_with('🙂'));
+        assert_eq!(count, PREVIEW_CHARS + 1);
     }
 
     #[test]
