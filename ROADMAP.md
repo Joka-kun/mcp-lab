@@ -1,6 +1,6 @@
 # MCP Lab roadmap
 
-Updated 2026-12-16 · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md)
+Updated 2026-12-17 · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md)
 
 ## Current milestone · 0.3.0
 
@@ -33,8 +33,11 @@ private operator journal holds deployment receipts and rollback details.
   Keep native Git diagnostics out of workspace tool responses in every profile.
 - [x] Explain how to submit a changed patch without first retrying the saved
   candidate; report active verification through `dev_results`.
-- Local Python CI: 1,289 tests, 2 skipped. The skips require a non-interactive
+- Historical local Python CI: 1,289 tests, 2 skipped. The skips required a non-interactive
   sudo broker and a configured pinned Beads binary, respectively.
+- Latest GitHub main CI on 2026-12-16 (`23610a0`): 1,444 tests completed; 20
+  qualification checks passed and one was skipped (`gitleaks`, precondition not met).
+  The separate Secret Scan passed. This qualifies that source snapshot, not the live host or tunnel.
 - Isolated Docker Worker qualification: all 77 orchestrator tests passed,
   including process-death recovery. Full container suite ran 1,287 tests
   with 12 environment-dependent skips. Production was unchanged.
@@ -106,6 +109,34 @@ private operator journal holds deployment receipts and rollback details.
   baseline when private Beads stores or migration receipts are not backed up.
 
 ## Next qualification
+
+- Establish a current-main baseline on the target host: p50/p95/p99, peak RSS,
+  idle CPU, PID and I/O pressure, concurrent-agent throughput, indexing and
+  recovery. The current harness explicitly does not measure several of these;
+  the 2026-12-08 host snapshot is historical and belongs to a different revision.
+- Resolve the Docker-only deployment contract. The launcher currently keeps a
+  host `uv` environment under `$HOME/.local/share/mcp-lab/venv`, while the default
+  state root is `/var/lib/mcp-lab/.state`. Qualify a project-local/containerized
+  path or explicitly retain the host bootstrap as a documented exception.
+  Rootless Broker ADR 0028 remains Proposed; do not claim rootless qualification
+  before target-host socket, ACL, restart, backup and rollback checks pass.
+- Stage upstream updates independently: OpenSpec 2.4.1, Codebase Memory 0.13.0
+  (including its one-time reindex), Superpowers 7.1.0 and tunnel-client 0.0.23.
+  Keep Beads 1.3.4 as the default until the one-way 1.4.0 store migration is
+  rehearsed. MCP SDK 2.3.0 is current, but the complete SDK/tunnel matrix remains
+  unqualified.
+- Keep Rust Core PR #281 experimental until native Beads ownership, the complete
+  permission matrix, atomic backup/restore, Broker/Docker/Compose and tunnel
+  end-to-end checks pass the release gate. Keep Docker Bake PR #299 unmerged
+  until real image builds show a measurable benefit.
+- Reconcile the 15 active OpenSpec changes and the live Beads store before opening
+  new work. Three active change folders have all task checkboxes complete but
+  remain unarchived; do not duplicate their scope.
+- Close the Infrastructure Control Plane transport gap: local Docker operations
+  currently execute `docker` inside Core although Compose withholds the Docker
+  socket; remote SSH also executes inside Core while its network is disabled.
+  Route local Docker through Broker and remote SSH through a narrowly scoped
+  network-capable gateway. Keep Core isolated and add real Compose end-to-end tests.
 
 - Compare v10 queue reads and write costs on representative datasets.
   Keep a pre-migration snapshot: v9 cannot open a v10 registry.
