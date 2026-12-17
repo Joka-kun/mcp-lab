@@ -1938,13 +1938,13 @@ pub(super) fn project_import(
     }) {
         Ok(workspace) => workspace,
         Err(error) => {
-            if let Some(guard) = staging_guard.as_mut() {
-                if let Err(rollback_error) = guard.rollback() {
-                    return Err(format!(
-                        "project import registration failed ({error}); filesystem rollback failed ({rollback_error})"
-                    )
-                    .into());
-                }
+            if let Some(guard) = staging_guard.as_mut()
+                && let Err(rollback_error) = guard.rollback()
+            {
+                return Err(format!(
+                    "project import registration failed ({error}); filesystem rollback failed ({rollback_error})"
+                )
+                .into());
             }
             return Err(error);
         }
