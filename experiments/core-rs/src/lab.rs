@@ -549,19 +549,21 @@ async fn update_call(action: &str, fields: Map<String, Value>) -> Result<Value, 
         return Err(LabError("host message too large").into());
     }
     raw.push(b'\n');
-    let stream = UnixStream::connect(&socket)
-        .await
-        .map_err(|_| LabError(CHANNEL_UNAVAILABLE))?;
-    let (mut reader, mut writer) = stream.into_split();
+    update_exchange(&socket, raw, UPDATE_TIMEOUT).await
+}
+
+async fn update_exchange(socket: &str, raw: Vec<u8>, budget: Duration) -> Result<Value, Failure> {
     let exchange = async {
-        writer.write_all(&raw).await?;
+        let mut stream = UnixStream::connect(socket).await?;
+        stream.write_all(&raw).await?;
+        drop(raw);
         let mut line = Vec::new();
-        tokio::io::BufReader::new((&mut reader).take((REPLY_LIMIT + 1) as u64))
+        tokio::io::BufReader::new(stream.take((REPLY_LIMIT + 1) as u64))
             .read_until(b'\n', &mut line)
             .await?;
         Ok::<_, Failure>(line)
     };
-    let line = match timeout(UPDATE_TIMEOUT, exchange).await {
+    let line = match timeout(budget, exchange).await {
         Ok(Ok(line)) => line,
         Ok(Err(_)) | Err(_) => return Err(LabError(CHANNEL_UNAVAILABLE).into()),
     };
@@ -690,6 +692,62 @@ pub(super) async fn lab_update_history(args: Map<String, Value>) -> Result<Paylo
 #[cfg(test)]
 mod bounded_io_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn update_exchange_checks_frames_and_shared_deadline() -> Result<(), Failure> {
+        let root = std::env::temp_dir().join(format!("mcp-lab-update-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let path = root.join("socket");
+        let listener = tokio::net::UnixListener::bind(&path)?;
+        let socket = path.to_str().unwrap();
+        let request = b"{\"action\":\"status\"}\n";
+        for (frame, expected) in [
+            (b"{\"ok\":true}\n".as_slice(), None),
+            (b"{\"ok\":false}\n".as_slice(), Some(REFUSED)),
+            (b"{\"ok\":true}".as_slice(), Some(CHANNEL_UNAVAILABLE)),
+            (b"{\"ok\":1}\n".as_slice(), Some(CHANNEL_UNAVAILABLE)),
+        ] {
+            let server = async {
+                let (mut stream, _) = listener.accept().await?;
+                let mut received = vec![0; request.len()];
+                stream.read_exact(&mut received).await?;
+                assert_eq!(received, request);
+                stream.write_all(frame).await?;
+                Ok::<_, Failure>(())
+            };
+            let (response, served) = tokio::join!(
+                update_exchange(socket, request.to_vec(), Duration::from_secs(2)),
+                server
+            );
+            served?;
+            match expected {
+                Some(message) => assert_eq!(response.unwrap_err().to_string(), message),
+                None => assert_eq!(response?["ok"], true),
+            }
+        }
+        let server = async {
+            let (mut stream, _) = listener.accept().await?;
+            let mut received = vec![0; request.len()];
+            stream.read_exact(&mut received).await?;
+            assert_eq!(received, request);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            Ok::<_, Failure>(())
+        };
+        let (response, served) = tokio::join!(
+            update_exchange(socket, request.to_vec(), Duration::from_millis(20)),
+            server
+        );
+        served?;
+        assert_eq!(response.unwrap_err().to_string(), CHANNEL_UNAVAILABLE);
+        Ok(())
+    }
 
     #[test]
     fn streaming_hash_matches_reference_across_chunks() {
