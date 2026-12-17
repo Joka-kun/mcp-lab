@@ -35,27 +35,29 @@ fn unavailable() -> Failure {
 }
 
 const BUSY: &str = "MCP Lab state is busy with maintenance or active operations";
+const DEADLINE: &str = "queue fixture read exceeded its deadline";
 
 fn domain(error: Failure) -> Failure {
     if error.is::<ProfileError>() {
         return error;
     }
-    if error
-        .downcast_ref::<rusqlite::Error>()
-        .is_some_and(|error| {
-            matches!(
-                error.sqlite_error_code(),
-                Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
-            )
-        })
-    {
-        return QueueError(BUSY).into();
+    if let Some(error) = error.downcast_ref::<rusqlite::Error>() {
+        match error.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
+                return QueueError(BUSY).into();
+            }
+            Some(rusqlite::ErrorCode::OperationInterrupted) => {
+                return QueueError(DEADLINE).into();
+            }
+            _ => {}
+        }
     }
     // All dynamic paths, SQLite details and operator arguments stay private.
     const SAFE: &[&str] = &[
         "queue cursor does not match this workspace and HEAD",
         "queue changed since the cursor was issued; restart paging",
         "invalid queue cursor",
+        DEADLINE,
         "unknown or unavailable registered workspace",
         "capacity requires workspace_id and does not support paging",
     ];
@@ -197,7 +199,7 @@ fn global(fixture: &Fixture<'_>) -> Result<Payload, Failure> {
     } = queue_ledger::read(fixture, Instant::now() + Duration::from_secs(2)).map_err(|error| {
         match error {
             Unavailable::Busy => QueueError(BUSY).into(),
-            Unavailable::Deadline => QueueError("queue fixture read exceeded its deadline").into(),
+            Unavailable::Deadline => QueueError(DEADLINE).into(),
             _ => unavailable(),
         }
     })?;
@@ -277,6 +279,30 @@ mod tests {
 
     fn args(value: serde_json::Value) -> Map<String, Value> {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn scoped_queue_preserves_deadline_and_redacts_sqlite_details() {
+        for (code, expected) in [
+            (rusqlite::ffi::SQLITE_INTERRUPT, DEADLINE),
+            (rusqlite::ffi::SQLITE_BUSY, BUSY),
+            (rusqlite::ffi::SQLITE_LOCKED, BUSY),
+            (
+                rusqlite::ffi::SQLITE_ERROR,
+                "invalid or unavailable closed queue fixture",
+            ),
+        ] {
+            let error = rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                Some("private database path".to_owned()),
+            );
+            assert_eq!(domain(error.into()).to_string(), expected);
+        }
+        assert_eq!(domain(DEADLINE.into()).to_string(), DEADLINE);
+        assert_eq!(
+            domain("private database path".into()).to_string(),
+            "invalid or unavailable closed queue fixture"
+        );
     }
 
     #[test]
