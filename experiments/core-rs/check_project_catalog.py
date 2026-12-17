@@ -424,5 +424,64 @@ class ProjectCatalogParity(unittest.TestCase):
             self.assertFalse(Path(f"{database}-journal").exists())
 
 
+    def test_import_and_move_reject_traversal_and_symlink_parents(self):
+        with catalog_fixture() as data:
+            base, _, rust, paths, _, _, _, fixture = data
+            catalog = fixture / "catalog"
+            (catalog / "escape").symlink_to(paths["outside"], target_is_directory=True)
+            escaped_import = base / "escaped-import"
+            escaped_move = base / "escaped-move"
+            database = fixture / WRITABLE
+
+            with server("rust", rust) as (session, _):
+                before = result_rows(database)
+                for destination in ("../../escaped-import/Imported", "escape"):
+                    reply = call(session, "project_import", {
+                        "name": "Escaped import",
+                        "source": str(paths["outside"]),
+                        "destination": destination,
+                        "confirmed": True,
+                    })
+                    self.assertTrue(reply["isError"], (destination, reply))
+                    self.assertEqual(result_rows(database), before)
+                self.assertFalse(escaped_import.exists())
+
+                imported = call(session, "project_import", {
+                    "name": "Safe imported project",
+                    "source": str(paths["outside"]),
+                    "destination": "Group/Imported",
+                    "confirmed": True,
+                })
+                self.assertFalse(imported["isError"], imported)
+                self.assertTrue((catalog / "Group" / "Imported" / ".git").is_dir())
+
+                attached = call(session, ATTACH, attachment(paths["new"], "Move source"))
+                self.assertFalse(attached["isError"], attached)
+                workspace_id = attached["structuredContent"]["workspace_id"]
+                before_move = result_rows(database)
+                for destination in ("../../escaped-move", "escape/Moved"):
+                    reply = call(session, "project_move", {
+                        "workspace_id": workspace_id,
+                        "destination": destination,
+                        "confirmed": True,
+                    })
+                    self.assertTrue(reply["isError"], (destination, reply))
+                    self.assertTrue(paths["new"].is_dir())
+                    self.assertEqual(result_rows(database), before_move)
+                self.assertFalse(escaped_move.exists())
+                self.assertFalse((paths["outside"] / "Moved").exists())
+
+                moved = call(session, "project_move", {
+                    "workspace_id": workspace_id,
+                    "destination": "Group/Moved",
+                    "confirmed": True,
+                })
+                self.assertFalse(moved["isError"], moved)
+                self.assertFalse(paths["new"].exists())
+                self.assertTrue((catalog / "Group" / "Moved" / ".git").is_dir())
+                self.assertEqual(moved["structuredContent"]["workspace_id"], workspace_id)
+
+
+
 if __name__ == "__main__":
     unittest.main()
