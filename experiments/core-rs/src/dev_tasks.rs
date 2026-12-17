@@ -386,6 +386,22 @@ fn valid_search_query(query: &str) -> bool {
         && !query.bytes().any(|byte| byte < 32)
 }
 
+// Keep one reusable buffer per search for ASCII fields. Unicode lowercasing
+// retains the standard library's contextual mappings (e.g. final sigma).
+fn lower_contains(text: &str, needle: &str, scratch: &mut String) -> bool {
+    if text.is_ascii() {
+        if !needle.is_ascii() || text.len() < needle.len() {
+            return false;
+        }
+        scratch.clear();
+        scratch.push_str(text);
+        scratch.make_ascii_lowercase();
+        scratch.contains(needle)
+    } else {
+        text.to_lowercase().contains(needle)
+    }
+}
+
 fn search(
     store: &Store,
     query: &str,
@@ -400,11 +416,12 @@ fn search(
         ));
     }
     let needle = query.to_lowercase();
+    let mut scratch = String::new();
     let matches = store.tasks.iter().filter(|task| {
         needle.is_empty()
-            || task.id.to_lowercase().contains(&needle)
-            || task.title.to_lowercase().contains(&needle)
-            || task.description.to_lowercase().contains(&needle)
+            || lower_contains(&task.id, &needle, &mut scratch)
+            || lower_contains(&task.title, &needle, &mut scratch)
+            || lower_contains(&task.description, &needle, &mut scratch)
     });
     let mut seen = HashMap::new();
     let mut selected = Vec::new();
@@ -1500,6 +1517,54 @@ mod tests {
         assert!(!valid_search_query(&format!("{}x", "🙂".repeat(256))));
         assert!(!valid_search_query(&"🙂".repeat(262_144)));
         assert!(!valid_search_query("a\t🙂"));
+    }
+
+    #[test]
+    fn reusable_ascii_search_matches_unicode_lowercase_contract() {
+        let mut scratch = String::new();
+        for text in [
+            "",
+            "abc",
+            "ABC def",
+            "МСР ЛАБ",
+            "ΟΣ",
+            "ΟΣΑ",
+            "İstanbul",
+            "Straße",
+            "K",
+            "a🙂B",
+            "a\0b",
+        ] {
+            for query in [
+                "",
+                "a",
+                "ABC",
+                "DEf",
+                "мср",
+                "σ",
+                "ς",
+                "i",
+                "İ",
+                "ss",
+                "k",
+                "🙂",
+                "longer than every input",
+                "\0",
+            ] {
+                let needle = query.to_lowercase();
+                assert_eq!(
+                    lower_contains(text, &needle, &mut scratch),
+                    text.to_lowercase().contains(&needle),
+                    "{text:?} {query:?}"
+                );
+            }
+        }
+        let mut item = task("ml-A", "open", &[]);
+        item.description = "RUST КОРЕ".into();
+        let store = store(vec![item]);
+        assert_eq!(search(&store, "rust", 10, 0, true).unwrap().len(), 1);
+        assert_eq!(search(&store, "коре", 10, 0, true).unwrap().len(), 1);
+        assert!(search(&store, "absent", 10, 0, true).unwrap().is_empty());
     }
 
     #[test]
