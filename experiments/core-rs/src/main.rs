@@ -70,10 +70,43 @@ fn lower_hex(bytes: &[u8]) -> String {
 
 /// Lossy UTF-8 decode that consumes the owned buffer.
 fn decode_lossy_owned(bytes: Vec<u8>) -> String {
-    if std::str::from_utf8(&bytes).is_ok() {
-        String::from_utf8(bytes).unwrap_or_else(|error| error.to_string())
-    } else {
-        String::from_utf8_lossy(&bytes).into_owned()
+    match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    }
+}
+
+#[test]
+fn owned_lossy_decode_matches_std_for_byte_sequences() {
+    // All single- and two-byte combinations, plus longer mixed sequences.
+    for a in 0..=u8::MAX {
+        let single = vec![a];
+        assert_eq!(
+            decode_lossy_owned(single.clone()),
+            String::from_utf8_lossy(&single)
+        );
+        for b in 0..=u8::MAX {
+            let pair = vec![a, b];
+            assert_eq!(
+                decode_lossy_owned(pair.clone()),
+                String::from_utf8_lossy(&pair)
+            );
+        }
+    }
+    for bytes in [
+        vec![],
+        "MCP Lab: Я🙂".as_bytes().to_vec(),
+        vec![0xe2, 0x82, 0xff, b'a', 0xf0, 0x9f, 0x99, 0x82],
+        vec![b'x'; 256 * 1024],
+    ] {
+        let expected = String::from_utf8_lossy(&bytes).into_owned();
+        let pointer = bytes.as_ptr();
+        let valid = std::str::from_utf8(&bytes).is_ok();
+        let actual = decode_lossy_owned(bytes);
+        assert_eq!(actual, expected);
+        if valid {
+            assert_eq!(actual.as_ptr(), pointer);
+        }
     }
 }
 
