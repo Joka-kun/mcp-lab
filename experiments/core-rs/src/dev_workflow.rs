@@ -487,6 +487,12 @@ mod tests {
             "base_commit": "1".repeat(40), "branch": "candidate",
             "commit_sha": "2".repeat(40), "tree_sha": "3".repeat(40),
             "pull_request_url": "https://github.com/example/project/pull/1",
+            "workspace_id": workspace_id, "task_id": "ml-1",
+            "action": "save", "expected_revision": 1,
+            "progress": "foreign progress", "next_step": "foreign next step",
+            "patch": "foreign replacement patch",
+            "expected_base": "1".repeat(40), "expected_head": "2".repeat(40),
+            "expected_branch": "candidate", "expected_candidate_sha256": "4".repeat(64),
         });
         let args = args.as_object().unwrap();
         for (name, handler) in [
@@ -502,13 +508,35 @@ mod tests {
             ("local", dev_publish_local),
             ("export", dev_publish_export),
             ("receipt", dev_record_publication),
+            ("claim", dev_claim),
+            ("heartbeat", dev_heartbeat),
+            ("resume", dev_resume),
+            ("rebase", dev_rebase),
+            ("submit", dev_submit_patch),
+            ("handoff-save", dev_handoff),
         ] {
             let error = handler(&fixture, args)
                 .err()
                 .unwrap_or_else(|| panic!("{name} accepted an unverified run"));
             assert!(!error.to_string().contains(marker));
             assert_eq!(std::fs::read(&issue_path)?, issues, "{name} modified Beads");
+            let stored: String = db.query_row(
+                "SELECT payload FROM workflow_runs WHERE id=?1",
+                [&id],
+                |r| r.get(0),
+            )?;
+            assert_eq!(stored, payload, "{name} modified the run");
+            let events: i64 =
+                db.query_row("SELECT COUNT(*) FROM workflow_events", [], |r| r.get(0))?;
+            assert_eq!(events, 0, "{name} wrote a workflow event");
         }
+        let mut release = args.clone();
+        release.insert("action".into(), serde_json::json!("release"));
+        let error = dev_handoff(&fixture, &release)
+            .err()
+            .expect("foreign release must fail");
+        assert!(!error.to_string().contains(marker));
+        assert_eq!(std::fs::read(&issue_path)?, issues);
         let stored: String = db.query_row(
             "SELECT payload FROM workflow_runs WHERE id=?1",
             [&id],
