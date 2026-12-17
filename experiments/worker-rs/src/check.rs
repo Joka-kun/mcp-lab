@@ -1,7 +1,7 @@
 //! Decision engine for a single already-authorized CI check. No launcher,
 //! socket, credentials, command arguments, output logs or storage live here.
 use crate::{Outcome, Reservation, ReserveError, RunId, Supervisor};
-use std::{fmt::Write as _, num::NonZeroI32, sync::Arc};
+use std::{num::NonZeroI32, sync::Arc};
 
 pub type AttemptId = u128; // verification evidence, NOT the owner's bearer token
 pub type WorkerId = u128;
@@ -196,6 +196,21 @@ impl Supervisor {
     }
 }
 
+// Exactly 71 ASCII bytes, one allocation, no general-purpose formatting.
+fn check_key(run: RunId, attempt: AttemptId) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut key =
+        b"00000000000000000000000000000000:00000000000000000000000000000000:check".to_vec();
+    for (start, mut id) in [(0, run), (33, attempt)] {
+        let digits = &mut key[start..start + 32];
+        for digit in digits.iter_mut().rev() {
+            *digit = HEX[(id & 0xf) as usize];
+            id >>= 4;
+        }
+    }
+    String::from_utf8(key).expect("ASCII key")
+}
+
 impl Check {
     /// At most one current ticket per check. Caller enforces deadlines and
     /// backoff, and resolves a lost reply as Uncertain rather than guessing.
@@ -212,16 +227,7 @@ impl Check {
         let target = match self.worker {
             Some(id) => Target::Worker(id),
             None => {
-                // Both u128s are exactly 32 hex digits; reserve the full
-                // key before formatting so the buffer never needs to grow.
-                let mut key = String::with_capacity(2 * 32 + ":".len() + ":check".len());
-                write!(
-                    key,
-                    "{:032x}:{:032x}:check",
-                    self.reservation.run_id, self.attempt
-                )
-                .expect("formatting into String cannot fail");
-                Target::Key(key)
+                Target::Key(check_key(self.reservation.run_id, self.attempt))
             }
         };
         // Reuse the admission identity rather than allocating an Arc for
@@ -364,6 +370,28 @@ mod tests {
             supervisor.finish_check(&mut check, |_| panic!("stale callback")),
             Err(Error::Stale)
         );
+    }
+
+    #[test]
+    fn direct_key_encoding_matches_format_for_every_nibble() {
+        let values = [0, 1, 15, 16, 1 << 127, u128::MAX];
+        for run in values {
+            for attempt in values {
+                assert_eq!(
+                    check_key(run, attempt),
+                    format!("{run:032x}:{attempt:032x}:check")
+                );
+            }
+        }
+        for position in 0..32 {
+            for digit in 0..16u128 {
+                let value = digit << (position * 4);
+                assert_eq!(
+                    check_key(value, !value),
+                    format!("{value:032x}:{:032x}:check", !value)
+                );
+            }
+        }
     }
 
     #[test]
