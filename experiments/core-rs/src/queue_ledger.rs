@@ -146,9 +146,13 @@ fn read_in(db: &Connection) -> Result<Snapshot, Error> {
     })
 }
 
-// Preserve the fast reverse walk for ordinary tails. If one run dominates
-// the tail, use the existing (run_id, sequence) index to skip duplicate events.
+// Keep the initial reverse walk short. In a larger history the indexed
+// fallback enumerates all distinct runs, so check a little further first.
+// The rowid probe is a cheap size hint, not a row count or a correctness
+// condition. Gaps from deleted runs can only change the choice of query.
 const RECENT_EVENT_SCAN: usize = 1024;
+const RECENT_EVENT_SCAN_LARGE_HISTORY: usize = 2048;
+const EXTENDED_SCAN_ROWID_HINT: i64 = 256;
 const DISTINCT_RECENT: &str = "WITH RECURSIVE ids(id) AS (
     SELECT MIN(run_id) FROM workflow_events
     UNION ALL
@@ -188,6 +192,7 @@ fn latest_ids(db: &Connection, limit: u8) -> Result<(Vec<String>, i32), Error> {
             query.query([])?
         };
         let mut scanned = 0;
+        let mut scan_limit = RECENT_EVENT_SCAN;
         while ids.len() < usize::from(limit) {
             let Some(row) = rows.next()? else { break };
             // Repeated events need no owned String. Only materialize IDs
@@ -199,7 +204,19 @@ fn latest_ids(db: &Connection, limit: u8) -> Result<(Vec<String>, i32), Error> {
             }
             if phase == 0 {
                 scanned += 1;
-                if scanned == RECENT_EVENT_SCAN {
+                if scanned == scan_limit && ids.len() < usize::from(limit) {
+                    if scan_limit == RECENT_EVENT_SCAN {
+                        let mut probe = db.prepare_cached(
+                            "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE rowid>=?1)",
+                        )?;
+                        let extend = probe
+                            .query_row([EXTENDED_SCAN_ROWID_HINT], |row| row.get::<_, bool>(0))?;
+                        steps += probe.get_status(StatementStatus::VmStep);
+                        if extend {
+                            scan_limit = RECENT_EVENT_SCAN_LARGE_HISTORY;
+                            continue;
+                        }
+                    }
                     dense_tail = true;
                     break;
                 }
@@ -298,6 +315,45 @@ fn older_events_do_not_change_recent_query_work_when_the_tail_suffices() {
         "the SQL iterator must stop before older history"
     );
     assert!(large.1 < 100);
+}
+
+#[test]
+fn short_burst_preserves_recent_order_without_scanning_distinct_history() {
+    fn cost(old_rows: u32) -> (Vec<String>, i32) {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL);
+             CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence);
+             CREATE TABLE workflow_runs(id TEXT PRIMARY KEY);
+             INSERT INTO workflow_runs(rowid, id) VALUES (256, 'receipt');",
+        )
+        .unwrap();
+        db.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 WHERE ?1 > 0 UNION ALL SELECT i+1 FROM n WHERE i<?1)
+             INSERT INTO workflow_events(run_id) SELECT printf('old-%06d',i) FROM n",
+            [old_rows],
+        )
+        .unwrap();
+        db.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<14)
+             INSERT INTO workflow_events(run_id) SELECT printf('%02d',i) FROM n;
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1600)
+             INSERT INTO workflow_events(run_id) SELECT '14' FROM n;",
+        )
+        .unwrap();
+        latest_ids(&db, RECENT_RUNS).unwrap()
+    }
+    let small = cost(0);
+    let large = cost(24_000);
+    assert_eq!(
+        small.0,
+        ["14", "13", "12", "11", "10", "09", "08", "07", "06", "05"]
+    );
+    assert_eq!(
+        large, small,
+        "unrelated distinct history must not be scanned"
+    );
+    assert!(large.1 < 10_000);
 }
 
 #[test]

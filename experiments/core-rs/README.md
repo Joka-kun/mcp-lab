@@ -70,6 +70,15 @@ core=experiments/core-rs/target/release/mcp-lab-core-spike
 tmpfs, а не оценка пропускной способности MCP или production.
 
 
+Парный замер для `workflow list --limit 100` на той же схеме:
+
+```sh
+.venv/bin/python experiments/core-rs/bench_workflow_list.py /path/to/baseline /path/to/candidate
+```
+
+Сценарии меняют размер истории и число повторов последнего run ID;
+они проверяют порядок, побайтовое совпадение вывода и неизменность реестра.
+
 ## Чтение автономного снимка Beads
 
 На Linux amd64 с Bubblewrap и поддержкой `--tmp-overlay` установите
