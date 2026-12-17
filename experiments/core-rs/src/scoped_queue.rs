@@ -172,7 +172,24 @@ const CANDIDATE_ACTIVITY: &str = "AND (r.status='verified' OR EXISTS (
 // no per-request format! allocation occurs.
 static WATERMARK_CANDIDATES: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "SELECT COALESCE(MAX(({LAST_EVENT})), 0)\n         FROM workflow_runs AS r INDEXED BY workflow_runs_workspace\n         WHERE json_extract(r.payload, '$.workspace_id')=?1 {CANDIDATE_ACTIVITY}"
+        "WITH recent AS (
+             SELECT run_id, MAX(sequence) AS sequence
+             FROM workflow_events NOT INDEXED
+             WHERE sequence > (SELECT MAX(sequence) - 128 FROM workflow_events)
+             GROUP BY run_id
+         )
+         SELECT COALESCE((
+             SELECT MAX(e.sequence) FROM recent e
+             WHERE EXISTS (
+                 SELECT 1 FROM workflow_runs r
+                 WHERE r.id=e.run_id AND json_extract(r.payload, '$.workspace_id')=?1
+                   {CANDIDATE_ACTIVITY}
+             )
+         ), (
+             SELECT MAX(({LAST_EVENT}))
+             FROM workflow_runs AS r INDEXED BY workflow_runs_workspace
+             WHERE json_extract(r.payload, '$.workspace_id')=?1 {CANDIDATE_ACTIVITY}
+         ), 0)"
     )
 });
 static WATERMARK_UNFINISHED: LazyLock<String> = LazyLock::new(|| {
@@ -434,6 +451,19 @@ mod view_tests {
         )
         .unwrap();
         assert_eq!(watermark(), 2);
+        // A busy unrelated workspace can push all relevant events out of
+        // the recent window. The indexed fallback must remain exact.
+        db.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 5 UNION ALL SELECT i+1 FROM n WHERE i<140)
+             INSERT INTO workflow_events SELECT i, 'foreign', 'verified' FROM n;",
+        )
+        .unwrap();
+        assert_eq!(watermark(), 2);
+        db.execute_batch("INSERT INTO workflow_events VALUES (141, 'candidate', 'failed');")
+            .unwrap();
+        assert_eq!(watermark(), 141);
+        let empty: i64 = db.query_row(sql, ["absent"], |row| row.get(0)).unwrap();
+        assert_eq!(empty, 0);
         let mut explain = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         let details = explain
             .query_map(["w"], |row| row.get::<_, String>(3))
