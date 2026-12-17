@@ -308,24 +308,31 @@ fn doc_parts(value: &str, empty: bool) -> Result<Vec<String>, Failure> {
         return Err(fail("path has too many components"));
     }
     for part in &parts {
-        let name = crate::project_name::fold(part);
-        if part.is_empty()
-            || *part == "."
-            || *part == ".."
-            || part.starts_with('.')
-            || DOC_BLOCKED.contains(&name.as_str())
-            || DOC_SECRET.contains(&name.as_str())
-            || part.chars().any(|c| (c as u32) < 32)
-        {
-            return Err(fail(
-                "hidden, credential and metadata paths are not readable",
-            ));
-        }
-        if DOC_SECRET_SUFFIX.iter().any(|s| name.ends_with(s)) || DOC_SENSITIVE.is_match(&name) {
-            return Err(fail("credential and key files are not readable"));
-        }
+        doc_component(part)?;
     }
     Ok(parts.into_iter().map(str::to_owned).collect())
+}
+
+/// Validate one component and retain exactly the same Unicode casefold for
+/// suffix checks and sorting in the directory listing.
+fn doc_component(part: &str) -> Result<String, Failure> {
+    let name = crate::project_name::fold(part);
+    if part.is_empty()
+        || part == "."
+        || part == ".."
+        || part.starts_with('.')
+        || DOC_BLOCKED.contains(&name.as_str())
+        || DOC_SECRET.contains(&name.as_str())
+        || part.chars().any(|c| (c as u32) < 32)
+    {
+        return Err(fail(
+            "hidden, credential and metadata paths are not readable",
+        ));
+    }
+    if DOC_SECRET_SUFFIX.iter().any(|s| name.ends_with(s)) || DOC_SENSITIVE.is_match(&name) {
+        return Err(fail("credential and key files are not readable"));
+    }
+    Ok(name)
 }
 
 fn doc_configured() -> Result<BTreeMap<String, PathBuf>, Failure> {
@@ -387,9 +394,8 @@ fn doc_collection(name: &str) -> Result<PathBuf, Failure> {
 
 /// Open a directory by descriptor relative to the collection root, no-follow.
 fn doc_open_dir(root: &Path, parts: &[String]) -> Result<OwnedFd, Failure> {
-    let mut fd = openat(
-        rustix::fs::CWD,
-        "",
+    let mut fd = open(
+        "/",
         OFlags::RDONLY
             .union(OFlags::DIRECTORY)
             .union(OFlags::NOFOLLOW),
@@ -462,7 +468,7 @@ fn list_document_entries(
     fd: OwnedFd,
     max_child_length: usize,
 ) -> Result<(Vec<Value>, bool), Failure> {
-    let mut entries: Vec<Value> = Vec::new();
+    let mut entries: Vec<(String, Value)> = Vec::new();
     let mut truncated = false;
     let dir = rustix::fs::Dir::read_from(&fd);
     let dir = match dir {
@@ -491,14 +497,15 @@ fn list_document_entries(
         let Ok(name) = filename.to_str() else {
             continue;
         };
-        if name.chars().count() > max_child_length {
+        // A directory entry cannot contain a slash or NUL. The collection
+        // contract still rejects backslashes and enforces the path budget.
+        if name.chars().count() > max_child_length.min(DOC_MAX_PATH) || name.contains('\\') {
             continue;
         }
-        if doc_parts(name, false).is_err() {
+        let Ok(folded) = doc_component(name) else {
             continue;
-        }
+        };
         let file_type = entry.file_type();
-        let folded = crate::project_name::fold(name);
         let allowed_suffix = DOC_SUFFIXES.iter().any(|suffix| folded.ends_with(suffix));
         let is_dir = matches!(file_type, rustix::fs::FileType::Directory);
         if !allowed_suffix && !is_dir {
@@ -512,25 +519,32 @@ fn list_document_entries(
             }
         };
         if matches!(FileType::from_raw_mode(stat.st_mode), FileType::Directory) {
-            entries.push(json!({ "name": name, "kind": "directory" }));
+            entries.push((folded, json!({ "name": name, "kind": "directory" })));
         } else if matches!(FileType::from_raw_mode(stat.st_mode), FileType::RegularFile)
             && stat.st_nlink == 1
             && allowed_suffix
         {
-            entries.push(json!({
-                "name": name,
-                "kind": "file",
-                "size_bytes": stat.st_size,
-                "readable": stat.st_size <= DOC_MAX_FILE,
-            }));
+            entries.push((
+                folded,
+                json!({
+                    "name": name,
+                    "kind": "file",
+                    "size_bytes": stat.st_size,
+                    "readable": stat.st_size <= DOC_MAX_FILE,
+                }),
+            ));
         }
     }
     drop(fd);
-    entries.sort_by_cached_key(|entry| {
-        let name = entry["name"].as_str().unwrap_or("");
-        (crate::project_name::fold(name), name.to_owned())
+    entries.sort_by(|(left_key, left), (right_key, right)| {
+        left_key
+            .cmp(right_key)
+            .then_with(|| left["name"].as_str().cmp(&right["name"].as_str()))
     });
-    Ok((entries, truncated))
+    Ok((
+        entries.into_iter().map(|(_, entry)| entry).collect(),
+        truncated,
+    ))
 }
 
 fn read_document_data(mut file: std::fs::File, before: &Stat) -> Result<Vec<u8>, Failure> {
@@ -2060,9 +2074,38 @@ mod tests {
     }
 
     #[test]
+    fn documents_directory_traversal_starts_at_root_and_never_follows_links() -> Result<(), Failure>
+    {
+        let root = TestDirectory::new("mcp-lab-doc-root")?;
+        std::fs::create_dir(root.0.join("notes"))?;
+        std::fs::write(root.0.join("notes/hello.txt"), b"hello")?;
+        std::os::unix::fs::symlink("notes", root.0.join("alias"))?;
+        let root_fd = doc_open_dir(&root.0, &[])?;
+        let (root_entries, _) = list_document_entries(root_fd, DOC_MAX_PATH)?;
+        assert_eq!(
+            root_entries,
+            vec![json!({"name":"notes","kind":"directory"})]
+        );
+        let nested = doc_parts("notes", false)?;
+        let fd = doc_open_dir(&root.0, &nested)?;
+        let (entries, _) = list_document_entries(fd, DOC_MAX_PATH)?;
+        assert_eq!(entries[0]["name"], "hello.txt");
+        assert!(doc_open_dir(&root.0, &doc_parts("alias", false)?).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn documents_casefold_suffixes_and_sort_order() -> Result<(), Failure> {
         let root = TestDirectory::new("mcp-lab-doc-fold")?;
-        for name in ["ß.txt", "t.txt", "report.cſv", "paſsword.txt"] {
+        for name in [
+            "ß.txt",
+            "t.txt",
+            "report.cſv",
+            "paſsword.txt",
+            "A.txt",
+            "a.txt",
+            "a\\b.txt",
+        ] {
             std::fs::write(root.0.join(name), b"data")?;
         }
         let fd = open(&root.0, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
@@ -2072,7 +2115,7 @@ mod tests {
             .iter()
             .map(|entry| entry["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["report.cſv", "ß.txt", "t.txt"]);
+        assert_eq!(names, ["A.txt", "a.txt", "report.cſv", "ß.txt", "t.txt"]);
         Ok(())
     }
 
