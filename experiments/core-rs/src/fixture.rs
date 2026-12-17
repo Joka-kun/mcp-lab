@@ -619,23 +619,14 @@ fn require_regular(stat: &Stat, max_bytes: u64) -> Result<(), Failure> {
 }
 
 fn sidecars_present(root: &Directory, base: &str) -> Result<[bool; 3], Failure> {
-    // One getdents pass replaces three statat probes for the WAL/SHM/JOURNAL
-    // sidecars. Fail-closed: any read error propagates; existence is all we
-    // need to reject a non-closed or non-rollback fixture.
-    let names: [String; 3] = [
-        format!("{base}-wal"),
-        format!("{base}-shm"),
-        format!("{base}-journal"),
-    ];
-    let mut found = [false; 3];
-    for entry in root.entries()? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if let Some(pos) = names.iter().position(|n| n.as_bytes() == name.to_bytes()) {
-            found[pos] = true;
-        }
-    }
-    Ok(found)
+    // Probe only the three known names relative to the pinned directory.
+    // Avoid a full directory scan on every SQLite connection, and never
+    // follow a sidecar symlink (including a dangling symlink).
+    Ok([
+        root.lexists(&format!("{base}-wal"))?,
+        root.lexists(&format!("{base}-shm"))?,
+        root.lexists(&format!("{base}-journal"))?,
+    ])
 }
 
 pub(super) fn check_workspace_id(value: &str) -> Result<(), Failure> {
@@ -743,6 +734,27 @@ mod tests {
         let path = std::env::temp_dir().join(format!("mcp-lab-fixture-{}", uuid::Uuid::new_v4()));
         private_directory(&path);
         path
+    }
+
+    #[test]
+    fn sidecar_probes_detect_exact_names_and_dangling_links() {
+        let parent = temporary_parent();
+        let fixture = Fixture::open(&parent, false).unwrap();
+        let dir = fixture.root();
+        for name in ["unrelated-wal", "workspace-snapshot.sqlite3-wal.bak"] {
+            std::fs::write(parent.join(name), []).unwrap();
+        }
+        assert_eq!(sidecars_present(dir, DATABASE).unwrap(), [false; 3]);
+        std::os::unix::fs::symlink("missing", parent.join(format!("{DATABASE}-wal"))).unwrap();
+        std::fs::write(parent.join(format!("{DATABASE}-shm")), []).unwrap();
+        std::fs::create_dir(parent.join(format!("{DATABASE}-journal"))).unwrap();
+        assert_eq!(sidecars_present(dir, DATABASE).unwrap(), [true; 3]);
+        assert_eq!(
+            sidecars_present(dir, WRITABLE_DATABASE).unwrap(),
+            [false; 3]
+        );
+        drop(fixture);
+        std::fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]
