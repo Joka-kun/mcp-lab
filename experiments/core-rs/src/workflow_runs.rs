@@ -2,7 +2,11 @@
 use std::fmt;
 
 use rusqlite::{Connection, params, types::ValueRef};
-use serde_json::Value;
+use serde::{
+    Deserialize,
+    de::{self, MapAccess, SeqAccess, Visitor},
+};
+use serde_json::{Map, Value};
 
 use rustix::io::Errno;
 
@@ -70,6 +74,71 @@ impl Run {
     }
 }
 
+// Decode once, preserving insertion order, but never let repeated fields
+// silently override workflow identity or evidence at any nesting level.
+struct ReceiptValue(Value);
+
+impl<'de> Deserialize<'de> for ReceiptValue {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ReceiptVisitor;
+        impl<'de> Visitor<'de> for ReceiptVisitor {
+            type Value = ReceiptValue;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("JSON without duplicate object keys")
+            }
+            fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
+                Ok(ReceiptValue(Value::Bool(value)))
+            }
+            fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(ReceiptValue(Value::from(value)))
+            }
+            fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(ReceiptValue(Value::from(value)))
+            }
+            fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
+                serde_json::Number::from_f64(value)
+                    .map(|number| ReceiptValue(Value::Number(number)))
+                    .ok_or_else(|| E::custom("invalid workflow number"))
+            }
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(ReceiptValue(Value::String(value.to_owned())))
+            }
+            fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(ReceiptValue(Value::String(value)))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(ReceiptValue(Value::Null))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+                let mut values = Vec::new();
+                while let Some(ReceiptValue(value)) = input.next_element()? {
+                    values.push(value);
+                }
+                Ok(ReceiptValue(Value::Array(values)))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+                let mut values = Map::new();
+                while let Some(key) = input.next_key::<String>()? {
+                    let serde_json::map::Entry::Vacant(entry) = values.entry(key) else {
+                        return Err(de::Error::custom("duplicate workflow receipt field"));
+                    };
+                    let ReceiptValue(value) = input.next_value()?;
+                    entry.insert(value);
+                }
+                Ok(ReceiptValue(Value::Object(values)))
+            }
+        }
+        deserializer.deserialize_any(ReceiptVisitor)
+    }
+}
+
+fn parse_receipt(bytes: &[u8]) -> Result<Value, RunError> {
+    serde_json::from_slice::<ReceiptValue>(bytes)
+        .map(|value| value.0)
+        .map_err(|_| RunError::InvalidReceipt)
+}
+
 fn validate(run: &Value, id: &str) -> Result<(), RunError> {
     if !run.is_object() || run["id"].as_str() != Some(id) {
         return Err(RunError::WrongReceiptId);
@@ -116,7 +185,7 @@ pub(super) fn stored_run(db: &Connection, run_id: &str) -> Result<Option<Run>, F
         ValueRef::Null => return Err("fixture workflow row exceeds its size limit".into()),
         value => value.as_str()?,
     };
-    let run: Value = serde_json::from_str(payload)?;
+    let run = parse_receipt(payload.as_bytes())?;
     let attempt = match row.get_ref(2)? {
         ValueRef::Null => None,
         value => Some(value.as_str()?),
@@ -152,7 +221,7 @@ fn legacy_run(directory: Option<&Directory>, run_id: &str) -> Result<Run, Failur
         .optional_private_file("run.json", MAX_RUN_BYTES as u64)
         .map_err(|_| RunError::UnavailableReceipt)?
         .ok_or(RunError::Unknown)?;
-    let run: Value = serde_json::from_slice(&receipt).map_err(|_| RunError::InvalidReceipt)?;
+    let run = parse_receipt(&receipt)?;
     validate(&run, run_id)?;
     Ok(Run(run))
 }
@@ -322,6 +391,37 @@ mod tests {
             stored_run(&db, &id).err().unwrap().to_string(),
             "inconsistent workflow identity in closed fixture"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn stored_run_refuses_duplicate_workflow_evidence() -> Result<(), Failure> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT, payload TEXT, attempt_id TEXT);")?;
+        let id = "c".repeat(32);
+        for fields in [
+            r#""status":"failed","status":"running","attempts":[{"id":"current"}]"#,
+            r#""status":"running","attempts":[{"id":"old","id":"current"}]"#,
+            r#""status":"running","attempts":[{"id":"current"}],"review":{"decision":"rejected","decision":"approved"}"#,
+            r#""status":"running","attempts":[{"id":"current"}],"evidence":[{"x":0,"\u0078":1}]"#,
+        ] {
+            let payload = format!(r#"{{"id":"{id}",{fields}}}"#);
+            db.execute(
+                "INSERT OR REPLACE INTO workflow_runs VALUES (?1, 'running', ?2, 'current')",
+                params![id, payload],
+            )?;
+            assert!(
+                stored_run(&db, &id).is_err(),
+                "ambiguous evidence accepted: {fields}"
+            );
+            assert!(parse_receipt(format!(r#"{{"id":"{id}",{fields}}}"#).as_bytes()).is_err());
+        }
+        let payload = serde_json::json!({"id": id, "status": "running", "attempts": [{"id":"current"}], "evidence":[true, null, -1, 1.25, {"x":1}, {"x":2}]}).to_string();
+        db.execute(
+            "INSERT OR REPLACE INTO workflow_runs VALUES (?1, 'running', ?2, 'current')",
+            params![id, payload],
+        )?;
+        assert!(stored_run(&db, &id)?.is_some());
         Ok(())
     }
 
