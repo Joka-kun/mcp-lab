@@ -18,6 +18,11 @@ const GIT_FAILED: ReadError =
     ReadError("Git inspection failed; check the registered repository and its HEAD");
 const OUTPUT_LIMIT: &str = "Git inspection exceeded its output limit";
 const UNKNOWN_WORKSPACE: &str = "unknown or unavailable registered workspace";
+const STATUS_FALLBACKS: [(&'static str, &'static str); 3] = [
+    ("--untracked-files=all", "all"),
+    ("--untracked-files=normal", "collapsed-untracked"),
+    ("--untracked-files=no", "tracked-only"),
+];
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ReadError(&'static str);
@@ -91,12 +96,7 @@ fn git(
 
 // Only output overflow justifies reduced detail. Do not mask Git errors.
 fn status_listing(repository: &RegisteredGit) -> Result<(String, &'static str), ReadError> {
-    for (mode, detail) in [
-        ("all", "all"),
-        ("normal", "collapsed-untracked"),
-        ("no", "tracked-only"),
-    ] {
-        let mode_arg = Box::leak(format!("--untracked-files={mode}").into_boxed_str());
+    for (mode_arg, detail) in STATUS_FALLBACKS {
         let arguments = ["status", "--porcelain=v1", "-z", mode_arg];
         match git(repository, &arguments, STATUS_OUTPUT, true) {
             Ok(raw) => return Ok((raw, detail)),
@@ -251,4 +251,21 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
         unstaged_diff_stat_truncated: unstaged_truncated,
         staged_diff_stat_truncated: staged_truncated,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::STATUS_FALLBACKS;
+
+    #[test]
+    fn status_fallbacks_are_static_and_preserve_detail_order() {
+        assert_eq!(
+            STATUS_FALLBACKS,
+            [
+                ("--untracked-files=all", "all"),
+                ("--untracked-files=normal", "collapsed-untracked"),
+                ("--untracked-files=no", "tracked-only"),
+            ]
+        );
+    }
 }
