@@ -177,6 +177,63 @@ pub(super) fn read(
         Ok(legacy)
     })
 }
+/// Create one claimed run row carrying a single ownership attempt and its
+/// Beads binding, so later workflow mutations can resolve task and owner.
+pub(super) fn create_run(
+    fixture: &Fixture<'_>,
+    run_id: &str,
+    task_id: &str,
+    workspace_id: &str,
+    owner: &str,
+    attempt_id: &str,
+) -> Result<(), Failure> {
+    let payload = serde_json::to_string(&serde_json::json!({
+        "id": run_id,
+        "status": "claimed",
+        "task_id": task_id,
+        "workspace_id": workspace_id,
+        "attempts": [
+            {"id": attempt_id, "owner": owner, "revision": 0, "patch": null, "handoff": null}
+        ],
+    }))?;
+    if payload.len() > MAX_RUN_BYTES {
+        return Err("fixture workflow row exceeds its size limit".into());
+    }
+    fixture.write(|tx| {
+        tx.execute(
+            "INSERT INTO workflow_runs(id, status, attempt_id, payload) VALUES (?1, ?2, ?3, ?4)",
+            params![run_id, "claimed", attempt_id, payload],
+        )?;
+        Ok(())
+    })
+}
+
+/// Read one stored run, apply a bounded mutation to its payload and persist it.
+pub(super) fn update_run(
+    fixture: &Fixture<'_>,
+    run_id: &str,
+    mutate: impl FnOnce(&mut Value) -> Result<(), Failure>,
+) -> Result<Run, Failure> {
+    let run = stored_run(&fixture.database()?, run_id)?.ok_or(RunError::Unknown)?;
+    let mut data = run.data().clone();
+    mutate(&mut data)?;
+    let payload = serde_json::to_string(&data)?;
+    if payload.len() > MAX_RUN_BYTES {
+        return Err("fixture workflow row exceeds its size limit".into());
+    }
+    let status = data["status"]
+        .as_str()
+        .ok_or_else(|| -> Failure { "invalid workflow status".into() })?
+        .to_owned();
+    fixture.write(|tx| {
+        tx.execute(
+            "UPDATE workflow_runs SET payload = ?1, status = ?2 WHERE id = ?3",
+            params![payload, status, run_id],
+        )?;
+        Ok(())
+    })?;
+    Ok(Run(data))
+}
 
 #[cfg(test)]
 mod tests {

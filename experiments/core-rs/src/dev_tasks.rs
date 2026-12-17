@@ -94,7 +94,7 @@ fn bounded_text(value: &str, label: &str, maximum: usize) -> Result<String, Fail
     Ok(trimmed.to_owned())
 }
 
-fn digest(value: &str) -> String {
+pub(super) fn digest(value: &str) -> String {
     crate::lower_hex(&Sha256::digest(value.as_bytes()))
 }
 
@@ -139,7 +139,7 @@ impl Store {
         Self::load_with_lock(fixture, workspace_id, false)
     }
 
-    fn load_mut(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Self, Failure> {
+    pub(super) fn load_mut(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Self, Failure> {
         // The lock itself may create a file. Refuse before any side effect.
         fixture.require_writable()?;
         Self::load_with_lock(fixture, workspace_id, true)
@@ -201,7 +201,7 @@ impl Store {
         Ok(caps[1].to_owned())
     }
 
-    fn save(&self) -> Result<(), Failure> {
+    pub(super) fn save(&self) -> Result<(), Failure> {
         use rustix::fs::{AtFlags, Mode, OFlags, openat, renameat, unlinkat};
         use std::{
             fs::File,
@@ -634,6 +634,33 @@ fn close(
         format!("{}\n{}", task.notes, reason)
     };
     Payload::object(json!({"changed": true, "task": project(task, false)}))
+}
+/// Claim an open task for `owner`, refusing a different live owner.
+pub(super) fn claim(store: &mut Store, task_id: &str, owner: &str) -> Result<(), Failure> {
+    let current = store.find(task_id)?;
+    if current.status == "in_progress" && current.assignee != owner {
+        return Err(err("Beads task is already claimed by another owner"));
+    }
+    let task = store.find_mut(task_id)?;
+    task.status = "in_progress".to_owned();
+    task.assignee = owner.to_owned();
+    Ok(())
+}
+
+/// Close a run-bound task with a bounded verified-run note.
+pub(super) fn close_verified(store: &mut Store, task_id: &str, note: &str) -> Result<(), Failure> {
+    let current = store.find(task_id)?;
+    if current.status == "closed" {
+        return Err(err("the task is already closed"));
+    }
+    let task = store.find_mut(task_id)?;
+    task.status = "closed".to_owned();
+    task.notes = if task.notes.is_empty() {
+        note.to_owned()
+    } else {
+        format!("{}\n{}", task.notes, note)
+    };
+    Ok(())
 }
 
 fn validate_edge(
