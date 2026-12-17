@@ -613,13 +613,25 @@ class ProjectCatalogParity(unittest.TestCase):
             escaped_import = base / "escaped-import"
             escaped_move = base / "escaped-move"
             database = fixture / WRITABLE
-            # The positive import/recovery cases require a committed source.
+            # Use real content to prove checkout, not just receipt creation.
+            (paths["outside"] / "payload.txt").write_text("fixture content\n", encoding="utf-8")
+            git(base, paths["outside"], "add", "payload.txt")
             git(base, paths["outside"], "-c", "user.name=Fixture",
                 "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false",
-                "commit", "--quiet", "--allow-empty", "-m", "import source")
+                "commit", "--quiet", "-m", "import source")
 
             with server("rust", rust) as (session, _):
                 before = result_rows(database)
+                source_alias = base / "source-alias"
+                source_alias.symlink_to(paths["outside"], target_is_directory=True)
+                for source in (source_alias, base.parent):
+                    rejected = call(session, "project_import", {
+                        "name": "Invalid source", "source": str(source),
+                        "destination": "Uncreated/Rejected", "confirmed": True,
+                    })
+                    self.assertTrue(rejected["isError"], rejected)
+                    self.assertFalse((catalog / "Uncreated").exists())
+                    self.assertEqual(result_rows(database), before)
                 stale_staging = catalog / "Group" / (".mcp-import-" + "a" * 32)
                 stale_staging.mkdir()
                 (stale_staging / "partial").write_text("incomplete clone", encoding="utf-8")
@@ -657,6 +669,13 @@ class ProjectCatalogParity(unittest.TestCase):
                 })
                 self.assertFalse(imported["isError"], imported)
                 self.assertTrue((catalog / "Group" / "Imported" / ".git").is_dir())
+                clone = catalog / "Group" / "Imported"
+                self.assertEqual((clone / "payload.txt").read_text(encoding="utf-8"), "fixture content\n")
+                self.assertEqual(subprocess.check_output(
+                    ["git", "-C", str(clone), "remote", "get-url", "origin"], text=True
+                ).strip(), str(paths["outside"]))
+                self.assertEqual((paths["outside"] / "payload.txt").read_text(encoding="utf-8"),
+                                 "fixture content\n")
                 imported_id = imported["structuredContent"]["workspace_id"]
                 imported_path = str(catalog / "Group" / "Imported")
                 imported_state = result_rows(database)

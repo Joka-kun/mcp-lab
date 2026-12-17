@@ -129,13 +129,42 @@ fn git_libraries() -> Result<(PathBuf, Vec<PathBuf>), Failure> {
     }
     let loader = library("ld-linux-x86-64.so.2")
         .ok_or_else(|| -> Failure { "missing fixture Git loader".into() })?;
-    let libs = ["libc.so.6", "libpcre2-8.so.0", "libz-ng.so.2", "libz.so.1"]
-        .into_iter()
-        .filter_map(library)
-        .collect();
+    let libs = [
+        "libc.so.6",
+        "libpcre2-8.so.0",
+        "libz-ng.so.2",
+        "libz.so.1",
+        // /bin/sh is dash on Debian/Ubuntu and bash on other Linux hosts.
+        "libreadline.so.8",
+        "libncursesw.so.6",
+        "libtinfo.so.6",
+    ]
+    .into_iter()
+    .filter_map(library)
+    .collect();
     let value = (loader, libs);
     CACHE.set(value.clone()).ok();
     Ok(value)
+}
+
+// Local Git transport invokes upload-pack through a shell. Mount only the
+// pinned source Git directory and fixed executables, never the source tree.
+fn bind_local_git_source(command: &mut Command, source: &Directory, at: &Path) {
+    command
+        .arg("--ro-bind-fd")
+        .arg(source.fd().as_raw_fd().to_string())
+        .arg(at)
+        .args([
+            "--ro-bind",
+            "/bin/sh",
+            "/bin/sh",
+            "--symlink",
+            "/usr/bin/git",
+            "/usr/bin/git-upload-pack",
+            "--setenv",
+            "GIT_EXEC_PATH",
+            "/usr/bin",
+        ]);
 }
 
 // Scratch repositories need a writable .git mount; reader commands stay read-only.
@@ -179,23 +208,7 @@ fn scratch_command(
         path.display().to_string().as_str(),
     ]);
     if let Some(source) = read_source {
-        // Git's local transport invokes upload-pack through a shell. Only
-        // fixed executables and the pinned read-only Git directory are exposed.
-        command
-            .arg("--ro-bind-fd")
-            .arg(source.fd().as_raw_fd().to_string())
-            .arg("/mcp-source.git")
-            .args([
-                "--ro-bind",
-                "/bin/sh",
-                "/bin/sh",
-                "--symlink",
-                "/usr/bin/git",
-                "/usr/bin/git-upload-pack",
-                "--setenv",
-                "GIT_EXEC_PATH",
-                "/usr/bin",
-            ]);
+        bind_local_git_source(&mut command, source, Path::new("/mcp-source.git"));
     }
     for source in &libs {
         let name = source
@@ -2201,6 +2214,23 @@ pub(super) fn project_import(
     }
     fixture.require_writable()?;
     let (display, name_key) = name(&request.name).map_err(|error| error.0)?;
+    let source_path = PathBuf::from(checked_path(request.source.clone())?);
+    let source_scope = fixture
+        .path()
+        .parent()
+        .ok_or("import fixture has no parent")?;
+    let source_fixture = Fixture::open_disposable(source_scope, false)?;
+    let source_relative = source_path.strip_prefix(source_scope)?;
+    let source_root = source_fixture.root().closed_subdir(source_relative)?;
+    let source_git = source_root.closed_subdir(Path::new(".git"))?;
+    let source_commit = sha(git_checked(
+        &source_path,
+        &source_git,
+        &["rev-list", "--max-parents=0", "HEAD"],
+    )?
+    .split_whitespace()
+    .next()
+    .ok_or("import source has no history")?)?;
     let requested_destination = request.destination.as_deref().unwrap_or(&display);
     let target = catalog_target(fixture, requested_destination, true)?;
     let parent_path = target
@@ -2223,48 +2253,39 @@ pub(super) fn project_import(
         .split_whitespace()
         .next()
         .map(str::to_owned);
-        let source_path = Path::new(&request.source);
-        let matches = if source_path.is_dir() {
-            let src_git = Directory::from_fd(rustix::fs::open(
-                source_path.join(".git"),
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
-                Mode::empty(),
-            )?);
-            git_checked(
-                source_path,
-                &src_git,
-                &["rev-list", "--max-parents=0", "HEAD"],
-            )?
-            .split_whitespace()
-            .next()
-                == root_commit.as_deref()
-        } else {
-            let origin = git_run(&target.path, &gitdir, &["remote", "get-url", "origin"])?;
-            origin.returncode == 0
-                && !origin.stdout.trim().is_empty()
-                && origin.stdout.trim().trim_end_matches('/')
-                    == request.source.trim_end_matches('/')
-        };
-        if root_commit.is_none() || !matches {
+        if root_commit.as_deref() != Some(source_commit.as_str()) {
             return Err("import destination already holds a different repository".into());
         }
         (serde_json::json!({"status": "existing"}), gitdir)
     } else {
         let staging_leaf = format!(".mcp-import-{}", Uuid::new_v4().simple());
         let staging_path = parent_path.join(&staging_leaf);
+        let mut arguments: Vec<&str> = vec![
+            "clone",
+            "--no-single-branch",
+            "--no-local",
+            "--no-recurse-submodules",
+            "--template=",
+            "--upload-pack=/usr/bin/git-upload-pack",
+        ];
+        if let Some(branch) = &request.branch {
+            branch_name(branch, "branch")?;
+            arguments.extend(["--branch", branch]);
+        }
+        arguments.extend(["--", &request.source, "."]);
+        mkdirat(
+            target.parent.fd(),
+            staging_leaf.as_str(),
+            Mode::from_raw_mode(0o700),
+        )?;
         let mut guard = ImportStaging::new(
             &target.parent,
             &target.leaf,
             staging_leaf.clone(),
             staging_path.clone(),
         );
-        let mut arguments: Vec<&str> = vec!["clone", "--no-single-branch"];
-        if let Some(branch) = &request.branch {
-            branch_name(branch, "branch")?;
-            arguments.extend(["--branch", branch]);
-        }
-        arguments.extend(["--", &request.source, staging_leaf.as_str()]);
-        let parent_fd = target.parent.fd().as_raw_fd().to_string();
+        let staging_dir = target.parent.closed_subdir(Path::new(&staging_leaf))?;
+        let staging_fd = staging_dir.fd().as_raw_fd().to_string();
         let mut command = Command::new("/usr/bin/bwrap");
         let (loader, libs) = git_libraries()?;
         let loader_path = loader.display().to_string();
@@ -2284,11 +2305,8 @@ pub(super) fn project_import(
             "16777216",
             "--tmpfs",
             "/tmp",
-            "--ro-bind",
-            &request.source,
-            &request.source,
             "--bind-fd",
-            parent_fd.as_str(),
+            staging_fd.as_str(),
             "/destination",
             "--ro-bind",
             "/usr/bin/git",
@@ -2299,6 +2317,7 @@ pub(super) fn project_import(
             "--chdir",
             "/destination",
         ]);
+        bind_local_git_source(&mut command, &source_git, &source_path.join(".git"));
         for source in &libs {
             let lib_name = source
                 .file_name()
@@ -2322,14 +2341,28 @@ pub(super) fn project_import(
         ] {
             command.args(["--setenv", key, value]);
         }
-        command.arg("--").args(arguments);
-        let destination_fds = [target.parent.fd()];
+        command
+            .args([
+                "--",
+                "/usr/bin/git",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.attributesFile=/dev/null",
+            ])
+            .args(arguments);
+        let destination_fds = [staging_dir.fd(), source_git.fd()];
         let output = bounded(&mut command, &destination_fds, GIT_TIMEOUT, GIT_OUTPUT)
             .map_err(|_| Failure::from("bounded Git clone failed"))?;
         if output.returncode != 0 {
             return Err(format!("Git clone failed: {}", output.stderr.trim()).into());
         }
-        let staging_dir = target.parent.closed_subdir(Path::new(&staging_leaf))?;
+        let current_staging = target.parent.closed_subdir(Path::new(&staging_leaf))?;
+        if !current_staging.same_directory(&staging_dir)? {
+            return Err("import staging directory changed identity".into());
+        }
         let staging_gitdir = staging_dir.closed_subdir(Path::new(".git"))?;
         let root_commit = sha(git_checked_worktree(
             &staging_path,
@@ -2340,6 +2373,9 @@ pub(super) fn project_import(
         .split_whitespace()
         .next()
         .ok_or("imported repository lost its history")?)?;
+        if root_commit != source_commit {
+            return Err("imported history does not match the source repository".into());
+        }
         rename_noreplace(
             &target.parent,
             staging_leaf.as_str(),
