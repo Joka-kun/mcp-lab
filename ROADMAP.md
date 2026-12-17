@@ -8,6 +8,9 @@
 
 ### Текущая проверка
 
+**Rust Beads fixture · `2be68dc7`:** индекс заимствованных ID и HashSet для проверки циклов зависимостей вместо повторного линейного поиска; ленивый поиск задач без промежуточного массива совпадений и клонирования ID. Регрессия на цепочке 4096 задач, отказ цикла без мутаций и положительный контроль. Mini-PC, изолированный checkout: 164 PASS, 10 ignored, Clippy и diff check PASS. Асимптотика обхода O(N+E) в среднем, production CPU/RSS и native Beads owner не квалифицированы этим изменением.
+
+
 **Rust Worker borrowed request · `3ea1873a`:** `TicketRequest` сериализует существующие nested fields по ссылке через Serde SerializeMap, не клонируя Value tree ради operation/lookup; reserved identity guard, 4 MiB framing и shared I/O budget сохранены. Serde уже в Cargo.lock, добавлена прямая зависимость без новых packages. Mini-PC, isolated archive: 41 Rust tests PASS, отдельно 11 traces / 24 audited calls PASS, rustfmt и Clippy --all-targets PASS. Три файла опубликованы атомарно с проверкой HEAD; новый regression test с 3 MiB nested payload. Выигрыш CPU/RAM не измерялся; production E2E и CI остаются отдельными gates. Production не изменён.
 
 **CI discovery · `06622bdc`:** в общем `scripts/ci/run-checks.sh` оба запуска unittest discovery используют `-t .`, сохраняя package-relative imports. CI `1c7f5676` (run 49977240939) завершился 6 import errors, 1266 tests, 19 checks PASS/1 FAIL/1 skipped. На mini-PC isolated Python fixture: baseline ImportError, candidate PASS; `bash -n` PASS. Полная suite не запускалась локально. Rust parity run 49977240807: 13 failures (access 5, Git worktree 5, queue 1, project catalog 1, workflow contract 1); native Beads owner skipped. Не ослаблять oracle, отдельно проверить SDK error envelope, fixture permissions и реальные side effects. Live status 6 slots, 0 running/queued; Workers v2 read_only/Dolt missing. Production не изменён.
