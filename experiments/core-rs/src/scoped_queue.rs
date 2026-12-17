@@ -269,24 +269,49 @@ fn page_sql(view: View) -> &'static str {
     }
 }
 
+// SQLite owns text until the next step. Borrow it during JSON projection
+// rather than allocating a temporary String for every text column.
+fn optional_text<'row>(row: &'row Row<'_>, index: usize) -> rusqlite::Result<Option<&'row str>> {
+    let value = row.get_ref(index)?;
+    // On invalid text/type, use the original typed getter's error mapping.
+    // The successful path never allocates an intermediate String.
+    value.as_str_or_null().map_err(|error| {
+        row.get::<_, Option<String>>(index)
+            .err()
+            .unwrap_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(index, value.data_type(), Box::new(error))
+            })
+    })
+}
+
+fn required_text<'row>(row: &'row Row<'_>, index: usize) -> rusqlite::Result<&'row str> {
+    optional_text(row, index)?.ok_or_else(|| {
+        rusqlite::Error::InvalidColumnType(
+            index,
+            row.as_ref().column_name(index).unwrap_or("").to_owned(),
+            rusqlite::types::Type::Null,
+        )
+    })
+}
+
 fn row_value(view: View, row: &Row<'_>, head: &str) -> rusqlite::Result<Value> {
     Ok(match view {
         View::Unfinished => {
-            let base: Option<String> = row.get(2)?;
+            let base = optional_text(row, 2)?;
             // Native checkpoints use Unix seconds; retain legacy text values.
             let saved_at = match row.get_ref(5)? {
-                rusqlite::types::ValueRef::Text(_) => json!(row.get::<_, String>(5)?),
+                rusqlite::types::ValueRef::Text(_) => json!(required_text(row, 5)?),
                 _ => json!(row.get::<_, Option<i64>>(5)?),
             };
             json!({
-                "run_id": row.get::<_, String>(0)?, "task_id": row.get::<_, String>(3)?,
-                "status": row.get::<_, String>(1)?, "base_sha": base,
-                "stale_base": base.as_deref() != Some(head), "revision": row.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                "run_id": required_text(row, 0)?, "task_id": required_text(row, 3)?,
+                "status": required_text(row, 1)?, "base_sha": base,
+                "stale_base": base != Some(head), "revision": row.get::<_, Option<i64>>(4)?.unwrap_or(0),
                 "saved_at": saved_at, "has_draft": row.get::<_, bool>(6)?, "tool": "dev_context",
             })
         }
         View::Candidates => {
-            let base: String = row.get(1)?;
+            let base = required_text(row, 1)?;
             let publications: i64 = row.get(5)?;
             let conflict = row.get::<_, bool>(6)?
                 || (row.get::<_, Option<bool>>(7)?.unwrap_or(false)
@@ -294,10 +319,10 @@ fn row_value(view: View, row: &Row<'_>, head: &str) -> rusqlite::Result<Value> {
             let decision = if conflict {
                 None
             } else {
-                row.get::<_, Option<String>>(3)?
+                optional_text(row, 3)?
             };
             json!({
-                "run_id": row.get::<_, String>(0)?, "base_sha": base, "tree_sha": row.get::<_, String>(2)?,
+                "run_id": required_text(row, 0)?, "base_sha": base, "tree_sha": required_text(row, 2)?,
                 "review_decision": decision, "conflict": conflict, "published": publications != 0,
                 "publication_count": publications, "stale_base": base != head, "merged": null,
                 "deployed": null, "duplicate_count": row.get::<_, i64>(4)? - 1,
@@ -632,6 +657,59 @@ mod view_tests {
                 )
                 .unwrap();
             assert_eq!(value["saved_at"], expected);
+        }
+    }
+
+    #[test]
+    fn borrowed_queue_text_preserves_projection_and_type_errors() {
+        let db = Connection::open_in_memory().unwrap();
+        let unfinished = db
+            .query_row(
+                "SELECT 'run', 'queued', NULL, 'task-界', NULL, 'legacy', 0",
+                [],
+                |row| row_value(View::Unfinished, row, "base"),
+            )
+            .unwrap();
+        assert_eq!(
+            unfinished,
+            json!({
+                "run_id": "run", "task_id": "task-界", "status": "queued",
+                "base_sha": null, "stale_base": true, "revision": 0,
+                "saved_at": "legacy", "has_draft": false, "tool": "dev_context",
+            })
+        );
+        let candidate = db
+            .query_row(
+                "SELECT 'run', 'base', 'tree', 'approved', 2, 1, 0, 1, 0",
+                [],
+                |row| row_value(View::Candidates, row, "base"),
+            )
+            .unwrap();
+        assert_eq!(
+            candidate,
+            json!({
+                "run_id": "run", "base_sha": "base", "tree_sha": "tree",
+                "review_decision": "approved", "conflict": false, "published": true,
+                "publication_count": 1, "stale_base": false,
+                "merged": null, "deployed": null, "duplicate_count": 1,
+            })
+        );
+        for sql in [
+            "SELECT NULL",
+            "SELECT 12",
+            "SELECT x'FF'",
+            "SELECT CAST(x'FF' AS TEXT)",
+        ] {
+            db.query_row(sql, [], |row| {
+                let previous = row.get::<_, String>(0);
+                let current = required_text(row, 0);
+                assert_eq!(
+                    previous.unwrap_err().to_string(),
+                    current.unwrap_err().to_string()
+                );
+                Ok(())
+            })
+            .unwrap();
         }
     }
 
