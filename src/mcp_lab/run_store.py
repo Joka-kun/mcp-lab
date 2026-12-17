@@ -341,7 +341,7 @@ def candidate_page(
         sequence = db.execute(
             f"""WITH recent AS (
                    SELECT run_id, MAX(sequence) AS sequence
-                   FROM workflow_events NOT INDEXED
+                   FROM workflow_events
                    WHERE sequence > (SELECT MAX(sequence) - 128 FROM workflow_events)
                    GROUP BY run_id
                ) SELECT COALESCE((
