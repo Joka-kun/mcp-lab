@@ -1460,6 +1460,7 @@ pub(super) fn project_git_merge_preview(
     fixture: &Fixture<'_>,
     request: &MergePreviewRequest,
 ) -> Result<Payload, Failure> {
+    fixture.require_writable()?;
     if !matches!(request.strategy.as_str(), "refuse" | "target" | "source") {
         return Err("conflict strategy must be refuse, target or source".into());
     }
@@ -1606,6 +1607,7 @@ pub(super) fn project_git_merge_apply(
     if !confirmed {
         return Err("merge apply requires explicit confirmation".into());
     }
+    fixture.require_writable()?;
     let plan = load_plan(fixture, plan_id)?;
     let status = plan.get("status").and_then(|v| v.as_str()).unwrap_or("");
     let branch = plan
@@ -1981,6 +1983,7 @@ pub(super) fn project_import(
     if !request.confirmed {
         return Err("project import requires explicit confirmation".into());
     }
+    fixture.require_writable()?;
     let (display, name_key) = name(&request.name).map_err(|error| error.0)?;
     let requested_destination = request.destination.as_deref().unwrap_or(&display);
     let target = catalog_target(fixture, requested_destination, true)?;
@@ -2247,6 +2250,7 @@ pub(super) fn project_move(
     if !request.confirmed {
         return Err("project move requires explicit confirmation".into());
     }
+    fixture.require_writable()?;
     let repo = resolve_repo(fixture, &request.workspace_id)?;
     let target = catalog_target(fixture, &request.destination, true)?;
     if target.parent.lexists(&target.leaf)? || target.path.starts_with(&repo.root) {
@@ -2588,6 +2592,7 @@ pub(super) fn workspace_store_migrate(
     {
         return Err("a preview digest from workspace_store_migration_preview is required".into());
     }
+    fixture.require_writable()?;
     let (plan, root) = migrate_plan(fixture, &request.workspace_id)?;
     let digest = plan
         .get("preview_sha256")
@@ -2722,6 +2727,7 @@ pub(super) fn workspace_migration_rollback(
         return Err("migration rollback requires explicit confirmation".into());
     }
     check_workspace_id(workspace_id)?;
+    fixture.require_writable()?;
     let receipt_path = fixture
         .path()
         .join("state")
