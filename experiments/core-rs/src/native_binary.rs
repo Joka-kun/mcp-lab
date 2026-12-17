@@ -4,7 +4,7 @@ use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, Metadata},
-    io::{Read, Seek, Write},
+    io::{Read, Write},
     os::{fd::AsRawFd, unix::fs::MetadataExt},
     path::Path,
 };
