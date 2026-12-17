@@ -1,7 +1,7 @@
 //! Read one v10 fixture run and, only on an opted-in full call, import its legacy receipt.
 use std::fmt;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params, types::ValueRef};
 use serde_json::Value;
 
 use rustix::io::Errno;
@@ -86,20 +86,23 @@ fn validate(run: &Value, id: &str) -> Result<(), RunError> {
 
 pub(super) fn stored_run(db: &Connection, run_id: &str) -> Result<Option<Run>, Failure> {
     validate_id(run_id)?;
-    let row: Option<(String, Option<String>)> = db
-        .query_row(
-            "SELECT status, CASE WHEN length(CAST(payload AS BLOB)) <= ?2 THEN payload END
+    let mut statement = db.prepare(
+        "SELECT status, CASE WHEN length(CAST(payload AS BLOB)) <= ?2 THEN payload END
          FROM workflow_runs WHERE id = ?1",
-            params![run_id, i64::try_from(MAX_RUN_BYTES)?],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((status, payload)) = row else {
+    )?;
+    let mut rows = statement.query(params![run_id, i64::try_from(MAX_RUN_BYTES)?])?;
+    let Some(row) = rows.next()? else {
         return Ok(None);
     };
-    let run: Value =
-        serde_json::from_str(&payload.ok_or("fixture workflow row exceeds its size limit")?)?;
-    if validate(&run, run_id).is_err() || run["status"].as_str() != Some(status.as_str()) {
+    // SQLite owns these column buffers until the next step. Parse in place
+    // instead of copying the entire receipt into a temporary Rust String.
+    let status = row.get_ref(0)?.as_str()?;
+    let payload = match row.get_ref(1)? {
+        ValueRef::Null => return Err("fixture workflow row exceeds its size limit".into()),
+        value => value.as_str()?,
+    };
+    let run: Value = serde_json::from_str(payload)?;
+    if validate(&run, run_id).is_err() || run["status"].as_str() != Some(status) {
         return Err("inconsistent workflow identity in closed fixture".into());
     }
     Ok(Some(Run(run)))
@@ -251,6 +254,48 @@ mod tests {
             assert_eq!(count, 1);
             Ok(())
         })()
+    }
+
+    #[test]
+    fn stored_run_checks_byte_budget_and_identity_without_copying_columns() -> Result<(), Failure> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT, payload TEXT);",
+        )?;
+        let id = "b".repeat(32);
+        assert!(stored_run(&db, &id)?.is_none());
+        let prefix = format!(r#"{{"id":"{id}","status":"verified","attempts":[],"extra":""#);
+        let suffix = "\"}";
+        let mut payload = format!(
+            "{prefix}{}{suffix}",
+            "x".repeat(MAX_RUN_BYTES - prefix.len() - suffix.len())
+        );
+        db.execute(
+            "INSERT INTO workflow_runs VALUES (?1, 'verified', ?2)",
+            params![id, payload],
+        )?;
+        assert_eq!(stored_run(&db, &id)?.unwrap().status(), "verified");
+
+        // A Unicode replacement has the same character count, but exceeds
+        // the byte budget; the SQL guard must reject before parsing.
+        payload.replace_range(prefix.len()..prefix.len() + 1, "Я");
+        db.execute("UPDATE workflow_runs SET payload=?1", [&payload])?;
+        assert_eq!(
+            stored_run(&db, &id).err().unwrap().to_string(),
+            "fixture workflow row exceeds its size limit"
+        );
+        db.execute("UPDATE workflow_runs SET payload='not json'", [])?;
+        assert!(stored_run(&db, &id).is_err());
+        let valid = format!(r#"{{"id":"{id}","status":"verified","attempts":[]}}"#);
+        db.execute(
+            "UPDATE workflow_runs SET payload=?1, status='failed'",
+            [&valid],
+        )?;
+        assert_eq!(
+            stored_run(&db, &id).err().unwrap().to_string(),
+            "inconsistent workflow identity in closed fixture"
+        );
+        Ok(())
     }
 
     #[test]
