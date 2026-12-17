@@ -1,5 +1,5 @@
 //! One operator policy for profile discovery and advisory capacity. Never executes it.
-use std::{collections::BTreeMap, fmt, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, fmt, path::Path};
 
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -172,6 +172,11 @@ fn bounded_profile_text(value: &str, limit: usize) -> bool {
             .all(|(index, ch)| index < limit && ch >= ' ')
 }
 
+// Borrow ordinary JSON strings directly; only escaped text needs decoding
+// into an owned string. No command text survives profile validation.
+#[derive(Deserialize)]
+struct ProfileText<'a>(#[serde(borrow)] Cow<'a, str>);
+
 // Profile discovery does not execute or retain argv. Validate a decoded
 // argument at a time, retaining only the first argument's trust decision.
 struct CheckArgv {
@@ -190,10 +195,11 @@ impl<'de> Deserialize<'de> for CheckArgv {
 
             fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<CheckArgv, S::Error> {
                 let first = seq
-                    .next_element::<String>()?
+                    .next_element::<ProfileText<'de>>()?
+                    .map(|value| value.0)
                     .filter(|value| bounded_profile_text(value, 4096))
                     .ok_or_else(|| de::Error::custom("invalid argv"))?;
-                let executable = Path::new(&first);
+                let executable = Path::new(first.as_ref());
                 let shell = ["ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"];
                 let trusted = executable.is_absolute()
                     && !executable
@@ -202,7 +208,7 @@ impl<'de> Deserialize<'de> for CheckArgv {
                         .is_some_and(|v| shell.contains(&v));
                 drop(first);
                 let mut count = 1;
-                while let Some(value) = seq.next_element::<String>()? {
+                while let Some(ProfileText(value)) = seq.next_element()? {
                     count += 1;
                     if count > 32 || !bounded_profile_text(&value, 4096) {
                         return Err(de::Error::custom("invalid argv"));
@@ -266,7 +272,7 @@ fn approved(item: &RawValue) -> Result<Budget, &'static str> {
     }) {
         return Err("timeout_seconds must be an integer in 1..3600");
     }
-    let image: String = serde_json::from_str(item["worker_image"].get())
+    let ProfileText(image) = serde_json::from_str(item["worker_image"].get())
         .map_err(|_| "has an invalid worker image")?;
     if !bounded_profile_text(&image, 255)
         || image.trim_matches(crate::python_text::is_whitespace) != image
@@ -531,6 +537,18 @@ mod helper_tests {
         }
         assert!(bounded_profile_text(&"🙂".repeat(4096), 4096));
         assert!(!bounded_profile_text(&"🙂".repeat(4097), 4096));
+    }
+
+    #[test]
+    fn profile_text_borrows_unescaped_strings_and_decodes_escaped_strings() {
+        let raw = r#""/usr/bin/test🙂""#;
+        let ProfileText(plain) = serde_json::from_str(raw).unwrap();
+        assert!(matches!(plain, Cow::Borrowed(_)));
+        assert_eq!(plain.as_ptr(), raw[1..].as_ptr());
+        let ProfileText(escaped) = serde_json::from_str(r#""/usr/bin/te\u0073t""#).unwrap();
+        assert!(matches!(escaped, Cow::Owned(_)));
+        assert_eq!(escaped, "/usr/bin/test");
+        assert!(serde_json::from_str::<ProfileText<'_>>(r#""\ud800""#).is_err());
     }
 
     #[test]
