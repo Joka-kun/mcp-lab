@@ -129,6 +129,14 @@ impl Registry {
             return Err("invalid live registry".into());
         }
         let result = f(&db, &root)?;
+        // Matching file inodes alone does not detect replacement of an
+        // ancestor by a symlink to the original directory. Reopen the
+        // directory paths without following symlinks before returning data.
+        if !parent.same_directory(&operator_directory(parent_path, false)?)?
+            || !root.same_directory(&operator_directory(&self.path, true)?)?
+        {
+            return Err("registry directory changed during read".into());
+        }
         for (opened, current) in [(&lock, parent_path.join(lock_name)), (&file, path)] {
             let m = opened.metadata()?;
             let now = fs::symlink_metadata(current)?;
@@ -250,5 +258,41 @@ impl Observer {
             }
             _ => Err("unsupported observation".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn registry_rejects_directory_replacement_during_read() -> Result<(), Failure> {
+        let home = tempfile::tempdir()?;
+        fs::set_permissions(home.path(), fs::Permissions::from_mode(0o700))?;
+        let path = home.path().join("registry");
+        fs::create_dir(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        let lock = home.path().join("registry.maintenance.lock");
+        File::create(&lock)?;
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o600))?;
+        let db_path = path.join("state.sqlite3");
+        let db = Connection::open(&db_path)?;
+        db.execute_batch("PRAGMA user_version=12; CREATE TABLE example (value TEXT);")?;
+        drop(db);
+        fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600))?;
+        let registry = Registry {
+            path: path.clone(),
+            reader: std::sync::Mutex::new(()),
+        };
+        assert!(registry.read(|_, _| Ok(())).is_ok());
+        let saved = home.path().join("saved");
+        let result = registry.read(|_, _| {
+            fs::rename(&path, &saved)?;
+            symlink(&saved, &path)?;
+            Ok(())
+        });
+        assert!(result.is_err(), "accepted replaced registry directory");
+        Ok(())
     }
 }
