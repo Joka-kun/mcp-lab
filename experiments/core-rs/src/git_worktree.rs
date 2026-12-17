@@ -131,6 +131,44 @@ fn diff_stat(repository: &RegisteredGit, cached: bool) -> Result<(String, bool),
     }
 }
 
+fn parse_status<'a>(
+    raw: &'a str,
+    detail: &str,
+) -> Result<(Vec<StatusChange<'a>>, bool), ReadError> {
+    let mut entries = raw.split('\0');
+    let mut changes = Vec::new();
+    let mut truncated = detail != "all";
+    while let Some(entry) = entries.next().filter(|entry| !entry.is_empty()) {
+        let bytes = entry.as_bytes();
+        if bytes.len() < 4 || !bytes[..2].is_ascii() || bytes[2] != b' ' {
+            return Err(ReadError("Git returned an invalid porcelain status entry"));
+        }
+        let xy = &entry[..2];
+        let path = &entry[3..];
+        if path.bytes().any(|byte| byte < 32) {
+            return Err(ReadError(
+                "Git status contains a path with unsupported control characters",
+            ));
+        }
+        if (xy.contains('R') || xy.contains('C')) && entries.next().is_none_or(str::is_empty) {
+            return Err(ReadError("Git returned an invalid porcelain status entry"));
+        }
+        changes.push(StatusChange {
+            path,
+            index_status: &entry[..1],
+            worktree_status: &entry[1..2],
+            staged: bytes[0] != b' ' && bytes[0] != b'?',
+            unstaged: bytes[1] != b' ' && bytes[1] != b'?',
+            untracked: xy == "??",
+        });
+        if changes.len() >= MAX_STATUS {
+            truncated = truncated || entries.any(|entry| !entry.is_empty());
+            break;
+        }
+    }
+    Ok((changes, truncated))
+}
+
 pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
     let repository = registered_git(fixture, workspace_id).map_err(|error| {
         if error.to_string() == UNKNOWN_WORKSPACE {
@@ -184,43 +222,7 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
     }
     let branch = (branch_field != "HEAD").then_some(branch_field);
     let (raw, detail) = status_listing(&repository)?;
-    let entries: Vec<&str> = raw.split('\0').collect();
-    let mut changes: Vec<StatusChange<'_>> = Vec::new();
-    let mut index = 0;
-    let mut truncated = detail != "all";
-    while index < entries.len() && !entries[index].is_empty() {
-        let entry = entries[index];
-        index += 1;
-        if entry.len() < 4 {
-            return Err(ReadError("Git returned an invalid porcelain status entry").into());
-        }
-        let xy = &entry[0..2];
-        let path = &entry[3..];
-        if path.bytes().any(|byte| byte < 32) {
-            return Err(ReadError(
-                "Git status contains a path with unsupported control characters",
-            )
-            .into());
-        }
-        let staged = xy[0..1] != *" " && xy[0..1] != *"?";
-        let unstaged = xy[1..2] != *" " && xy[1..2] != *"?";
-        let untracked = xy == "??";
-        if xy.contains('R') || xy.contains('C') {
-            index += 1;
-        }
-        changes.push(StatusChange {
-            path,
-            index_status: &entry[0..1],
-            worktree_status: &entry[1..2],
-            staged,
-            unstaged,
-            untracked,
-        });
-        if changes.len() >= MAX_STATUS {
-            truncated = truncated || entries[index..].iter().any(|entry| !entry.is_empty());
-            break;
-        }
-    }
+    let (changes, truncated) = parse_status(&raw, detail)?;
     let mut unstaged_stat = String::new();
     let mut staged_stat = String::new();
     let mut unstaged_truncated = false;
@@ -255,7 +257,42 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
 
 #[cfg(test)]
 mod tests {
-    use super::STATUS_FALLBACKS;
+    use super::{MAX_STATUS, STATUS_FALLBACKS, parse_status};
+
+    #[test]
+    fn streaming_status_preserves_rename_unicode_and_truncation() {
+        let (changes, truncated) =
+            parse_status("R  новое\0old\0?? 🙂\0 M tracked\0", "all").unwrap();
+        assert!(!truncated);
+        assert_eq!(changes.len(), 3);
+        assert_eq!(changes[0].path, "новое");
+        assert!(changes[0].staged);
+        assert_eq!(changes[1].path, "🙂");
+        assert!(changes[1].untracked);
+        assert!(changes[2].unstaged);
+        let exact = "?? file\0".repeat(MAX_STATUS);
+        let (changes, truncated) = parse_status(&exact, "all").unwrap();
+        assert_eq!(changes.len(), MAX_STATUS);
+        assert!(!truncated);
+        let extra = exact + "?? another\0";
+        let (changes, truncated) = parse_status(&extra, "all").unwrap();
+        assert_eq!(changes.len(), MAX_STATUS);
+        assert!(truncated);
+        assert!(parse_status("", "omitted").unwrap().1);
+    }
+
+    #[test]
+    fn malformed_status_returns_error_instead_of_panicking() {
+        for raw in [
+            "Я? file\0",
+            "?🙂 file\0",
+            "??xfile\0",
+            "R  renamed\0",
+            "?? bad\npath\0",
+        ] {
+            assert!(parse_status(raw, "all").is_err(), "{raw:?}");
+        }
+    }
 
     #[test]
     fn status_fallbacks_are_static_and_preserve_detail_order() {
