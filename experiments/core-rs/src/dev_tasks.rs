@@ -492,13 +492,12 @@ fn creation(
 
 fn create(
     store: &mut Store,
-    title: &str,
-    description: &str,
+    title: String,
+    description: String,
     key: &str,
     priority: i64,
     issue_type: &str,
 ) -> Result<Payload, Failure> {
-    let (title, description) = creation(title, description, key, priority, issue_type)?;
     let task_id = format!("{}-{}", store.prefix, &digest(key)[..16]);
     if let Ok(existing) = store.find(&task_id) {
         let matches = existing.title == title
@@ -960,19 +959,15 @@ pub(super) fn dev_task_create(
         .ok_or_else(|| err("idempotency_key: Field required"))?;
     let priority = optional_int(&args, "priority", 2)?;
     let issue_type = optional_str(&args, "issue_type")?.unwrap_or_else(|| "task".to_owned());
+    // Validate before opening a native client or creating a fixture lock.
+    let (title, description) = creation(&title, &description, &key, priority, &issue_type)?;
+
     if native::available(fixture, &workspace) {
         let client = native::client(fixture, &workspace)?;
         return native::create(&client, &title, &description, &key, priority, &issue_type);
     }
     let mut store = Store::load_mut(fixture, &workspace)?;
-    let payload = create(
-        &mut store,
-        &title,
-        &description,
-        &key,
-        priority,
-        &issue_type,
-    )?;
+    let payload = create(&mut store, title, description, &key, priority, &issue_type)?;
     if payload.structured["created"] == Value::Bool(true) {
         store.save()?;
     }
@@ -1335,14 +1330,40 @@ mod tests {
     #[test]
     fn create_is_idempotent_by_key_digest() {
         let mut store = store(Vec::new());
-        let first = create(&mut store, "Title", "Desc", "key-1234567", 2, "task").unwrap();
+        let first = create(
+            &mut store,
+            "Title".into(),
+            "Desc".into(),
+            "key-1234567",
+            2,
+            "task",
+        )
+        .unwrap();
         assert!(first.structured["created"] == json!(true));
-        let second = create(&mut store, "Title", "Desc", "key-1234567", 2, "task").unwrap();
+        let second = create(
+            &mut store,
+            "Title".into(),
+            "Desc".into(),
+            "key-1234567",
+            2,
+            "task",
+        )
+        .unwrap();
         assert!(second.structured["created"] == json!(false));
-        assert!(create(&mut store, "Other", "Desc", "key-1234567", 2, "task").is_err());
-        assert!(create(&mut store, "T", "D", "short", 2, "task").is_err());
-        assert!(create(&mut store, "T", "D", "key-1234567", 5, "task").is_err());
-        assert!(create(&mut store, "T", "D", "key-1234567", 2, "bogus").is_err());
+        assert!(
+            create(
+                &mut store,
+                "Other".into(),
+                "Desc".into(),
+                "key-1234567",
+                2,
+                "task"
+            )
+            .is_err()
+        );
+        assert!(creation("T", "D", "short", 2, "task").is_err());
+        assert!(creation("T", "D", "key-1234567", 5, "task").is_err());
+        assert!(creation("T", "D", "key-1234567", 2, "bogus").is_err());
     }
 
     #[test]

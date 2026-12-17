@@ -253,6 +253,35 @@ fn contract(
 }
 
 #[test]
+fn rejected_task_creation_leaves_fixture_unchanged() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    private(dir.path());
+    let root = dir.path().join("fixture");
+    seed(&root);
+    let valid = json!({
+        "workspace_id":"00000000-0000-4000-8000-000000000000",
+        "title":"task", "description":"description",
+        "idempotency_key":"valid-key"
+    });
+    for (field, invalid) in [
+        ("idempotency_key", json!("k1")),
+        ("title", json!(" ")),
+        ("priority", json!(5)),
+        ("issue_type", json!("invalid")),
+    ] {
+        let before = snapshot(&root);
+        let mut args = valid.clone();
+        args[field] = invalid;
+        let reply = Session::start(&root, &[], false).call("dev_task_create", args);
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(
+            before == snapshot(&root),
+            "rejected {field} changed fixture"
+        );
+    }
+}
+
+#[test]
 #[ignore = "run explicitly against the CI-selected binary"]
 fn parity_matrix() {
     let dir = tempfile::Builder::new()
