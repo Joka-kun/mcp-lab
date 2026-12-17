@@ -1672,6 +1672,10 @@ pub(super) fn project_git_merge_apply(
         &target.root,
         &target.gitdir,
         &[
+            "-c",
+            "user.name=MCP Lab",
+            "-c",
+            "user.email=mcp-lab@localhost",
             "commit-tree",
             &tree,
             "-p",
