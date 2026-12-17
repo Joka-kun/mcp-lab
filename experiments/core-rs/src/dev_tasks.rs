@@ -723,37 +723,39 @@ fn dependency(
     dependency_type: &str,
 ) -> Result<Payload, Failure> {
     validate_edge(task_id, depends_on, operation, dependency_type)?;
-    store.find(task_id)?;
-    store.find(depends_on)?;
+    let task = store.find(task_id)?;
+    let target_has_dependencies = !store.find(depends_on)?.dependencies.is_empty();
     let receipt = |changed: bool| {
         Payload::object(json!({
             "changed": changed, "task_id": task_id,
             "depends_on": depends_on, "type": dependency_type,
         }))
     };
-    let task = store.find(task_id)?;
     let matching = task
         .dependencies
         .iter()
         .any(|link| link.id == depends_on && link.dependency_type == dependency_type);
     if operation == "add" {
-        // Upstream cycle check: depends_on must not already be reachable.
-        // Index borrowed IDs once; repeated linear task and visited lookups
-        // made long dependency chains quadratic. Preserve first-match lookup.
-        let mut index = HashMap::with_capacity(store.tasks.len());
-        for node in &store.tasks {
-            index.entry(node.id.as_str()).or_insert(node);
-        }
-        let mut seen = std::collections::HashSet::from([depends_on]);
-        let mut stack = vec![depends_on];
-        while let Some(current) = stack.pop() {
-            if let Some(node) = index.get(current) {
-                for link in &node.dependencies {
-                    if link.id == task_id {
-                        return Err(err("Beads dependency would create a cycle"));
-                    }
-                    if seen.insert(link.id.as_str()) {
-                        stack.push(link.id.as_str());
+        // A leaf cannot reach task_id; avoid indexing the entire store.
+        if target_has_dependencies {
+            // Upstream cycle check: depends_on must not already be reachable.
+            // Index borrowed IDs once; repeated linear task and visited lookups
+            // made long dependency chains quadratic. Preserve first-match lookup.
+            let mut index = HashMap::with_capacity(store.tasks.len());
+            for node in &store.tasks {
+                index.entry(node.id.as_str()).or_insert(node);
+            }
+            let mut seen = std::collections::HashSet::from([depends_on]);
+            let mut stack = vec![depends_on];
+            while let Some(current) = stack.pop() {
+                if let Some(node) = index.get(current) {
+                    for link in &node.dependencies {
+                        if link.id == task_id {
+                            return Err(err("Beads dependency would create a cycle"));
+                        }
+                        if seen.insert(link.id.as_str()) {
+                            stack.push(link.id.as_str());
+                        }
                     }
                 }
             }
@@ -1378,6 +1380,18 @@ mod tests {
         assert!(store.find("ml-a").unwrap().dependencies.is_empty());
         let missing = dependency(&mut store, "ml-a", "ml-b", "remove", "blocks").unwrap();
         assert!(missing.structured["changed"] == json!(false));
+    }
+
+    #[test]
+    fn leaf_dependency_add_and_retry_preserve_reverse_link() {
+        let mut store = store(vec![task("ml-a", "open", &[]), task("ml-b", "open", &[])]);
+        let added = dependency(&mut store, "ml-a", "ml-b", "add", "blocks").unwrap();
+        assert_eq!(added.structured["changed"], true);
+        let retry = dependency(&mut store, "ml-a", "ml-b", "add", "blocks").unwrap();
+        assert_eq!(retry.structured["changed"], false);
+        assert_eq!(store.find("ml-a").unwrap().dependencies.len(), 1);
+        assert_eq!(store.find("ml-b").unwrap().dependents.len(), 1);
+        assert!(dependency(&mut store, "ml-b", "ml-a", "add", "blocks").is_err());
     }
 
     #[test]
