@@ -8,7 +8,7 @@
 
 ### Текущая проверка
 
-**Текущий кодовый HEAD:** `d5e51caf21d78b587cef0b6c417db6b011e552559d0b7ef40e5474929a42b41c`. Последние изменения включают CAS/recovery для Git merge apply, полное сохранение conflict paths и регрессионные проверки; этот ROADMAP commit только синхронизирует статус.
+**Текущий кодовый HEAD:** `0c38bb0543052533f2e8c4ab9d91af590612afa86142a3da3e0c0ec991818c42`. После `d5e51caf` добавлены стабильная Git merge identity, ограниченный Git metadata traversal без symlink-following, закрытый Git ref writer, rooted `git-merges` plan storage через directory FD, sealed/memoized Beads binary с независимыми read handles, bounded caches для profiles/delivery destinations и общие sandbox helpers. Python-оптимизации не считаются Rust parity и не меняют production cutover.
 
 В PR #281 реализованы следующие hardening-изменения:
 - `project_import`: каноническая проверка пути через закреплённые directory FD, no-follow parent traversal, приватный staging-каталог, advisory lock, очистка зависшего staging, rollback при ошибке регистрации и публикация через no-replace rename.
@@ -28,18 +28,22 @@
 **Проверки:**
 - Последний полностью завершённый Rust build/test gate: HEAD `793365f4` — 128 Rust tests PASS, Clippy PASS, release build PASS, Worker lifecycle PASS. Это более ранний кодовый HEAD, не текущая версия.
 - На HEAD `2c180f2b` Rust tests/Clippy/release build, Worker lifecycle и bwrap/Beads fixture preparation завершились успешно; differential suite была отменена последующим push, benchmark evidence не создан.
-- Implementation HEAD `955e4f6a`: Secret Scan **PASS**; CI и Rust Core parity runs были отменены как pending после следующего push. Roadmap-only HEAD `bdc18878`: Secret Scan **PASS**, CI и Rust Core parity **PENDING**. Workflow concurrency настроен так, чтобы не отменять уже выполняющийся run; старые результаты не переносить на новый code HEAD.
-- Native Beads owner qualification — **BLOCKED** на hosted runner. Workflow не запускает этот oracle там; opt-in `workflow_dispatch` job проверяет точную nested `unshare + bubblewrap --unshare-user` цепочку на self-hosted runner. Runner пока недоступен; BLOCKED не засчитывается как PASS.
-- Benchmark harness подключён к CI и должен сохранить JSONL artifacts после успешного differential suite; на момент этого snapshot artifact ещё не получен. CPU, allocation counts и disk I/O явно остаются **NOT MEASURED**.
+- На HEAD `184ff45f` parity упал только на `cargo fmt --check`; native.rs formatting fix вошёл в `f52e46b`, merge-plan storage после этого переведён на rooted directory FD. На текущем HEAD `0c38bb05`: Secret Scan **PASS**, CI и Rust Core parity **PENDING**. Результат ещё не квалифицирован.
+- Native Beads owner qualification — **BLOCKED** на hosted runner. Workflow явно сообщает BLOCKED и оставляет release gate false; opt-in `native-owner` job требует self-hosted runner с user namespaces. BLOCKED не засчитывается как PASS.
+- Benchmark harness теперь запускает `--bench` и `--bench-concurrent` и загружает JSONL artifacts на том же runner. Artifact для текущего HEAD ещё не получен. CPU, allocations и disk I/O явно остаются **NOT MEASURED**.
 - Полный differential parity и парные performance measurements на точном implementation HEAD пока не подтверждены.
 
 **Оставшиеся P0:**
-1. `project_move`: nested/overlap и linked-worktree checks выполняются под SQLite writer transaction; forward/reverse rename используют `RENAME_NOREPLACE`, rollback errors surfaced и registry-write failure инжектируется тестом. Durable move-intent journal и автоматическое восстановление после process crash между filesystem rename и SQLite commit отсутствуют.
-2. `workspace_store_migrate`/rollback: descriptor-relative rename и bounded no-follow copy уже есть, но отсутствует durable prepare/commit journal с автоматическим восстановлением между quarantine, target promotion, registry binding и receipt publication.
-3. Native Beads owner qualification и полноценный production task/lease lifecycle остаются неподтверждёнными.
-4. Полный функциональный parity всех реальных MCP handlers, permissions и side effects не доказан; 14 fail-closed `dev_workflow` stubs остаются прямым блокером.
+1. `project_move`: ordinary failure rollback уже реализован через `MoveRollback` и no-replace descriptor-relative rename; rollback failure surfaced. Durable move-intent journal и restart recovery после process crash между filesystem rename и SQLite commit отсутствуют.
+2. `project_import`: private staging, Git verification и rollback при registration failure уже реализованы, но crash после публикации final target и до registry commit всё ещё может оставить orphan. Stale staging cleanup и rollback пока используют path-based `remove_dir_all`.
+3. `workspace_store_migrate`/rollback: bounded no-follow copy и descriptor-relative `RENAME_NOREPLACE` есть, но отсутствует durable multi-kind prepare/commit journal с recovery между quarantine, target promotion, registry binding и receipt publication. При ошибке следующего kind предыдущий может остаться перемещённым без общего receipt.
+4. `project_git_merge_apply`: exact-result recovery и atomic rooted plan storage теперь есть; добавить crash/fault-injection тест между `update-ref` и receipt commit. Для `project_git_merge_*` также нужны denied-write side-effect tests при `MCP_LAB_SPIKE_WRITABLE=0`.
+5. Независимая access matrix уже сравнивает Python/Rust для всех 89 tools × 3 profiles, но no-side-effect oracle для прямых fixture writers `project_import/move/merge` и migration handlers ещё неполон.
+6. Native Beads owner qualification и полноценный production task/lease lifecycle остаются неподтверждёнными; `experiments/worker-rs` пока private harness без production Broker transport, durable run writer, restart recovery, scheduler, Docker launch или MCP integration.
+7. Полный функциональный parity всех реальных MCP handlers, permissions и side effects не доказан; 14 fail-closed `dev_workflow` stubs остаются прямым блокером.
+8. Production CLI, Broker, HTTP/Tunnel и Docker/Compose runtime остаются Python. Rust Core пока экспериментальная реализация; Python удалять и production переключать нельзя до end-to-end parity.
 
-**Параллельная работа:** сохраняется один интеграционный PR #281. Рабочий Beads workspace MCP_Lab привязан к другому HEAD (`6be7d09`, `opt/hot-path-indexes-and-memo`); PR checkout workspaces имеют Beads `read_only`. В очереди 99 из первых 100 candidate records stale. Не считать старые run records активными воркерами и не вливать их автоматически. Перед повторным dispatch требуется writable Beads store, привязанный к точному PR HEAD. Root/permission bypass не использовался.
+**Параллельная работа:** сохраняется один интеграционный PR #281. Единственный writable Beads workspace — основной MCP_Lab checkout `c7ae8cf` на ветке `opt/arch-cleanup-and-perf-20261217`, но он dirty и не является PR branch. Чистые PR checkout workspaces имеют Beads `read_only` из-за отсутствующего Dolt/ownership mismatch. Есть исторические `awaiting_candidate` runs, но нет активных worker runs на точном PR HEAD. Один новый Rust Worker task был ошибочно claimed на base `c7ae8cf`, не на PR branch; patch не создан и этот run нельзя интегрировать. Повторный dispatch разрешать только из чистого PR-bound workspace с writable private Beads и точным base SHA. Root/permission bypass не использовался.
 
 Это не release qualification и не разрешение на merge.
 
