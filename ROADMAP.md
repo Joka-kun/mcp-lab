@@ -50,7 +50,7 @@
 3. `workspace_store_migrate`/rollback: bounded no-follow copy и descriptor-relative `RENAME_NOREPLACE` есть, но отсутствует durable multi-kind prepare/commit journal с recovery между quarantine, target promotion, registry binding и receipt publication. При ошибке следующего kind предыдущий может остаться перемещённым без общего receipt.
 4. `project_git_merge_apply`: exact-result recovery и atomic rooted plan storage теперь есть; добавить crash/fault-injection тест между `update-ref` и receipt commit. Denied-write side-effect snapshot oracle для `project_git_merge_preview/apply` добавлен; CI на текущем HEAD ещё не завершён.
 5. Независимая access matrix сравнивает Python/Rust для всех 89 tools × 3 profiles; no-side-effect snapshot oracle теперь покрывает `project_import`, `project_move`, `project_git_merge_preview/apply`, `workspace_store_migrate/rollback` при `MCP_LAB_SPIKE_WRITABLE=0`. Окончательная квалификация зависит от CI на точном HEAD.
-6. Native Beads owner qualification и полноценный production task/lease lifecycle остаются неподтверждёнными; `experiments/worker-rs` пока private harness без production Broker transport, durable run writer, restart recovery, scheduler, Docker launch или MCP integration.
+6. Native Beads owner qualification и полноценный production task/lease lifecycle остаются неподтверждёнными; `experiments/worker-rs` теперь содержит bounded Unix-socket client к существующему Python Broker, typed receipts и восстановление status/result/cancel по idempotency key после потери start reply. Это transport slice, не Rust Broker runtime и не production Worker: durable run writer, restart recovery, scheduler, Docker launch и MCP integration ещё отсутствуют.
 7. Полный функциональный parity всех реальных MCP handlers, permissions и side effects не доказан; 14 fail-closed `dev_workflow` stubs остаются прямым блокером.
 8. Production CLI, Broker, HTTP/Tunnel и Docker/Compose runtime остаются Python. Rust Core пока экспериментальная реализация; Python удалять и production переключать нельзя до end-to-end parity.
 
@@ -239,10 +239,7 @@ private operator journal holds deployment receipts and rollback details.
 - Compare v10 queue reads and write costs on representative datasets.
   Keep a pre-migration snapshot: v9 cannot open a v10 registry.
 - Exercise real cross-chat interruptions and recovery over a shared transport.
-- [Worker receipt experiment](experiments/worker-rs/README.md): 14 Rust tests
-  and a separate ten-trace replay with Python BrokerService and simulated Docker.
-  Verify real Broker UDS, Docker, durable attempt recovery and MCP integration
-  before considering a queue switch. This does not qualify a production Worker.
+- [Worker receipt experiment](experiments/worker-rs/README.md): bounded Rust Unix-socket Broker client with 4 MiB framing, read/write deadlines, ticket-owned request identity, typed refusal/receipt parsing and key-based recovery after a lost start reply. Eight transport regression tests complement the lifecycle suite and ten-trace replay with Python BrokerService and simulated Docker. Real Broker UDS/Docker E2E, durable attempt recovery, scheduler and MCP integration remain release blockers; this does not qualify a production Worker.
 - Qualify mixed-language workloads and resource limits on additional hosts.
 - Rehearse a full backup restore on a separate machine.
 - Rehearse guarded Compose rollback with private Beads stores on a separate
