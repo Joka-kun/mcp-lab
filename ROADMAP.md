@@ -19,7 +19,8 @@ private operator journal holds deployment receipts and rollback details.
 ## Unreleased
 
 - [x] Add an opt-in [Rust observer](experiments/core-rs/README.md) to compare
-  the operational v10 registry and Broker health over private stdio. Keep the
+  the operational v10 registry and Broker health over private stdio. Verified
+  inventory and health in observation receipt rust-observer-658458b2cd9e. Keep the
   full service on Python until all native release checks pass in PR #281.
 
 - [x] Add Beads 1.4.0 to the trusted Linux version catalog for opt-in staging.

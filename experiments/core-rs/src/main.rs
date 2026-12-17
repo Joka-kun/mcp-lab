@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Isolated MCP stdio experiment on disposable fixtures. Never consult MCP_LAB_STATE_DIR.
+//! MCP stdio experiment. Only --live-read-only can read the operational registry.
 mod broker_health;
 mod capacity;
 mod codebase_docs;
