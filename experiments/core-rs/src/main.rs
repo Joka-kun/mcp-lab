@@ -481,462 +481,183 @@ fn unqualified_fixture_workflow(tool: FixtureTool) -> bool {
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-type Descriptor = (&'static str, FixtureTool, &'static str);
+#[derive(Clone, Copy)]
+struct Descriptor {
+    name: &'static str,
+    json: &'static str,
+    read: FixtureTool,
+    unavailable: &'static str,
+}
+
+macro_rules! descriptor {
+    ($name:literal, $route:expr) => {
+        descriptor!($name, $route, concat!("Error executing tool ", $name))
+    };
+    ($name:literal, $route:expr, $unavailable:expr) => {
+        Descriptor {
+            name: $name,
+            json: include_str!(concat!("../", $name, ".json")),
+            read: $route,
+            unavailable: $unavailable,
+        }
+    };
+}
+
 const DESCRIPTORS: [Descriptor; 89] = [
-    (
-        include_str!("../lab_status.json"),
-        FixtureTool::LabStatus,
-        "Error executing tool lab_status",
+    descriptor!("lab_status", FixtureTool::LabStatus),
+    descriptor!(
+        "developer_components",
+        FixtureTool::NoArgs(developer_components::developer_components)
     ),
-    (
-        include_str!("../developer_components.json"),
-        FixtureTool::NoArgs(developer_components::developer_components),
-        "Error executing tool developer_components",
+    descriptor!("lab_backup", FixtureTool::LabBackup),
+    descriptor!("lab_update_status", FixtureTool::LabUpdateStatus),
+    descriptor!("lab_update_preview", FixtureTool::LabUpdatePreview),
+    descriptor!("lab_update_apply", FixtureTool::LabUpdateApply),
+    descriptor!("lab_update_rollback", FixtureTool::LabUpdateRollback),
+    descriptor!("lab_update_history", FixtureTool::LabUpdateHistory),
+    descriptor!("host_targets", FixtureTool::HostTargets),
+    descriptor!("host_add", FixtureTool::HostAdd),
+    descriptor!("host_remove", FixtureTool::HostRemove),
+    descriptor!("host_terminal", FixtureTool::HostTerminal),
+    descriptor!("host_sudo", FixtureTool::HostSudo),
+    descriptor!("host_diagnostics", FixtureTool::HostDiagnostics),
+    descriptor!("docker_inventory", FixtureTool::DockerInventory),
+    descriptor!("infrastructure_targets", FixtureTool::InfrastructureTargets),
+    descriptor!("infrastructure_policy", FixtureTool::InfrastructurePolicy),
+    descriptor!("infrastructure_plan", FixtureTool::InfrastructurePlan),
+    descriptor!("infrastructure_confirm", FixtureTool::InfrastructureConfirm),
+    descriptor!(
+        "infrastructure_recovery",
+        FixtureTool::InfrastructureRecovery
     ),
-    (
-        include_str!("../lab_backup.json"),
-        FixtureTool::LabBackup,
-        "Error executing tool lab_backup",
+    descriptor!("infrastructure_execute", FixtureTool::InfrastructureExecute),
+    descriptor!(
+        "infrastructure_reconcile",
+        FixtureTool::InfrastructureReconcile
     ),
-    (
-        include_str!("../lab_update_status.json"),
-        FixtureTool::LabUpdateStatus,
-        "Error executing tool lab_update_status",
-    ),
-    (
-        include_str!("../lab_update_preview.json"),
-        FixtureTool::LabUpdatePreview,
-        "Error executing tool lab_update_preview",
-    ),
-    (
-        include_str!("../lab_update_apply.json"),
-        FixtureTool::LabUpdateApply,
-        "Error executing tool lab_update_apply",
-    ),
-    (
-        include_str!("../lab_update_rollback.json"),
-        FixtureTool::LabUpdateRollback,
-        "Error executing tool lab_update_rollback",
-    ),
-    (
-        include_str!("../lab_update_history.json"),
-        FixtureTool::LabUpdateHistory,
-        "Error executing tool lab_update_history",
-    ),
-    (
-        include_str!("../host_targets.json"),
-        FixtureTool::HostTargets,
-        "Error executing tool host_targets",
-    ),
-    (
-        include_str!("../host_add.json"),
-        FixtureTool::HostAdd,
-        "Error executing tool host_add",
-    ),
-    (
-        include_str!("../host_remove.json"),
-        FixtureTool::HostRemove,
-        "Error executing tool host_remove",
-    ),
-    (
-        include_str!("../host_terminal.json"),
-        FixtureTool::HostTerminal,
-        "Error executing tool host_terminal",
-    ),
-    (
-        include_str!("../host_sudo.json"),
-        FixtureTool::HostSudo,
-        "Error executing tool host_sudo",
-    ),
-    (
-        include_str!("../host_diagnostics.json"),
-        FixtureTool::HostDiagnostics,
-        "Error executing tool host_diagnostics",
-    ),
-    (
-        include_str!("../docker_inventory.json"),
-        FixtureTool::DockerInventory,
-        "Error executing tool docker_inventory",
-    ),
-    (
-        include_str!("../infrastructure_targets.json"),
-        FixtureTool::InfrastructureTargets,
-        "Error executing tool infrastructure_targets",
-    ),
-    (
-        include_str!("../infrastructure_policy.json"),
-        FixtureTool::InfrastructurePolicy,
-        "Error executing tool infrastructure_policy",
-    ),
-    (
-        include_str!("../infrastructure_plan.json"),
-        FixtureTool::InfrastructurePlan,
-        "Error executing tool infrastructure_plan",
-    ),
-    (
-        include_str!("../infrastructure_confirm.json"),
-        FixtureTool::InfrastructureConfirm,
-        "Error executing tool infrastructure_confirm",
-    ),
-    (
-        include_str!("../infrastructure_recovery.json"),
-        FixtureTool::InfrastructureRecovery,
-        "Error executing tool infrastructure_recovery",
-    ),
-    (
-        include_str!("../infrastructure_execute.json"),
-        FixtureTool::InfrastructureExecute,
-        "Error executing tool infrastructure_execute",
-    ),
-    (
-        include_str!("../infrastructure_reconcile.json"),
-        FixtureTool::InfrastructureReconcile,
-        "Error executing tool infrastructure_reconcile",
-    ),
-    (
-        include_str!("../documents_collections.json"),
-        FixtureTool::DocumentsCollections,
-        "Error executing tool documents_collections",
-    ),
-    (
-        include_str!("../documents_list.json"),
-        FixtureTool::DocumentsList,
-        "Error executing tool documents_list",
-    ),
-    (
-        include_str!("../documents_read.json"),
-        FixtureTool::DocumentsRead,
-        "Error executing tool documents_read",
-    ),
-    (
-        include_str!("../workspace_list.json"),
+    descriptor!("documents_collections", FixtureTool::DocumentsCollections),
+    descriptor!("documents_list", FixtureTool::DocumentsList),
+    descriptor!("documents_read", FixtureTool::DocumentsRead),
+    descriptor!(
+        "workspace_list",
         FixtureTool::NoArgs(inventory::workspace_list),
-        INVENTORY_ERROR,
+        INVENTORY_ERROR
     ),
-    (
-        include_str!("../workspace_unregister_preview.json"),
+    descriptor!(
+        "workspace_unregister_preview",
         FixtureTool::OneString {
             argument: "workspace_id",
             read: inventory::workspace_unregister_preview,
-        },
-        "Error executing tool workspace_unregister_preview",
+        }
     ),
-    (
-        include_str!("../workspace_repair_preview.json"),
-        FixtureTool::WorkspaceRepairPreview,
-        "Error executing tool workspace_repair_preview",
+    descriptor!(
+        "workspace_repair_preview",
+        FixtureTool::WorkspaceRepairPreview
     ),
-    (
-        include_str!("../workspace_repair.json"),
-        FixtureTool::WorkspaceRepair,
-        "Error executing tool workspace_repair",
+    descriptor!("workspace_repair", FixtureTool::WorkspaceRepair),
+    descriptor!(
+        "workspace_store_migration_preview",
+        FixtureTool::StoreMigrationPreview
     ),
-    (
-        include_str!("../workspace_store_migration_preview.json"),
-        FixtureTool::StoreMigrationPreview,
-        "Error executing tool workspace_store_migration_preview",
+    descriptor!(
+        "workspace_store_migrate",
+        FixtureTool::WorkspaceStoreMigrate
     ),
-    (
-        include_str!("../workspace_store_migrate.json"),
-        FixtureTool::WorkspaceStoreMigrate,
-        "Error executing tool workspace_store_migrate",
+    descriptor!(
+        "workspace_migration_rollback",
+        FixtureTool::WorkspaceMigrationRollback
     ),
-    (
-        include_str!("../workspace_migration_rollback.json"),
-        FixtureTool::WorkspaceMigrationRollback,
-        "Error executing tool workspace_migration_rollback",
-    ),
-    (
-        include_str!("../workspace_migration_status.json"),
+    descriptor!(
+        "workspace_migration_status",
         FixtureTool::OneString {
             argument: "workspace_id",
             read: migration_receipt::status,
-        },
-        "Error executing tool workspace_migration_status",
+        }
     ),
-    (
-        include_str!("../workspace_rename.json"),
-        FixtureTool::WorkspaceRename,
-        "Error executing tool workspace_rename",
-    ),
-    (
-        include_str!("../workspace_unregister.json"),
-        FixtureTool::WorkspaceUnregister,
-        "Error executing tool workspace_unregister",
-    ),
-    (
-        include_str!("../project_list.json"),
+    descriptor!("workspace_rename", FixtureTool::WorkspaceRename),
+    descriptor!("workspace_unregister", FixtureTool::WorkspaceUnregister),
+    descriptor!(
+        "project_list",
         FixtureTool::NoArgs(inventory::project_list),
-        INVENTORY_ERROR,
+        INVENTORY_ERROR
     ),
-    (
-        include_str!("../project_discover.json"),
-        FixtureTool::ProjectDiscover,
-        "Error executing tool project_discover",
+    descriptor!("project_discover", FixtureTool::ProjectDiscover),
+    descriptor!("project_attach", FixtureTool::ProjectAttach),
+    descriptor!("project_git_inspect", FixtureTool::ProjectGitInspect),
+    descriptor!("project_git_branches", FixtureTool::ProjectGitBranches),
+    descriptor!("project_git_history", FixtureTool::ProjectGitHistory),
+    descriptor!("project_git_remotes", FixtureTool::ProjectGitRemotes),
+    descriptor!("project_git_validate", FixtureTool::ProjectGitValidate),
+    descriptor!("project_git_compare", FixtureTool::ProjectGitCompare),
+    descriptor!("project_import", FixtureTool::ProjectImport),
+    descriptor!("project_move", FixtureTool::ProjectMove),
+    descriptor!(
+        "project_git_merge_preview",
+        FixtureTool::ProjectGitMergePreview
     ),
-    (
-        include_str!("../project_attach.json"),
-        FixtureTool::ProjectAttach,
-        "Error executing tool project_attach",
+    descriptor!("project_git_merge_apply", FixtureTool::ProjectGitMergeApply),
+    descriptor!("dev_test_profiles", FixtureTool::DevTestProfiles),
+    descriptor!("dev_workspace_context", FixtureTool::DevWorkspaceContext),
+    descriptor!("dev_tasks", FixtureTool::DevTasks),
+    descriptor!("workspace_metadata_status", FixtureTool::WorkspaceMetadata),
+    descriptor!("dev_git_status", FixtureTool::DevGitStatus),
+    descriptor!("dev_read_file", FixtureTool::DevReadFile),
+    descriptor!("dev_publish_preview", FixtureTool::DevPublishPreview),
+    descriptor!("dev_publish_export", FixtureTool::DevPublishExport),
+    descriptor!("dev_publish_local", FixtureTool::DevPublishLocal),
+    descriptor!("dev_task_search", FixtureTool::DevTaskSearch),
+    descriptor!(
+        "openspec_list",
+        FixtureTool::OpenSpecNative(openspec_native::Tool::List)
     ),
-    (
-        include_str!("../project_git_inspect.json"),
-        FixtureTool::ProjectGitInspect,
-        "Error executing tool project_git_inspect",
+    descriptor!(
+        "openspec_show",
+        FixtureTool::OpenSpecNative(openspec_native::Tool::Show)
     ),
-    (
-        include_str!("../project_git_branches.json"),
-        FixtureTool::ProjectGitBranches,
-        "Error executing tool project_git_branches",
+    descriptor!("openspec_instructions", FixtureTool::OpenspecInstructions),
+    descriptor!("openspec_read_artifact", FixtureTool::OpenSpecArtifact),
+    descriptor!(
+        "openspec_validate",
+        FixtureTool::OpenSpecNative(openspec_native::Tool::Validate)
     ),
-    (
-        include_str!("../project_git_history.json"),
-        FixtureTool::ProjectGitHistory,
-        "Error executing tool project_git_history",
+    descriptor!(
+        "developer_skills_list",
+        FixtureTool::NoArgs(skills::developer_skills_list)
     ),
-    (
-        include_str!("../project_git_remotes.json"),
-        FixtureTool::ProjectGitRemotes,
-        "Error executing tool project_git_remotes",
-    ),
-    (
-        include_str!("../project_git_validate.json"),
-        FixtureTool::ProjectGitValidate,
-        "Error executing tool project_git_validate",
-    ),
-    (
-        include_str!("../project_git_compare.json"),
-        FixtureTool::ProjectGitCompare,
-        "Error executing tool project_git_compare",
-    ),
-    (
-        include_str!("../project_import.json"),
-        FixtureTool::ProjectImport,
-        "Error executing tool project_import",
-    ),
-    (
-        include_str!("../project_move.json"),
-        FixtureTool::ProjectMove,
-        "Error executing tool project_move",
-    ),
-    (
-        include_str!("../project_git_merge_preview.json"),
-        FixtureTool::ProjectGitMergePreview,
-        "Error executing tool project_git_merge_preview",
-    ),
-    (
-        include_str!("../project_git_merge_apply.json"),
-        FixtureTool::ProjectGitMergeApply,
-        "Error executing tool project_git_merge_apply",
-    ),
-    (
-        include_str!("../dev_test_profiles.json"),
-        FixtureTool::DevTestProfiles,
-        "Error executing tool dev_test_profiles",
-    ),
-    (
-        include_str!("../dev_workspace_context.json"),
-        FixtureTool::DevWorkspaceContext,
-        "Error executing tool dev_workspace_context",
-    ),
-    (
-        include_str!("../dev_tasks.json"),
-        FixtureTool::DevTasks,
-        "Error executing tool dev_tasks",
-    ),
-    (
-        include_str!("../workspace_metadata_status.json"),
-        FixtureTool::WorkspaceMetadata,
-        "Error executing tool workspace_metadata_status",
-    ),
-    (
-        include_str!("../dev_git_status.json"),
-        FixtureTool::DevGitStatus,
-        "Error executing tool dev_git_status",
-    ),
-    (
-        include_str!("../dev_read_file.json"),
-        FixtureTool::DevReadFile,
-        "Error executing tool dev_read_file",
-    ),
-    (
-        include_str!("../dev_publish_preview.json"),
-        FixtureTool::DevPublishPreview,
-        "Error executing tool dev_publish_preview",
-    ),
-    (
-        include_str!("../dev_publish_export.json"),
-        FixtureTool::DevPublishExport,
-        "Error executing tool dev_publish_export",
-    ),
-    (
-        include_str!("../dev_publish_local.json"),
-        FixtureTool::DevPublishLocal,
-        "Error executing tool dev_publish_local",
-    ),
-    (
-        include_str!("../dev_task_search.json"),
-        FixtureTool::DevTaskSearch,
-        "Error executing tool dev_task_search",
-    ),
-    (
-        include_str!("../openspec_list.json"),
-        FixtureTool::OpenSpecNative(openspec_native::Tool::List),
-        "Error executing tool openspec_list",
-    ),
-    (
-        include_str!("../openspec_show.json"),
-        FixtureTool::OpenSpecNative(openspec_native::Tool::Show),
-        "Error executing tool openspec_show",
-    ),
-    (
-        include_str!("../openspec_instructions.json"),
-        FixtureTool::OpenspecInstructions,
-        "Error executing tool openspec_instructions",
-    ),
-    (
-        include_str!("../openspec_read_artifact.json"),
-        FixtureTool::OpenSpecArtifact,
-        "Error executing tool openspec_read_artifact",
-    ),
-    (
-        include_str!("../openspec_validate.json"),
-        FixtureTool::OpenSpecNative(openspec_native::Tool::Validate),
-        "Error executing tool openspec_validate",
-    ),
-    (
-        include_str!("../developer_skills_list.json"),
-        FixtureTool::NoArgs(skills::developer_skills_list),
-        "Error executing tool developer_skills_list",
-    ),
-    (
-        include_str!("../developer_skill_read.json"),
+    descriptor!(
+        "developer_skill_read",
         FixtureTool::OneString {
             argument: "skill_id",
             read: skills::developer_skill_read,
-        },
-        "Error executing tool developer_skill_read",
+        }
     ),
-    (
-        include_str!("../codebase_status.json"),
-        FixtureTool::CodebaseStatus,
-        "Error executing tool codebase_status",
+    descriptor!("codebase_status", FixtureTool::CodebaseStatus),
+    descriptor!("dev_task_create", FixtureTool::DevTaskCreate),
+    descriptor!("dev_task_update", FixtureTool::DevTaskUpdate),
+    descriptor!("dev_task_complete", FixtureTool::DevTaskComplete),
+    descriptor!("dev_task_dependency", FixtureTool::DevTaskDependency),
+    descriptor!("openspec_create_change", FixtureTool::OpenspecCreateChange),
+    descriptor!(
+        "openspec_write_artifact",
+        FixtureTool::OpenspecWriteArtifact
     ),
-    (
-        include_str!("../dev_task_create.json"),
-        FixtureTool::DevTaskCreate,
-        "Error executing tool dev_task_create",
-    ),
-    (
-        include_str!("../dev_task_update.json"),
-        FixtureTool::DevTaskUpdate,
-        "Error executing tool dev_task_update",
-    ),
-    (
-        include_str!("../dev_task_complete.json"),
-        FixtureTool::DevTaskComplete,
-        "Error executing tool dev_task_complete",
-    ),
-    (
-        include_str!("../dev_task_dependency.json"),
-        FixtureTool::DevTaskDependency,
-        "Error executing tool dev_task_dependency",
-    ),
-    (
-        include_str!("../openspec_create_change.json"),
-        FixtureTool::OpenspecCreateChange,
-        "Error executing tool openspec_create_change",
-    ),
-    (
-        include_str!("../openspec_write_artifact.json"),
-        FixtureTool::OpenspecWriteArtifact,
-        "Error executing tool openspec_write_artifact",
-    ),
-    (
-        include_str!("../openspec_archive.json"),
-        FixtureTool::OpenspecArchive,
-        "Error executing tool openspec_archive",
-    ),
-    (
-        include_str!("../codebase_index.json"),
-        FixtureTool::CodebaseIndex,
-        "Error executing tool codebase_index",
-    ),
-    (
-        include_str!("../dev_session_open.json"),
-        FixtureTool::DevSessionOpen,
-        "Error executing tool dev_session_open",
-    ),
-    (
-        include_str!("../dev_claim.json"),
-        FixtureTool::DevClaim,
-        "Error executing tool dev_claim",
-    ),
-    (
-        include_str!("../dev_handoff.json"),
-        FixtureTool::DevHandoff,
-        "Error executing tool dev_handoff",
-    ),
-    (
-        include_str!("../dev_submit_patch.json"),
-        FixtureTool::DevSubmitPatch,
-        "Error executing tool dev_submit_patch",
-    ),
-    (
-        include_str!("../dev_rebase.json"),
-        FixtureTool::DevRebase,
-        "Error executing tool dev_rebase",
-    ),
-    (
-        include_str!("../dev_review.json"),
-        FixtureTool::DevReview,
-        "Error executing tool dev_review",
-    ),
-    (
-        include_str!("../dev_record_publication.json"),
-        FixtureTool::DevRecordPublication,
-        "Error executing tool dev_record_publication",
-    ),
-    (
-        include_str!("../dev_heartbeat.json"),
-        FixtureTool::DevHeartbeat,
-        "Error executing tool dev_heartbeat",
-    ),
-    (
-        include_str!("../dev_resume.json"),
-        FixtureTool::DevResume,
-        "Error executing tool dev_resume",
-    ),
-    (
-        include_str!("../dev_complete.json"),
-        FixtureTool::DevComplete,
-        "Error executing tool dev_complete",
-    ),
-    (
-        include_str!("../dev_context.json"),
-        FixtureTool::DevContext,
-        "Error executing tool dev_context",
-    ),
-    (
-        include_str!("../dev_results.json"),
-        FixtureTool::DevResults,
-        "Error executing tool dev_results",
-    ),
-    (
-        include_str!("../dev_queue.json"),
-        FixtureTool::DevQueue,
-        "Error executing tool dev_queue",
-    ),
-    (
-        include_str!("../codebase_search.json"),
-        FixtureTool::CodebaseSearch,
-        "Error executing tool codebase_search",
-    ),
-    (
-        include_str!("../codebase_trace.json"),
-        FixtureTool::CodebaseTrace,
-        "Error executing tool codebase_trace",
-    ),
+    descriptor!("openspec_archive", FixtureTool::OpenspecArchive),
+    descriptor!("codebase_index", FixtureTool::CodebaseIndex),
+    descriptor!("dev_session_open", FixtureTool::DevSessionOpen),
+    descriptor!("dev_claim", FixtureTool::DevClaim),
+    descriptor!("dev_handoff", FixtureTool::DevHandoff),
+    descriptor!("dev_submit_patch", FixtureTool::DevSubmitPatch),
+    descriptor!("dev_rebase", FixtureTool::DevRebase),
+    descriptor!("dev_review", FixtureTool::DevReview),
+    descriptor!("dev_record_publication", FixtureTool::DevRecordPublication),
+    descriptor!("dev_heartbeat", FixtureTool::DevHeartbeat),
+    descriptor!("dev_resume", FixtureTool::DevResume),
+    descriptor!("dev_complete", FixtureTool::DevComplete),
+    descriptor!("dev_context", FixtureTool::DevContext),
+    descriptor!("dev_results", FixtureTool::DevResults),
+    descriptor!("dev_queue", FixtureTool::DevQueue),
+    descriptor!("codebase_search", FixtureTool::CodebaseSearch),
+    descriptor!("codebase_trace", FixtureTool::CodebaseTrace),
 ];
 
 // Keep old clients' text and structured representations without leaking MCP
@@ -1084,18 +805,28 @@ struct Entry {
 /// The ordered descriptors drive tools/list; the index is only for lookup.
 struct Catalog {
     tools: Vec<Tool>,
-    entries: HashMap<String, Entry>,
+    entries: HashMap<&'static str, Entry>,
 }
 
 impl Catalog {
     fn new(descriptors: &[Descriptor], include: impl Fn(&str) -> bool) -> Result<Self, Failure> {
         let mut tools = Vec::with_capacity(descriptors.len());
         let mut entries = HashMap::with_capacity(descriptors.len());
-        for &(descriptor, read, unavailable) in descriptors {
-            let tool: Tool = serde_json::from_str(descriptor)?;
-            let name = tool.name.as_ref();
+        for &Descriptor {
+            name,
+            json,
+            read,
+            unavailable,
+        } in descriptors
+        {
+            // The packaged descriptor filename supplies its declared name.
+            // Filter before decoding a schema the profile cannot advertise.
             if !include(name) {
                 continue;
+            }
+            let tool: Tool = serde_json::from_str(json)?;
+            if tool.name != name {
+                return Err("embedded tool name does not match descriptor".into());
             }
             let entry = Entry {
                 index: tools.len(),
@@ -1103,7 +834,7 @@ impl Catalog {
                 read,
                 unavailable,
             };
-            if entries.insert(name.to_owned(), entry).is_some() {
+            if entries.insert(name, entry).is_some() {
                 return Err("duplicate tool descriptor".into());
             }
             tools.push(tool);
@@ -2444,8 +2175,9 @@ mod access_policy_tests {
 
     #[test]
     fn every_descriptor_has_an_explicit_access_class() {
-        for (descriptor, _, _) in DESCRIPTORS {
-            let tool: Tool = serde_json::from_str(descriptor).unwrap();
+        for descriptor in DESCRIPTORS {
+            let tool: Tool = serde_json::from_str(descriptor.json).unwrap();
+            assert_eq!(tool.name, descriptor.name);
             assert!(
                 access_class(&tool.name).is_some(),
                 "missing access policy for {}",
@@ -2460,7 +2192,7 @@ mod access_policy_tests {
         let observer = Catalog::new(&DESCRIPTORS, observer::Observer::supports).unwrap();
         let expected = DESCRIPTORS
             .iter()
-            .map(|(json, _, _)| serde_json::from_str::<Tool>(json).unwrap().name)
+            .map(|descriptor| serde_json::from_str::<Tool>(descriptor.json).unwrap().name)
             .collect::<Vec<_>>();
         assert_eq!(
             full.tools.iter().map(|t| &t.name).collect::<Vec<_>>(),
@@ -2473,7 +2205,15 @@ mod access_policy_tests {
                 .filter(|n| observer::Observer::supports(n))
                 .collect::<Vec<_>>()
         );
-        for (index, ((_, read, unavailable), name)) in DESCRIPTORS.iter().zip(&expected).enumerate()
+        for (
+            index,
+            (
+                Descriptor {
+                    read, unavailable, ..
+                },
+                name,
+            ),
+        ) in DESCRIPTORS.iter().zip(&expected).enumerate()
         {
             let entry = full.entry(name).unwrap();
             assert_eq!(entry.index, index);
@@ -2490,6 +2230,23 @@ mod access_policy_tests {
         }
         assert!(full.entry("not_in_the_catalog").is_none());
         assert!(Catalog::new(&[DESCRIPTORS[0], DESCRIPTORS[0]], |_| true).is_err());
+        let mismatched = Descriptor {
+            json: DESCRIPTORS[1].json,
+            ..DESCRIPTORS[0]
+        };
+        assert!(Catalog::new(&[mismatched], |_| true).is_err());
+        let registry_owner = Catalog::new(&DESCRIPTORS, dev_tasks::owner::supports).unwrap();
+        assert_eq!(
+            registry_owner
+                .tools
+                .iter()
+                .map(|t| &t.name)
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .filter(|n| dev_tasks::owner::supports(n))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -2587,8 +2344,9 @@ mod access_policy_tests {
 
     #[test]
     fn roles_match_the_declared_access_classes() {
-        for (descriptor, _, _) in DESCRIPTORS {
-            let tool: Tool = serde_json::from_str(descriptor).unwrap();
+        for descriptor in DESCRIPTORS {
+            let tool: Tool = serde_json::from_str(descriptor.json).unwrap();
+            assert_eq!(tool.name, descriptor.name);
             let class = access_class(&tool.name).unwrap();
             let backup_create = serde_json::json!({"action": "create"});
             let arguments =
