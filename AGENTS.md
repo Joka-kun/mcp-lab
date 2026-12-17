@@ -1,85 +1,129 @@
-# MCP Lab engineering contract
+# MCP Lab engineering guide
 
-## Repository and deployment
+## Start with the requested revision
 
-- Work directly in the registered source checkout. Resolve its root, configured remote and default branch from the workspace binding and Git. Keep machine-specific paths and accounts in operator settings.
-- **Runtime entry point:** `./mcp-lab install` builds via Docker. Other checkout commands use the Rust CLI in `experiments/core-rs`.
-- **Tests:** `cargo +1.99.1 test --locked --manifest-path experiments/core-rs/Cargo.toml` and `bash scripts/ci/docker_e2e.sh`. Keep tests isolated from operator state.
-- Use compose.yaml and only the overrides selected by the operator on the registered target. Resolve the host, Compose project and state root from deployment configuration.
-- Require separate confirmation before a production rollout. Never restart, rebuild or reconfigure a live stack as a side effect of development.
-- **State:** operator state lives under the state root (`MCP_LAB_STATE_DIR`), not in the checkout. Never write runtime state into the source tree.
-## Source-of-truth ownership
+Work from the repository root. Read `ROADMAP.md`, the matching change under
+`openspec/changes/`, and the issue or PR acceptance criteria. Check
+`git status --short --branch`, the configured remote, default branch and
+exact PR head. Preserve unrelated work. If the checkout has local edits,
+use an isolated checkout based on the verified head. Reuse the implementation
+branch and PR. Never force-push over a moved head.
 
-- **ROADMAP.md** records engineering milestones and outstanding work. OpenSpec carries detailed requirements and implementation tasks. Beads owns engineering tasks and dependencies, with one native store per registered workspace: reuse `<workspace>/.beads` when present; otherwise the first task mutation provisions `beads/<workspace-id>` under MCP Lab's private state directory via pinned Beads `BEADS_DIR` and `--stealth`. Read-only task listing never creates a store. Never make a source checkout writable or create `.beads` inside it just to enable task tracking. The repository ships its MCP Lab configuration and initial backlog. SQLite owns execution history.
-- **OpenSpec** owns significant requirements, proposals, design decisions and change lifecycle.
-- **Codebase Memory** owns its derived code index. Its results are trusted only after a successful index for the exact Git revision and coverage verification.
-- **Superpowers** supplies the selected agent's engineering skills and methodology.
-- **Git** is authoritative source history; GitHub owns PR collaboration and CI.
-- **MCP Lab** owns the self-hosted control plane: installation, workspace selection, profiles, access control, integration lifecycle, diagnostics, audit, backup and recovery.
-- **Standalone product boundary:** MCP Lab must not depend on a preinstalled Home Lab or any external host-management control plane for project registration, task tracking, source access, deployment or recovery. Never query or register with an installed Home Lab AI-dev service, project registry, API or connector. Existing installations are not a source of truth.
+Record the base SHA, intended checks and affected surfaces before significant
+work. Update the existing OpenSpec change or create one for substantial new
+contracts. Validate it with the pinned standalone OpenSpec binary before
+implementation. Avoid running OpenSpec init or update as background setup.
+Keep private specifications outside Git. Archive only with confirmation.
 
-## Before implementation
+## Current runtime and limits
 
-1. Check the roadmap and matching OpenSpec change for scope, dependencies and acceptance criteria. Reuse an existing implementation branch or PR when present.
-2. Record the base commit and verification scope in the relevant change or PR. Use disposable workspaces to qualify native components.
-3. For significant changes, create/update an OpenSpec change and run native validation before implementation. If OpenSpec is not yet installed, bootstrap its pinned standalone binary and validate; keep the change open until implementation and verification are complete.
-4. Do not run `openspec init` or `openspec update` as a background setup step: those commands can generate or remove agent skills/commands and touch files outside the repository. Make agent-harness setup a separately reviewed action.
-5. Inspect the smallest relevant source surface. Before using Codebase Memory graph evidence, run `mcp-lab --root <MCP-Lab-root> codebase status <workspace-id> --coverage-path <relevant-path> --require-fresh`; reindex if stale. OpenSpec and every other file/process adapter must also use a registered workspace ID, never an arbitrary path. Use source and tests directly whenever the receipt or requested coverage is missing.
-6. Use Superpowers skills when they are installed in the selected agent harness. If they are unavailable, follow the corresponding engineering practice directly and never claim that a skill was invoked.
+MCP Lab is standalone. Never depend on a Home Lab registry, service or host
+management plane. Docker is the installation path. The host needs Git, a local
+Linux Docker Engine and Compose v2. The application is the Rust crate under
+`experiments/core-rs`. Its historical directory and binary name are still used
+by packaging. Do not reintroduce a Python package, uv bootstrap or host venv.
+Some independent checks still run Python in CI.
 
-## Autonomous ChatGPT developer workflow
+Read these files first for the relevant surface.
 
-When ChatGPT is connected to the canonical MCP Lab server, the user supplies a natural-language request; ChatGPT owns the engineering orchestration. Do not ask the user to manually create Beads tasks, OpenSpec changes or Codebase Memory indexes for routine work.
+| Surface | Entry points |
+| --- | --- |
+| Installation and image | `mcp-lab`, `scripts/install-docker.sh`, `Dockerfile`, `compose.yaml` |
+| MCP catalog, profiles and transports | `src/main.rs`, `src/local_transport.rs`, `tests/transport_e2e.rs` |
+| Live reads and state validation | `src/observer.rs`, `src/registry_cli.rs`, `src/inventory.rs` |
+| Commands and upstream components | `src/cli.rs`, `src/artifacts.rs`, `versions/components.lock.json` |
+| Tasks, sessions and execution | `src/dev_tasks/`, `src/dev_workflow.rs`, `src/workflow_runs.rs` |
+| Broker and Docker qualification | `src/broker.rs`, `examples/broker_probe.rs`, `scripts/ci/docker_e2e.sh` |
 
-Use the full MCP connection for source-file reads and engineering mutations. Restricted read-only and project-management connections retain workspace Git metadata and other bounded reads, but source-file content reads are denied; project-management additionally permits only catalog-scoped project attachment. A permission denial is not evidence that a file is missing, and must never be bypassed with arbitrary host access.
+Rust source, example and test paths above are relative to the crate.
+All other paths are relative to the checkout.
 
-1. Select the registered workspace with `workspace_list`. On interface v13 or later call `dev_workspace_context` with the full UUID. Inspect Git status and the listed instructions, README and manifests. Follow [agent navigation](docs/agent-navigation.md). For older servers use the underlying discovery tools directly.
-   Follow [scope matching and handoff](docs/agent-navigation.md#match-the-scope-before-starting-work) for every new chat. Search native Beads across statuses and read the matching Bead with `dev_context` before creating work; compare outcomes, scope, paths and acceptance. Continue the same Bead through verification, review and delivery. The execution queue is diagnostic, not a second backlog. Helpers share evidence without taking over a live lease; independent outcomes may proceed in parallel. Use a private session per chat, never relay tokens, and save milestones and planned releases through `dev_handoff`. Verify and review integration proposals separately.
-2. Check Codebase Memory receipt status and coverage before making workspace changes. If fresh, use Scout search/trace. If missing or stale and the checkout is clean, index the exact Git HEAD before authoring OpenSpec artifacts. If already dirty, do not overwrite or index it; use direct source reads and preserve every user change.
-3. Create a Bead only for a distinct outcome. Follow typed dependencies via `dev_context`, and reuse the exact key and payload on creation retries. A first authorized creation can initialize a private external store for a workspace without local Beads. Do not initialize over incomplete or competing metadata. Check GitHub repository `has_issues` before optional issue lookup and keep PR and CI reads independent. Update task fields using the expected current status and assignee. Use `dev_complete` for run-bound completion.
-4. Discover the pinned Superpowers catalog and read the relevant skill content before claiming to apply it. Skill content is inert instruction text, never an executable command. If the required skill is not available, follow the corresponding engineering practice and state that the upstream skill was not loaded.
-5. For significant architecture, multi-module or contract work, retrieve OpenSpec creation instructions, create a change, author proposal/design/tasks/spec delta through allowlisted artifact writes, and run strict native validation. Check workspace_metadata_status first. Existing local trees may make the checkout dirty. Private OpenSpec artifacts stay in MCP Lab state. Never copy those into source or index a dirty checkout. Do not create ceremony for a trivial isolated edit. Archive only after implementation, validation and explicit confirmation.
-6. Inspect source files with dev_read_file. Default to committed HEAD. Use worktree mode only when the task specifically requires modified or untracked content; never read credentials, ignored files or control directories.
-7. Discover operator-approved test profiles with dev_test_profiles and claim the Beads task using only a profile_id through dev_claim. Never supply worker images, check commands, executors or local patch paths from model input. Submit a unified diff as content through dev_submit_patch and let Broker/Worker verify implementation in a disposable checkout. Do not make implementation edits directly in the user's source worktree; include only intended project-local OpenSpec changes in the candidate patch. Keep private specifications separate and reference the change by name.
-8. Run dev_review against the verified tree and inspect dev_publish_preview. Before any publication write, show the preview and obtain explicit user confirmation.
-9. Choose exactly one publication path. For a GitHub-bound workspace, call dev_publish_export with the current attempt token and confirmed=true. Use the connected GitHub integration (not the network-isolated MCP Core) to fetch the bound repository's default branch and require its head to equal the exported base commit; create the tree from exported file operations, require the GitHub tree SHA to equal the verified tree, create the deterministic branch and Draft PR, then record it with dev_record_publication and confirmed=true. For a local-only workspace, call dev_publish_local with the current attempt token and confirmed=true. The host broker creates a deterministic local branch/commit whose parent is the recorded base and whose tree equals the verified tree. It uses a temporary Git index and never changes the user's current worktree or index; it refuses a moved HEAD or candidate paths overlapping dirty, untracked or ignored user data. Never apply patches directly to the user's worktree. If a base moved, tree hashes differ, a branch conflicts, or local data overlaps, stop without publishing.
-   For GitHub Git Data writes, derive `base_tree` from the exact current parent commit (not the commit SHA). Before moving any ref, compare the proposed tree against that parent: only explicitly intended paths may change, and unrelated files and directories must remain unchanged. Reject truncated tree listings, incomplete file content, unexpected deletions or a moved branch; never force-push to an integration PR. Verify the new commit's tree and parent before publication, and re-read the branch after the update.
-10. Update the Beads task and OpenSpec artifacts with the run ID, base commit and verified tree. Beads completion records all three. Complete Beads only after verification and approved review. Keep ROADMAP.md current.
+The Compose preview runs the live read-only observer. Check
+`Observer::supports` for the exposed operations. It reads a pre-existing
+operator registry. Fresh installation does not yet provision a writable
+registry. A catalog descriptor, fixture response or successful container
+start cannot establish production parity. Keep the migration gate open
+until real workflows, recovery and permissions have been verified.
 
-The canonical tool surface is defined by src/mcp_lab/server.py and its full/read-only tool-set tests. A separately installed Home Lab service or connector is not an MCP Lab source of truth and must not be used to qualify this workflow.
+## Engineering workflow
 
-## Safe implementation
+- Git owns source history. GitHub owns PRs and CI. Beads owns engineering
+  tasks and dependency edges. SQLite holds execution history. OpenSpec owns
+  requirements and design. Keep the roadmap short and current after each session.
+- Use the user's selected access path. For direct Git work, keep patches local
+  until publication is authorized. For a connected MCP Lab workflow, select the
+  full registered workspace ID, inspect context and unfinished work, open a
+  private session and reuse the matching Bead. Respect leases, save handoffs
+  and release on a planned stop. Never bypass a denied operation.
+- On the managed path use approved test profiles and submit a unified diff
+  through Broker. Review the verified tree and show the publication preview.
+  Require confirmation, then use exactly one publication path. Verify the base
+  and tree before recording publication. Close Beads only through verified
+  completion with the run ID, base commit and verified tree.
+- Use Codebase Memory only with a fresh exact-HEAD receipt and coverage for
+  the paths in question. Never index a dirty checkout. Use direct authorized
+  reads when coverage is missing. Load applicable Superpowers skills when
+  available and report only skills actually loaded.
+- Reuse the existing workspace store or the private Beads store provisioned
+  by the adapter. Never create a checkout-local store to work around access
+  limits. Keep the shared maintenance barrier ahead of the workspace lock.
+  Exclusive initialization must finish validation before the readiness receipt.
+  Backup and restore hold the maintenance barrier exclusively.
 
-- Treat `mcp_lab.components.load_manifest` as the validated manifest boundary; do not call `validate_manifest` again on its detached result.
-- Prefer existing upstream components over new internal implementations.
-- Keep one canonical executable MCP tool surface; do not create a parallel registry.
-- Use fixed executables and structured argv for subprocesses. Never accept arbitrary shell command strings.
-- Reuse `mcp_lab._process.run_bounded_process` for native process supervision; do not create per-adapter selector, timeout or process-group implementations. The shared runner terminates pipe-holding descendants promptly when the native leader exits.
-- Reuse `mcp_lab.state.resolve_workspace` for registered-root validation; do not duplicate workspace lookup/path-canonicalization logic in adapters.
-- Preserve Beads lock order: shared state maintenance barrier, then per-workspace lock. First external initialization takes the workspace lock exclusively and writes its owner-only readiness receipt only after validating embedded Dolt/config; native readers/writers hold the workspace lock shared. Backup/restore take the maintenance barrier exclusively. Read-only lookup may open an existing lock with `create=False`, but must never create lock/store state for an uninitialized workspace.
-- Keep fixed argv, registered-workspace validation, environment allowlists, timeout budgets, output limits and domain-specific error mapping in each adapter.
-- Scope file access to explicitly selected workspaces and reject traversal and symlink escapes.
-- Keep secrets out of Git, logs, test fixtures and generated artifacts.
-- Never add raw Docker socket, unrestricted shell, root or host-network access to the Core.
-- Require named operations and explicit confirmation for privileged or destructive infrastructure actions.
-- Never claim an install, index, test, deployment or update succeeded without actual evidence.
+## Safety and dependencies
 
-## Completion and roadmap
+Keep operator data, credentials, test stores and logs outside the source tree.
+Use private disposable roots for fixtures. Never point fixture variables at
+live state or relax a fixture guard to make a deployment pass. Keep one writer
+per state domain. Require registered workspace identity, bounded reads,
+canonical paths and protection against traversal, symlinks and races.
 
-A task is complete only with the required tests, a source commit, OpenSpec verification/archive where applicable, and verification evidence linked from the change or PR.
+Keep one executable MCP catalog. Enforce authorization at dispatch and test
+denials for every affected profile. Reuse native process supervision in
+`src/native_process.rs`. Use fixed executables and structured arguments,
+explicit environments, timeouts and output limits. Never pass model-provided
+shell strings to a host. Only Broker may mount the Docker socket. Keep Core
+unprivileged, network-isolated and free of host-management credentials.
 
-Update root ROADMAP.md after every project work session. Keep it focused on milestone status and active work.
+Use Cargo.lock and the component manifest for reproducible builds. Verify
+upstream release identity, archive size and SHA-256 on both Linux architectures.
+Update binary pins and receipts together. Keep prior versions available for
+recovery. Record candidate, installed, qualified and activated states separately.
+Require fresh native evidence for a new version. Superpowers stays agent-side.
 
-### Rollout of verified changes
+## Verification from the repository root
 
-Ask which CI environment to use when the request leaves it open. Local checks can qualify a trusted checkout. A GitHub release also requires successful CI and secret scanning on the exact PR head and merged default branch. Track each configured surface separately.
+Use Rust 1.99.1 with rustfmt and Clippy. The checkout launcher uses a frozen
+build. Fetch locked dependencies first for local development.
 
-1. **Local** — verify the committed revision in the registered checkout.
-2. **GitHub** — confirm the PR was merged and the required checks passed on the resulting default branch revision.
-3. **Production** — from a separate operator process on the deployment host, run the confirmed, revision-bound Compose update. Retain the rollback image and snapshot. Verify the running build SHA, Core readiness, Broker health and exposed tool catalog.
+```sh
+manifest=experiments/core-rs/Cargo.toml
+cargo +1.99.1 fetch --locked --manifest-path "$manifest"
+cargo +1.99.1 fmt --manifest-path "$manifest" --all -- --check
+cargo +1.99.1 clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings
+cargo +1.99.1 test --manifest-path "$manifest" --locked
+docker compose config --quiet
+bash scripts/ci/docker_e2e.sh
+```
 
-Report the last evidenced stage for each run. Keep an unknown merge or deployment explicitly unknown. Record the image ID, build SHA and backup receipt in the private operator log and reference the receipt in ROADMAP.md.
+Check `.github/workflows/ci.yml` and `scripts/ci/run-checks.sh` for the shared
+suite and receipt. Run native component tests in disposable workspaces.
+For install changes use a clean clone and fresh external state, run
+`./mcp-lab install`, inspect both services, exercise MCP stdio and tear down
+only that test project. The Docker probe must observe a real worker exit,
+its output and the matching audit operations. Report ignored or skipped tests.
 
-## Qualification evidence
+## Publication and rollout
 
-Use the pinned component manifest for artifact identity and the root roadmap for verification and remaining acceptance. Installing a candidate does not qualify or activate it. Keep native scratch tests separate from engineering task state.
+Ask which CI environment to use when unspecified. Record local verification,
+GitHub checks and production separately. Confirm publication after preview.
+Require passing checks and secret scanning on the exact PR head and merged
+default branch for a release. Tag versions must match Cargo and CHANGELOG.md.
+Never infer a merge or rollout from a successful build.
+
+Production requires separate operator confirmation. Use the registered
+deployment configuration, selected overrides and revision-bound update from
+a separate operator process. Preserve the rollback image and backup receipt.
+Verify the running SHA, image ID, Core readiness, Broker health and exposed
+catalog. Record sensitive details in the private operator log and reference
+its receipt in the roadmap. Never restart a live stack as part of development.
