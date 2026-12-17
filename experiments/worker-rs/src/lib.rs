@@ -127,4 +127,5 @@ impl Supervisor {
     }
 }
 
+pub mod broker;
 pub mod check;
