@@ -380,16 +380,8 @@ pub(super) fn workspace_unregister_preview(
     let path = checked_path(path)?;
     let path_available = fixture.workspace_is_dir(Path::new(&path))?;
     // Both queries read the same operator-provided closed SQLite snapshot.
-    let (queued_workflows, running_workflows, awaiting_candidate_workflows) = db.query_row(
-        "SELECT COUNT(*) FILTER (WHERE status = 'queued'),
-                COUNT(*) FILTER (WHERE status = 'running'),
-                COUNT(*) FILTER (WHERE status = 'awaiting_candidate')
-         FROM workflow_runs
-         WHERE status IN ('queued', 'running', 'awaiting_candidate')
-           AND json_valid(payload) AND json_extract(payload, '$.workspace_id') = ?1",
-        [workspace_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+    let (queued_workflows, running_workflows, awaiting_candidate_workflows) =
+        workspace_unregister_preview_counts(&db, workspace_id)?;
     Payload::object(WorkspaceUnregisterPreview {
         id: workspace_id,
         found: true,
@@ -469,7 +461,7 @@ pub(super) fn projects(db: &Connection) -> Result<Vec<ProjectInfo>, Failure> {
     )
 }
 
-/// The three active-workflow counts used by the store-migration preview guard.
+/// Shared active-workflow counts for unregister and store-migration guards.
 pub(super) fn workspace_unregister_preview_counts(
     db: &Connection,
     workspace_id: &str,
@@ -490,6 +482,34 @@ pub(super) fn workspace_unregister_preview_counts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_workflow_counts_are_scoped_and_ignore_invalid_receipts() -> Result<(), Failure> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE workflow_runs(status TEXT, payload TEXT);")?;
+        for (status, payload) in [
+            ("queued", r#"{"workspace_id":"a"}"#),
+            ("queued", r#"{"workspace_id":"a"}"#),
+            ("running", r#"{"workspace_id":"a"}"#),
+            ("awaiting_candidate", r#"{"workspace_id":"a"}"#),
+            ("verified", r#"{"workspace_id":"a"}"#),
+            ("running", r#"{"workspace_id":"b"}"#),
+            ("queued", "{}"),
+            ("queued", "invalid json"),
+        ] {
+            db.execute(
+                "INSERT INTO workflow_runs VALUES (?1, ?2)",
+                params![status, payload],
+            )?;
+        }
+        assert_eq!(workspace_unregister_preview_counts(&db, "a")?, (2, 1, 1));
+        assert_eq!(workspace_unregister_preview_counts(&db, "b")?, (0, 1, 0));
+        assert_eq!(
+            workspace_unregister_preview_counts(&db, "absent")?,
+            (0, 0, 0)
+        );
+        Ok(())
+    }
 
     #[test]
     fn label_is_a_display_prefix_not_a_lookup_key() -> Result<(), Failure> {
