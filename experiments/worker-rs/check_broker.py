@@ -120,11 +120,44 @@ class Traces(test_broker._BrokerTestCase):
         self.assertFalse(cancel["reply"]["cancelled"])
         receipt = self.record(9, "worker.result", worker_id=cancel["reply"]["worker_id"])
         self.traces["already_finished"] = [start, cancel, receipt]
+
+        # A launcher may raise after the cancellation acknowledgment. The
+        # actual Broker then records failed/null rather than cancelled/exit.
+        entered.clear()
+        finish.clear()
+
+        def blocked_failure(*_a, **_kw):
+            entered.set()
+            if not finish.wait(10):
+                raise AssertionError("bounded mock launcher wait expired")
+            raise OSError("fixture-only failure after cancellation")
+
+        with patch("mcp_lab.docker_worker.launch", side_effect=blocked_failure), \
+             ThreadPoolExecutor(max_workers=1) as pool:
+            in_flight = pool.submit(self.record, 10)
+            try:
+                self.assertTrue(entered.wait(5))
+                duplicate = self.record(10)
+                self.assertTrue(duplicate["reply"]["duplicate"])
+                wid = duplicate["reply"]["worker_id"]
+                ack = self.record(10, "worker.cancel", worker_id=wid)
+                self.assertTrue(ack["reply"]["cancelled"])
+                pending = self.record(10, "worker.result", worker_id=wid)
+                self.assertEqual(pending["reply"]["state"], "cancelled")
+                self.assertIsNone(pending["reply"]["exit_code"])
+                self.assertEqual(self.service._store.current_totals()["workers"], 1)
+            finally:
+                finish.set()
+            self.assertEqual(in_flight.result(timeout=5)["reply"], {"error": "launch"})
+            final = self.record(10, "worker.result", worker_id=wid)
+            self.assertEqual(final["reply"]["state"], "failed")
+            self.assertIsNone(final["reply"]["exit_code"])
+            self.traces["cancelled_launch_failure"] = [duplicate, ack, pending, final]
         self.assertEqual(self.service._store.current_totals()["workers"], 0)
         self.assertEqual(self.service._store.running_intents(), [])
         with self.service._store._connect() as db:
             audited, = db.execute("SELECT COUNT(*) FROM broker_audit").fetchone()
-            self.assertEqual(audited, 1 + sum(map(len, self.traces.values())))
+            self.assertEqual(audited, 2 + sum(map(len, self.traces.values())))
         self.assertFalse(any(self.service._staging_root.iterdir()))
 
         # Only bounded, disposable, output-free evidence goes to a test target.

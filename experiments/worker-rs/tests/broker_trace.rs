@@ -62,6 +62,7 @@ fn replay_disposable_broker_trace() {
         ("cancelled", 7, Cancelled),
         ("admission", 8, Deferred),
         ("already_finished", 9, Passed),
+        ("cancelled_launch_failure", 10, Failed(None)),
     ];
     assert_eq!(traces.as_object().unwrap().len(), cases.len());
     for (name, attempt, expected) in cases {

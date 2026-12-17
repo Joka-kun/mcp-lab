@@ -247,6 +247,11 @@ impl Check {
                         (
                             WorkerState::Cancelled(None),
                             WorkerState::Cancelled(Some(_))
+                        ) | (
+                            // The pinned Broker marks a launch exception as
+                            // failed without an exit code, even after cancel.
+                            WorkerState::Cancelled(None),
+                            WorkerState::Failed(None)
                         )
                     )
                 {

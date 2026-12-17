@@ -25,8 +25,8 @@ cargo clippy --manifest-path experiments/worker-rs/Cargo.toml --locked --all-tar
 openspec validate evaluate-rust-worker-dispatch --strict --no-interactive
 ```
 
-The Python step runs the otherwise ignored test against ten disposable traces
-from the actual in-process Python BrokerService. A private Git workspace, staging,
+The Python step runs the otherwise ignored test against eleven disposable traces
+from the actual in-process Python BrokerService. The cancellation/launch-error trace checks that an acknowledged cancellation followed by a launcher exception can commit a failed receipt and release its reservation. A private Git workspace, staging,
 reservation records, deduplication and audit are real. Docker and the launcher are
 mocked. Exit 124 models a timeout; no timeout enforcement is measured. Inputs to the
 Rust test exclude command lines, images, file paths and process logs. The library

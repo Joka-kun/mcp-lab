@@ -149,6 +149,56 @@ fn cancellation_overtakes_launch_and_waits_for_an_exit() {
 }
 
 #[test]
+fn accepted_cancel_followed_by_launch_failure_can_commit_and_release_slot() {
+    let mut dispatcher = supervisor();
+    let mut check = dispatcher.reserve_check(10, 11).unwrap();
+    let first = start(&mut check);
+    check
+        .receive(&first, Reply::Report(5, WorkerState::Running))
+        .unwrap();
+    check.request_cancel();
+    let cancel = request(&mut check, Operation::Cancel, &Target::Worker(5));
+    check.receive(&cancel, Reply::CancelAck(5, true)).unwrap();
+    let pending = request(&mut check, Operation::Result, &Target::Worker(5));
+    check
+        .receive(&pending, Reply::Report(5, WorkerState::Cancelled(None)))
+        .unwrap();
+    let final_result = request(&mut check, Operation::Result, &Target::Worker(5));
+    // An ordinary completed or failed exit still contradicts accepted cancellation.
+    assert_eq!(
+        check.receive(&final_result, Reply::Report(5, WorkerState::Done)),
+        Err(Error::WrongReply)
+    );
+    assert_eq!(
+        check.receive(
+            &final_result,
+            Reply::Report(5, WorkerState::Failed(NonZeroI32::new(1)))
+        ),
+        Err(Error::WrongReply)
+    );
+    assert_eq!(
+        check.receive(&final_result, Reply::Report(6, WorkerState::Failed(None))),
+        Err(Error::WrongWorker)
+    );
+    // The pinned Broker can overwrite a pending cancelled state if launch raises.
+    check
+        .receive(&final_result, Reply::Report(5, WorkerState::Failed(None)))
+        .unwrap();
+    assert_eq!(dispatcher.in_flight(), 1);
+    assert_eq!(
+        dispatcher.finish_check(&mut check, |_| false),
+        Err(Error::NotCommitted)
+    );
+    assert_eq!(dispatcher.in_flight(), 1);
+    dispatcher
+        .finish_check(&mut check, |r| r.disposition == Disposition::Failed(None))
+        .unwrap();
+    assert_eq!(dispatcher.in_flight(), 0);
+    dispatcher.request_stop();
+    assert_eq!(dispatcher.exit_outcome(), Some(Outcome::Failed));
+}
+
+#[test]
 fn cancel_before_launch_never_contacts_broker() {
     let mut dispatcher = supervisor();
     let mut check = dispatcher.reserve_check(10, 11).unwrap();
