@@ -106,7 +106,6 @@ fn inventory_and_health() {
         names,
         [
             "dev_test_profiles",
-            "host_targets",
             "lab_status",
             "project_list",
             "workspace_list"
@@ -182,6 +181,8 @@ fn missing_broker_and_client_overrides() {
         ("lab_status", json!({"access_profile":"full"})),
         ("workspace_list", json!({"path":"/tmp"})),
         ("workspace_unregister", json!({})),
+        ("host_targets", json!({})),
+        ("host_targets", json!({"target":"untrusted"})),
     ] {
         let v = s.call(name, args);
         assert!(v.get("error").is_some() || v["result"]["isError"] == true);
@@ -371,7 +372,6 @@ fn scoped_inventory_and_receipts() {
         names,
         [
             "dev_test_profiles",
-            "host_targets",
             "lab_status",
             "project_list",
             "workspace_list",

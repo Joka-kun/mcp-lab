@@ -2517,6 +2517,19 @@ mod access_policy_tests {
     }
 
     #[test]
+    fn live_catalog_never_advertises_full_only_tools() {
+        for descriptor in DESCRIPTORS {
+            let name = descriptor.name;
+            if observer::Observer::supports(name) || observer::Observer::workspace_tool(name) {
+                assert!(
+                    access_class(name) == Some(AccessClass::ReadOnly),
+                    "live catalog advertises non-read-only tool {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn indexed_catalog_preserves_order_routes_and_observer_filter() {
         let full = Catalog::new(&DESCRIPTORS, |_| true).unwrap();
         let observer = Catalog::new(&DESCRIPTORS, observer::Observer::supports).unwrap();
