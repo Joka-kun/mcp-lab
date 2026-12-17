@@ -467,8 +467,14 @@ fn subdir(root: &OwnedFd, path: &str) -> Option<OwnedFd> {
 }
 
 fn descent(root: &OwnedFd, relative: &str) -> Option<OwnedFd> {
-    let mut dir = subdir(root, ".")?;
-    for part in relative.split('/').filter(|part| !part.is_empty()) {
+    let mut parts = relative.split('/').filter(|part| !part.is_empty());
+    let Some(first) = parts.next() else {
+        return subdir(root, ".");
+    };
+    // The caller already owns a pinned root. Start the walk there instead
+    // of opening an extra descriptor for "." on every nonempty path.
+    let mut dir = subdir(root, first)?;
+    for part in parts {
         dir = subdir(&dir, part)?;
     }
     Some(dir)
@@ -770,6 +776,22 @@ fn matches_actual_resource_report() {
         );
         io::stdout().flush().unwrap();
     }
+}
+
+#[test]
+fn descent_preserves_root_and_nested_identity_without_following_links() -> Result<(), Failure> {
+    let root = open("/proc", DIR, Mode::empty())?;
+    let identity = |fd: &OwnedFd| -> Result<_, Failure> {
+        let stat = fstat(fd)?;
+        Ok((stat.st_dev, stat.st_ino))
+    };
+    assert_eq!(identity(&descent(&root, "").unwrap())?, identity(&root)?);
+    let nested = descent(&root, "sys/kernel").unwrap();
+    let direct = open("/proc/sys/kernel", DIR, Mode::empty())?;
+    assert_eq!(identity(&nested)?, identity(&direct)?);
+    assert!(descent(&root, "self").is_none());
+    assert!(descent(&root, "self/fd").is_none());
+    Ok(())
 }
 
 #[test]
