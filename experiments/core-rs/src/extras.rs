@@ -42,7 +42,8 @@ use std::{
 
 use rusqlite::{OptionalExtension, params};
 use rustix::fs::{
-    FileType, Mode, OFlags, RenameFlags, fdatasync, fstat, mkdirat, openat, renameat, renameat_with,
+    AtFlags, FileType, Mode, OFlags, RenameFlags, fdatasync, fsync, fstat, mkdirat, openat, renameat,
+    renameat_with, unlinkat,
 };
 use rustix::io::Errno;
 use serde::Deserialize;
@@ -67,6 +68,7 @@ const MAX_ARTIFACT: u64 = 256 * 1024;
 const MAX_PATHS: usize = 500;
 const MAX_DISPLAY_REMOTES: usize = 64;
 const PLAN_TTL_SECONDS: i64 = 1800;
+const MAX_MERGE_PLAN_BYTES: u64 = 8 * 1024 * 1024;
 const REDACTED: &str = "[redacted remote URL]";
 
 fn hex(bytes: &[u8]) -> String {
@@ -1364,10 +1366,19 @@ fn refuse() -> String {
     "refuse".into()
 }
 
-fn plan_directory(fixture: &Fixture<'_>) -> PathBuf {
-    let dir = fixture.path().join("git-merges");
-    let _ = fs::create_dir_all(&dir);
-    dir
+fn plan_directory(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
+    match mkdirat(
+        fixture.root().fd(),
+        "git-merges",
+        Mode::from_raw_mode(0o700),
+    ) {
+        Ok(()) | Err(Errno::EXIST) => {}
+        Err(error) => return Err(error.into()),
+    }
+    fixture
+        .root()
+        .optional_private_subdir("git-merges")?
+        .ok_or_else(|| "merge plan directory is unavailable".into())
 }
 
 fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, Failure> {
@@ -1378,9 +1389,13 @@ fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, 
     {
         return Err("merge plan ID must be a canonical 32-character hexadecimal ID".into());
     }
-    let path = plan_directory(fixture).join(format!("{plan_id}.json"));
-    let text = fs::read_to_string(&path).map_err(|_| "unknown merge plan")?;
-    serde_json::from_str(&text).map_err(|_| "merge plan is unreadable or malformed".into())
+    let directory = plan_directory(fixture)?;
+    let bytes = directory
+        .read_file(&format!("{plan_id}.json"), MAX_MERGE_PLAN_BYTES)
+        .map_err(|_| "unknown merge plan")?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| "merge plan is unreadable or malformed")?;
+    serde_json::from_str(text).map_err(|_| "merge plan is unreadable or malformed".into())
 }
 
 fn save_plan(
@@ -1388,26 +1403,41 @@ fn save_plan(
     plan_id: &str,
     plan: &serde_json::Value,
 ) -> Result<(), Failure> {
-    let directory = plan_directory(fixture);
-    let destination = directory.join(format!("{plan_id}.json"));
-    let temporary = directory.join(format!(
-        ".{plan_id}.{}.tmp",
-        Uuid::new_v4().simple()
-    ));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
+    if plan_id.len() != 32
+        || !plan_id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("merge plan ID must be a canonical 32-character hexadecimal ID".into());
+    }
+    let directory = plan_directory(fixture)?;
+    let destination = format!("{plan_id}.json");
+    let temporary = format!(".{plan_id}.{}.tmp", Uuid::new_v4().simple());
+    let payload = serde_json::to_vec(plan)?;
+    if payload.len() as u64 > MAX_MERGE_PLAN_BYTES {
+        return Err("merge plan exceeds fixture size limit".into());
+    }
+    let fd = openat(
+        directory.fd(),
+        temporary.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let mut file = fs::File::from(fd);
     let result = (|| -> Result<(), Failure> {
-        file.write_all(plan.to_string().as_bytes())?;
+        file.write_all(&payload)?;
         file.sync_all()?;
-        fs::rename(&temporary, &destination)?;
-        fs::File::open(&directory)?.sync_all()?;
+        renameat(
+            directory.fd(),
+            temporary.as_str(),
+            directory.fd(),
+            destination.as_str(),
+        )?;
+        fsync(directory.fd())?;
         Ok(())
     })();
     if result.is_err() {
-        let _ = fs::remove_file(&temporary);
+        let _ = unlinkat(directory.fd(), temporary.as_str(), AtFlags::empty());
     }
     result
 }
@@ -3152,4 +3182,43 @@ mod tests {
         drop(fixture);
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn merge_plan_storage_is_descriptor_relative_and_refuses_symlinks() -> Result<(), Failure> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let outside = root.join("outside");
+            fs::create_dir(&outside)?;
+            let sentinel = outside.join("sentinel");
+            fs::write(&sentinel, b"unchanged")?;
+            let plan_id = "0123456789abcdef0123456789abcdef";
+
+            symlink(&outside, root.join("git-merges"))?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            assert!(save_plan(&fixture, plan_id, &serde_json::json!({"safe": true})).is_err());
+            assert!(load_plan(&fixture, plan_id).is_err());
+            assert!(!outside.join(format!("{plan_id}.json")).exists());
+            drop(fixture);
+
+            fs::remove_file(root.join("git-merges"))?;
+            let directory_path = root.join("git-merges");
+            fs::create_dir(&directory_path)?;
+            fs::set_permissions(&directory_path, fs::Permissions::from_mode(0o700))?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let linked_id = "abcdef0123456789abcdef0123456789";
+            symlink(&sentinel, directory_path.join(format!("{linked_id}.json")))?;
+            assert!(load_plan(&fixture, linked_id).is_err());
+
+            let expected = serde_json::json!({"status": "applied", "commit": "abc"});
+            save_plan(&fixture, linked_id, &expected)?;
+            assert_eq!(load_plan(&fixture, linked_id)?, expected);
+            assert_eq!(fs::read(&sentinel)?, b"unchanged");
+            drop(fixture);
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
 }
