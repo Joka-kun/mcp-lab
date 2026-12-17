@@ -17,6 +17,7 @@
 - `git_worktree`: устранён `Box::leak` в fallback статусов; используются статические строки.
 - Beads search: пропущенные pagination rows проходят ту же валидацию без проекции полей, preview и SHA-256; добавлен regression test.
 - Rust Worker cancellation: cancellation state остаётся предварительным до подтверждения успешного cancel; при ошибке выполняется повторная проверка Status, добавлены тесты rollback/confirmation.
+- Rust Worker polling (`5c2897a4`): identity допуска переиспользуется для ticket, монотонная sequence не допускает stale reply/overflow; одна Arc-аллокация на round trip исключена. На mini-PC: 19/19 Rust tests, fmt/clippy PASS, 10 disposable Broker traces / 19 audited calls PASS. Production throughput/CPU/RSS не измерены; E2E Broker/Docker остаётся открытым. PR #309 закрыт без merge после ревизии некорректного cache key; ветка сохранена.
 - Beads/OpenSpec migration: bounded no-follow tree copy/digest и закреплённые directory operations.
 - Rust Worker polling переиспользует admission identity и монотонный sequence вместо новой `Arc` на каждый запрос; stale replies и sequence exhaustion проверяются тестами.
 - `project_git_merge_apply`: CAS через `update-ref` с нулевым old OID, обнаружение точного результата после crash, атомарное сохранение plan receipt через temp+fsync+rename; тесты на stale preview, collision, recovery и повторный apply.
