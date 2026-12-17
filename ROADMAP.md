@@ -281,6 +281,8 @@
 
 Updated 2026-12-17 · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md)
 
+**Rust `dev_results` · фильтры перед regex:** пропускает разбор неприменимых форматов; исходные правила распознавания и порядок диагностик не изменены. Парный release-замер на базе `21c580b`: 360 прогретых вызовов на сценарий и бинарник, 16 КиБ синтетического лога без распознаваемой ошибки 2,31 → 0,42 мс p50. Ответы и SQLite-снимки идентичны; 4 MCP-теста, включая три профиля, прошли. Не замер production.
+
 ## Current milestone · 0.3.0
 
 - [x] Agent workspace context, task dependencies and bounded code navigation.

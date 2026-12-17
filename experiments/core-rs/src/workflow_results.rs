@@ -109,6 +109,11 @@ fn unit_failure(code: i64, tail: &str) -> Option<String> {
         };
         return Some(format!("Check failed (exit code {code}): {reason}."));
     }
+    // A non-matching literal is cheaper than scanning a noisy log with a
+    // regex. Keep the regex as the authority for format and precedence.
+    if !tail.contains("FAILED (") {
+        return None;
+    }
     let counts = UNIT_COUNTS.captures(tail)?;
     let (mut failed, mut errors) = (0_u32, 0_u32);
     for field in counts[1].split(", ") {
@@ -152,32 +157,39 @@ fn portable_failure(code: i64, tail: &str) -> Option<String> {
         _ => (),
     }
     let prefix = format!("Check failed (exit code {code}):");
-    if let Some(found) = RUST_COUNTS.captures(tail) {
+    if tail.contains("test result: FAILED. ")
+        && let Some(found) = RUST_COUNTS.captures(tail)
+    {
         return Some(format!(
             "{prefix} Rust tests: {} passed, {} failed.",
             &found[1], &found[2]
         ));
     }
-    let (codes, len) = first_three(
-        RUST_CODE
-            .captures_iter(tail)
-            .filter_map(|found| found.get(1).map(|m| m.as_str())),
-    );
-    if len != 0 {
-        let mut result = format!("{prefix} Rust compiler codes: ");
-        for (index, code) in codes[..len].iter().enumerate() {
-            if index != 0 {
-                result.push_str(", ");
+    if tail.contains("error[E") {
+        let (codes, len) = first_three(
+            RUST_CODE
+                .captures_iter(tail)
+                .filter_map(|found| found.get(1).map(|m| m.as_str())),
+        );
+        if len != 0 {
+            let mut result = format!("{prefix} Rust compiler codes: ");
+            for (index, code) in codes[..len].iter().enumerate() {
+                if index != 0 {
+                    result.push_str(", ");
+                }
+                result.push_str(code);
             }
-            result.push_str(code);
+            result.push('.');
+            return Some(result);
         }
-        result.push('.');
-        return Some(result);
     }
-    if let Some(found) = PYTEST_COUNTS.captures(tail) {
+    if tail.contains(" failed")
+        && let Some(found) = PYTEST_COUNTS.captures(tail)
+    {
         return Some(format!("{prefix} pytest: {} failed.", &found[1]));
     }
-    if let Some(found) = NPM_CODE.captures(tail)
+    if tail.contains(" code E")
+        && let Some(found) = NPM_CODE.captures(tail)
         && matches!(
             &found[1],
             "ERESOLVE"
