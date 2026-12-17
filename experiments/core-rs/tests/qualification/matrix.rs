@@ -454,6 +454,44 @@ fn fixture_directory_lock_is_scoped_across_mcp_processes() {
 }
 
 #[test]
+fn rejected_task_edits_leave_fixture_unchanged() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    private(dir.path());
+    let root = dir.path().join("fixture");
+    seed(&root);
+    for (name, args) in [
+        (
+            "dev_task_update",
+            json!({
+                "task_id":"mcp-1", "expected_status":"closed",
+                "expected_assignee":"", "status":"blocked"
+            }),
+        ),
+        (
+            "dev_task_complete",
+            json!({
+                "task_id":"mcp-1", "expected_status":"closed",
+                "expected_assignee":"", "reason":"done"
+            }),
+        ),
+        (
+            "dev_task_update",
+            json!({
+                "task_id":"mcp-missing", "expected_status":"open",
+                "expected_assignee":"", "status":"blocked"
+            }),
+        ),
+    ] {
+        let before = snapshot(&root);
+        let mut args = args;
+        args["workspace_id"] = json!("00000000-0000-4000-8000-000000000000");
+        let reply = Session::start(&root, &[], false).call(name, args);
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(before == snapshot(&root), "{name} changed rejected fixture");
+    }
+}
+
+#[test]
 #[ignore = "run explicitly against the CI-selected binary"]
 fn parity_matrix() {
     let dir = tempfile::Builder::new()
