@@ -206,7 +206,22 @@ pub(super) fn ready_from(client: &Client<'_>) -> Result<Payload, Failure> {
 }
 
 fn project(row: &Value, brief: bool, detailed: bool) -> Result<Value, Failure> {
-    let mut result = fields(row, FIELDS);
+    project_with_mode(row, brief, detailed, false)
+}
+
+// Skipped search rows must still pass the same validation, but need no
+// cloned fields, previews or digests.
+fn project_with_mode(
+    row: &Value,
+    brief: bool,
+    detailed: bool,
+    validate_only: bool,
+) -> Result<Value, Failure> {
+    let mut result = if validate_only {
+        Value::Null
+    } else {
+        fields(row, FIELDS)
+    };
     if brief {
         return Ok(result);
     }
@@ -216,6 +231,9 @@ fn project(row: &Value, brief: bool, detailed: bool) -> Result<Value, Failure> {
             for link in links.as_array().ok_or("invalid links")? {
                 if !link.is_object() {
                     return Err("invalid link".into());
+                }
+                if validate_only {
+                    continue;
                 }
                 selected.push(fields(
                     link,
@@ -232,10 +250,13 @@ fn project(row: &Value, brief: bool, detailed: bool) -> Result<Value, Failure> {
                     ],
                 ));
             }
-            result[key] = Value::Array(selected);
+            if !validate_only {
+                result[key] = Value::Array(selected);
+            }
         }
     }
     if detailed
+        && !validate_only
         && row["lease_expires_at"]
             .as_str()
             .is_some_and(|s| s.chars().count() <= 40)
@@ -247,6 +268,9 @@ fn project(row: &Value, brief: bool, detailed: bool) -> Result<Value, Failure> {
             continue;
         }
         let text = text_value(row, field)?;
+        if validate_only {
+            continue;
+        }
         let count = text.chars().count();
         result[field] = json!(text.chars().take(PREVIEW_CHARS).collect::<String>());
         result[format!("{field}_truncated")] = json!(count > PREVIEW_CHARS);
@@ -317,11 +341,13 @@ pub(super) fn search_from(
     }
     let mut result = Vec::new();
     for (i, row) in rows.iter().filter(|r| r["title"].is_string()).enumerate() {
-        let value = project(row, brief, false)?;
         if i < offset as usize {
+            if !brief {
+                project_with_mode(row, false, false, true)?;
+            }
             continue;
         }
-        result.push(value);
+        result.push(project(row, brief, false)?);
         if limit > 0 && result.len() == limit as usize {
             break;
         }
@@ -343,7 +369,31 @@ pub(super) fn detail(row: &Value) -> Result<Value, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::search_count;
+    use super::{project, project_with_mode, search_count};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn skipped_search_rows_validate_without_projecting() {
+        let row = json!({
+            "id": "test-a",
+            "title": "sample",
+            "description": "Пример".repeat(1000),
+            "dependencies": [{"id": "test-b"}]
+        });
+        assert_eq!(
+            project_with_mode(&row, false, false, true).unwrap(),
+            Value::Null
+        );
+        assert!(project(&row, false, false).unwrap()["description_sha256"].is_string());
+        for malformed in [
+            json!({"title": "sample", "description": 42}),
+            json!({"title": "sample", "dependencies": [42]}),
+            json!({"title": "sample", "dependents": {}}),
+        ] {
+            assert!(project_with_mode(&malformed, false, false, true).is_err());
+            assert!(project(&malformed, false, false).is_err());
+        }
+    }
 
     #[test]
     fn search_page_overflow_never_becomes_an_unlimited_native_scan() {
