@@ -305,11 +305,7 @@ pub(super) fn hash_reader(mut reader: impl Read) -> Result<String, Failure> {
         }
         digest.update(&buffer[..count]);
     }
-    Ok(digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(crate::lower_hex(&digest.finalize()))
 }
 
 fn inventory(dir: &Directory) -> Result<Map<String, Value>, Failure> {
@@ -378,7 +374,8 @@ fn copy_tree(
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )?;
-            copy_tree(&child, &created, skip)?;
+            // Exclude only the top-level backup destination, not nested data.
+            copy_tree(&child, &created, "")?;
         } else {
             let mut input = open_regular(source, name)?;
             let mut output = File::from(rustix::fs::openat(
@@ -704,6 +701,32 @@ mod bounded_io_tests {
                 .collect();
             assert_eq!(hash_reader(bytes.as_slice()).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn backup_copy_skips_only_root_backup_directory() {
+        let path = std::env::temp_dir().join(format!("mcp-lab-backup-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        let src = path.join("src");
+        let dst = path.join("dst");
+        std::fs::create_dir_all(src.join("backups")).unwrap();
+        std::fs::create_dir_all(src.join("nested/backups")).unwrap();
+        std::fs::create_dir(&dst).unwrap();
+        std::fs::write(src.join("backups/old"), b"exclude").unwrap();
+        std::fs::write(src.join("nested/backups/data"), b"preserve").unwrap();
+        let src_fd =
+            rustix::fs::open(&src, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
+        let dst_fd =
+            rustix::fs::open(&dst, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
+        let result = copy_tree(&src_fd, &dst_fd, "backups");
+        let nested = std::fs::read(dst.join("nested/backups/data"));
+        let excluded = !dst.join("backups").exists();
+        drop(src_fd);
+        drop(dst_fd);
+        std::fs::remove_dir_all(&path).unwrap();
+        result.unwrap();
+        assert_eq!(nested.unwrap(), b"preserve");
+        assert!(excluded);
     }
 
     #[test]
