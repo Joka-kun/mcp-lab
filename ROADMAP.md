@@ -16,6 +16,8 @@
 
 ### Текущая проверка
 
+**Rust backup hash stability · `bdaac936`:** inventory ограничивает чтение исходным размером файла + 1 byte, проверяет фактическую длину и shared same_file_version по тому же FD; повторно использует существующий HASH_BUFFER_SIZE buffer. Mini-PC, isolated crate с точными hash_reader/shared metadata guard: baseline FAIL (append accepted), candidate PASS (stable digest, append/truncate/hardlink refusal). Rustfmt изменённого участка выполнен. Это проверка стабильности отдельного файла, не atomic snapshot всего дерева и не durable restore; full CI/parity, CPU/RSS не подтверждены. На `04c25549` Secret scan PASS, CI/parity cancelled; live capacity 4 slots, 0 running/queued, Workers v2 read_only/Dolt missing. Production не изменён.
+
 **Rust parity · `35d226f`:** восстановлено локальное lock-окружение uv 0.13.16/Python 3.12.16; Rust 1.99.1 release build PASS на `c4063dc`, fmt Core/Worker PASS, 56 Worker unit PASS / 1 replay ignored. По логам предыдущий GitHub job 154093801337 остановлен на fmt infrastructure.rs, уже исправленном на текущей базе. Дифференциальные oracle dev_read_file (4), dev_results (4), dev_test_profiles (5), workspace_metadata (3), project_git_remotes (2) PASS; migration_receipt RED: ожидал JSON-RPC -32602 вместо статического isError writable guard, GREEN после синхронизации с check_access_parity: 3 PASS, exact refusal + inventory unchanged после каждого writer. Всего 21 PASS, без ослабления guard; опубликован exact tested blob. Native Beads и полный differential gate не квалифицированы. Production не изменён; новых зависимостей/файлов нет.
 
 
