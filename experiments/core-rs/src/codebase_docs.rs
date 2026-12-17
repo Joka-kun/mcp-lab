@@ -1858,7 +1858,8 @@ mod tests {
         assert_eq!(result["verified_results_complete"], false);
         let mut empty = json!({"cols":["file"],"rows":[],"has_more":true});
         assert!(filter_graph_page(&mut empty, workspace, &paths, 0).is_err());
-        let mut overflow = json!({"cols":["file"],"rows":[["src/a.rs"],["src/b.rs"]],"has_more":true});
+        let mut overflow =
+            json!({"cols":["file"],"rows":[["src/a.rs"],["src/b.rs"]],"has_more":true});
         assert_eq!(
             filter_graph_page(&mut overflow, workspace, &paths, i64::MAX - 1)
                 .unwrap_err()
