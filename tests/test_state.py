@@ -622,7 +622,7 @@ with maintenance_lock(exclusive=True):
         self.assertIsNone(get_component_activation(root, "beads"))
         connection = sqlite3.connect(database)
         try:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 12)
             self.assertTrue(
                 connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='component_activations'"
@@ -664,7 +664,7 @@ with maintenance_lock(exclusive=True):
                 with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
                     self.assertEqual(list_workspaces(), [])
                 with sqlite3.connect(database) as connection:
-                    self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 11)
+                    self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 12)
                     self.assertTrue(
                         connection.execute(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='infrastructure_targets'"
@@ -734,12 +734,61 @@ with maintenance_lock(exclusive=True):
             connection.execute("PRAGMA user_version = 5")
         self.assertEqual(list_workspaces(), [])
         with sqlite3.connect(database) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 12)
             self.assertTrue(
                 connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='infrastructure_targets'"
                 ).fetchone()
             )
+
+    def test_schema_eleven_replaces_verified_event_index_with_run_lookup(self):
+        self.state_dir.mkdir(mode=0o700)
+        database = self.state_dir / "state.sqlite3"
+        with sqlite3.connect(database) as connection:
+            connection.execute(
+                """CREATE TABLE workflow_events (
+                    sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL, status TEXT NOT NULL,
+                    attempt_id TEXT, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )"""
+            )
+            connection.execute("CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence)")
+            connection.execute(
+                "CREATE INDEX workflow_events_verified ON workflow_events(status) WHERE status='verified'"
+            )
+            connection.executemany(
+                "INSERT INTO workflow_events(run_id, status) VALUES (?, ?)",
+                [
+                    (f"run-{index % 100}", "verified" if index % 10 == 0 else "failed")
+                    for index in range(1000)
+                ],
+            )
+            connection.execute("PRAGMA user_version = 11")
+            connection.execute("ANALYZE")
+        database.chmod(0o600)
+
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.state_dir)}):
+            from mcp_lab.state import _open_database
+
+            migrated = _open_database()
+            migrated.close()
+
+        with sqlite3.connect(database) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 12)
+            indexes = {
+                row[1]: row[4]
+                for row in connection.execute("PRAGMA index_list(workflow_events)")
+            }
+            self.assertNotIn("workflow_events_verified", indexes)
+            self.assertIn("workflow_events_verified_run", indexes)
+            plan = connection.execute(
+                """EXPLAIN QUERY PLAN
+                   SELECT 1 FROM workflow_events v
+                   WHERE v.run_id=? AND v.status='verified' LIMIT 1""",
+                ("run-1",),
+            ).fetchall()
+            details = " ".join(row[3] for row in plan)
+            self.assertIn("workflow_events_verified_run", details)
+            self.assertIn("run_id=?", details)
 
     def test_schema_nine_indexes_existing_runs_without_changing_queue_history(self):
         from mcp_lab.run_store import save, unfinished_page
@@ -758,7 +807,7 @@ with maintenance_lock(exclusive=True):
         self.assertEqual(sequence, 2)
         self.assertEqual([(row["id"], row["status"]) for row in rows], [(run["id"], "running")])
         with _database() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 12)
             indexes = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
             self.assertTrue({"workflow_runs_workspace", "workflow_events_run"} <= indexes)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], 2)
@@ -784,7 +833,7 @@ with maintenance_lock(exclusive=True):
             migrated = _open_database()
             migrated.close()
         with sqlite3.connect(database) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 12)
             columns = {row[1] for row in connection.execute("PRAGMA table_info(infrastructure_targets)")}
             self.assertIn("allowed_operations_json", columns)
             self.assertIn("rootful_accepted", columns)
