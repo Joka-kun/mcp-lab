@@ -1753,7 +1753,8 @@ pub(super) fn project_import(
             command.args(["--setenv", key, value]);
         }
         command.arg("--").args(arguments);
-        let output = bounded(&mut command, &[], GIT_TIMEOUT, GIT_OUTPUT)
+        let destination_fds = [target.parent.fd()];
+        let output = bounded(&mut command, &destination_fds, GIT_TIMEOUT, GIT_OUTPUT)
             .map_err(|_| Failure::from("bounded Git clone failed"))?;
         if output.returncode != 0 {
             return Err(format!("Git clone failed: {}", output.stderr.trim()).into());
@@ -1889,6 +1890,16 @@ pub(super) fn project_move(
         if !verified_parent.parent.same_directory(&target.parent)? {
             return Err("move destination changed during operation".into());
         }
+        let verified_dir = verified_parent
+            .parent
+            .closed_subdir(Path::new(&verified_parent.leaf))?;
+        if !verified_dir.same_directory(&moved_dir)? {
+            return Err("move destination changed during operation".into());
+        }
+        let verified_gitdir = verified_dir.closed_subdir(Path::new(".git"))?;
+        if !verified_gitdir.same_directory(&repo.gitdir)? {
+            return Err("move destination changed during operation".into());
+        }
         Ok(root_commit)
     })();
     let root_commit = match moved {
@@ -1981,6 +1992,16 @@ fn repair_plan(
     }
     let target = catalog_target(fixture, destination, false)?;
     let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+    let verified_parent = catalog_target(fixture, destination, false)?;
+    if !verified_parent.parent.same_directory(&target.parent)? {
+        return Err("repair target changed during operation".into());
+    }
+    let verified_dir = verified_parent
+        .parent
+        .closed_subdir(Path::new(&verified_parent.leaf))?;
+    if !verified_dir.same_directory(&target_dir)? {
+        return Err("repair target changed during operation".into());
+    }
     let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
     let head = sha(git_checked_worktree(
         &target.path,
@@ -2514,5 +2535,68 @@ mod tests {
     fn canonical_json_sorts_object_keys() {
         let value = serde_json::json!({"b": 1, "a": {"d": 2, "c": 3}});
         assert_eq!(canonical_json(&value), "{\"a\":{\"c\":3,\"d\":2},\"b\":1}");
+    }
+
+    fn private_catalog_fixture() -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("mcp-lab-catalog-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let catalog = root.join("catalog");
+        std::fs::create_dir(&catalog).unwrap();
+        std::fs::set_permissions(&catalog, std::fs::Permissions::from_mode(0o700)).unwrap();
+        root
+    }
+
+    #[test]
+    fn catalog_target_rejects_traversal_hidden_deep_and_symlink_paths() {
+        let root = private_catalog_fixture();
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("catalog/escape")).unwrap();
+        let fixture = Fixture::open_disposable(&root, false).unwrap();
+
+        for destination in [
+            "../../outside",
+            "Group/../outside",
+            "Group//Repo",
+            ".hidden",
+            "Group/.hidden",
+            "Group/Repo/extra",
+            "/tmp/outside",
+            "escape/Repo",
+        ] {
+            assert!(
+                catalog_target(&fixture, destination, true).is_err(),
+                "accepted unsafe destination: {destination}"
+            );
+        }
+        let valid = catalog_target(&fixture, "Group/Repo", true).unwrap();
+        assert_eq!(valid.path, root.join("catalog/Group/Repo"));
+        drop(valid);
+        drop(fixture);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn catalog_parent_fd_is_pinned_across_path_replacement() {
+        let root = private_catalog_fixture();
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let fixture = Fixture::open_disposable(&root, false).unwrap();
+        let target = catalog_target(&fixture, "Group/Repo", true).unwrap();
+        let group = root.join("catalog/Group");
+        let retired = root.join("catalog/Group-original");
+
+        std::fs::rename(&group, &retired).unwrap();
+        std::os::unix::fs::symlink(&outside, &group).unwrap();
+        mkdirat(target.parent.fd(), "Repo", Mode::from_raw_mode(0o700)).unwrap();
+
+        assert!(retired.join("Repo").is_dir());
+        assert!(!outside.join("Repo").exists());
+        drop(target);
+        drop(fixture);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
