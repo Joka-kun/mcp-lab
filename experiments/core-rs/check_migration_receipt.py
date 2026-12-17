@@ -122,9 +122,19 @@ class ReceiptContract(unittest.TestCase):
                     })
                 response = session.rpc("tools/call", call_params(NAME, {**args, "path": "outside"}))
                 self.assertEqual(response["error"]["code"], -32602)
+                # Full-profile calls without writable fixture opt-in use the
+                # explicit static tool refusal, not an argument-validation error.
+                # Keep the no-side-effects assertion for each refused writer.
+                before = inventory(env)
                 for writer in ("workspace_store_migrate", "workspace_migration_rollback"):
                     response = session.rpc("tools/call", call_params(writer, {**args, "confirmed": True}))
-                    self.assertEqual(response["error"]["code"], -32602)
+                    self.assertNotIn("error", response)
+                    self.assertEqual(response["result"], {
+                        "isError": True,
+                        "content": [{"type": "text", "text":
+                                     f"Error executing tool {writer}: writable fixture was not explicitly selected"}],
+                    })
+                    self.assertEqual(inventory(env), before)
             self.assertEqual(list(fixture.iterdir()), [])
             self.assertFalse((source / "migrated").exists())
             self.assertFalse(Path(rust_env["MCP_LAB_STATE_DIR"]).exists())
