@@ -37,7 +37,7 @@ fn git_hex(value: &str) -> bool {
 }
 
 fn read_skill_pins(source: &str) -> Result<SkillBundle, Failure> {
-    let manifest: serde_json::Value = serde_json::from_str(source)?;
+    let manifest = crate::parse_unique_json(source.as_bytes())?;
     if manifest["schema_version"] != 1 || manifest["product"] != "MCP Lab" {
         return Err("unsupported component manifest".into());
     }
@@ -228,6 +228,28 @@ mod tests {
             assert!(read_skill_pins(&manifest.to_string()).is_err(), "{case}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn manifest_rejects_duplicate_fields_before_selecting_pins() {
+        for (original, ambiguous) in [
+            (
+                "\"schema_version\": 1",
+                "\"schema_version\": 2, \"schema_version\": 1",
+            ),
+            (
+                "\"id\": \"superpowers\"",
+                "\"id\": \"other\", \"id\": \"superpowers\"",
+            ),
+            (
+                "\"product\": \"MCP Lab\"",
+                "\"product\": \"other\", \"product\": \"MCP Lab\"",
+            ),
+        ] {
+            assert!(ASSET_MANIFEST.contains(original));
+            let manifest = ASSET_MANIFEST.replacen(original, ambiguous, 1);
+            assert!(read_skill_pins(&manifest).is_err(), "{original}");
+        }
     }
 
     #[test]
