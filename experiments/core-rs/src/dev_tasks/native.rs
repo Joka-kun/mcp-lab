@@ -485,7 +485,7 @@ pub(super) fn provision_store<'a>(
         Access::Write,
     )?;
     if init.returncode != 0 {
-        return Err("native Beads initialization failed".into());
+        return Err(format!("native Beads initialization failed: {}", init.stderr.trim()).into());
     }
     // bd 1.3.4 does not persist --prefix in config.yaml. Touch only this
     // freshly initialized, unpublished store, mirroring the owner path.

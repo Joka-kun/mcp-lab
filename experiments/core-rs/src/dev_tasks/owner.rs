@@ -214,7 +214,10 @@ fn provision<'a>(
         Access::Write,
     )?;
     if init.returncode != 0 {
-        return Err(err("native Beads initialization failed"));
+        return Err(err(format!(
+            "native Beads initialization failed: {}",
+            init.stderr.trim()
+        )));
     }
     // 1.3.4 does not persist --prefix in config.yaml. Only touch this freshly
     // initialized, unpublished store. Do not repair or adopt ambiguous state.

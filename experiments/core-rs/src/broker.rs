@@ -12,7 +12,7 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Instant,
 };
@@ -709,6 +709,18 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
 
 /// Run the broker on its Unix Domain Socket until the process is signalled.
 pub(super) fn run(args: &[std::ffi::OsString]) -> i32 {
+    run_inner(args, None, false)
+}
+
+/// Test-only entry point: hermetic (ignores operator env overlays) and signals
+/// readiness through `ready` exactly once the socket is bound, so callers never
+/// race the bind with a poll.
+#[cfg(test)]
+pub(super) fn run_with_ready(args: &[std::ffi::OsString], ready: mpsc::Sender<()>) -> i32 {
+    run_inner(args, Some(ready), true)
+}
+
+fn run_inner(args: &[std::ffi::OsString], ready: Option<mpsc::Sender<()>>, hermetic: bool) -> i32 {
     // The Compose command line carries the `run` verb; strip it before parsing.
     let args = if args.first().is_some_and(|a| a == "run") {
         &args[1..]
@@ -723,35 +735,38 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> i32 {
         }
     };
     // Operator env overlays: hardened execution mode gate, broker-only worker
-    // image allowlist, projects-root fallback and worker pid budget.
-    if let Ok(mode) = std::env::var("MCP_LAB_EXECUTION_MODE")
-        && mode != "broker"
-    {
-        eprintln!("mcp-lab: broker service requires MCP_LAB_EXECUTION_MODE=broker, got {mode}");
-        return 1;
-    }
-    if let Ok(images) = std::env::var("MCP_LAB_WORKER_IMAGES_JSON")
-        && !images.trim().is_empty()
-    {
-        match serde_json::from_str::<Vec<String>>(&images) {
-            Ok(extra) => config.image_allowlist.extend(extra),
-            Err(_) => {
-                eprintln!("mcp-lab: MCP_LAB_WORKER_IMAGES_JSON is not a JSON array");
-                return 1;
+    // image allowlist, projects-root fallback and worker pid budget. Skipped
+    // when hermetic so unit tests are deterministic against CI's environment.
+    if !hermetic {
+        if let Ok(mode) = std::env::var("MCP_LAB_EXECUTION_MODE")
+            && mode != "broker"
+        {
+            eprintln!("mcp-lab: broker service requires MCP_LAB_EXECUTION_MODE=broker, got {mode}");
+            return 1;
+        }
+        if let Ok(images) = std::env::var("MCP_LAB_WORKER_IMAGES_JSON")
+            && !images.trim().is_empty()
+        {
+            match serde_json::from_str::<Vec<String>>(&images) {
+                Ok(extra) => config.image_allowlist.extend(extra),
+                Err(_) => {
+                    eprintln!("mcp-lab: MCP_LAB_WORKER_IMAGES_JSON is not a JSON array");
+                    return 1;
+                }
             }
         }
-    }
-    if config.workspace_root.is_none()
-        && let Ok(root) = std::env::var("MCP_LAB_PROJECTS_ROOT")
-        && !root.is_empty()
-    {
-        config.workspace_root = Some(PathBuf::from(root));
-    }
-    if let Ok(pids) = std::env::var("MCP_LAB_MAX_WORKER_PIDS")
-        && let Ok(n) = pids.parse::<u64>()
-        && n > 0
-    {
-        config.max_total_pids = n;
+        if config.workspace_root.is_none()
+            && let Ok(root) = std::env::var("MCP_LAB_PROJECTS_ROOT")
+            && !root.is_empty()
+        {
+            config.workspace_root = Some(PathBuf::from(root));
+        }
+        if let Ok(pids) = std::env::var("MCP_LAB_MAX_WORKER_PIDS")
+            && let Ok(n) = pids.parse::<u64>()
+            && n > 0
+        {
+            config.max_total_pids = n;
+        }
     }
     if let Err(error) = std::fs::create_dir_all(&config.data_dir) {
         eprintln!("mcp-lab: could not create broker data dir: {error}");
@@ -812,6 +827,9 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> i32 {
         active_connections: std::sync::atomic::AtomicUsize::new(0),
         store: Mutex::new(store),
     });
+    if let Some(ready) = ready {
+        let _ = ready.send(());
+    }
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
@@ -935,13 +953,27 @@ mod tests {
         .map(std::ffi::OsStr::new)
         .map(OsString::from)
         .collect();
-        thread::spawn(move || run(&args));
-        let deadline = Instant::now();
-        while !socket.exists() && deadline.elapsed().as_secs() < 5 {
-            thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(socket.exists(), "broker socket was not bound");
-        let mut stream = UnixStream::connect(&socket).unwrap();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        thread::spawn(move || run_with_ready(&args, ready_tx));
+        // Readiness is signalled exactly after bind; never poll the socket path.
+        assert!(
+            ready_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok(),
+            "broker socket was not bound"
+        );
+        // Bound the connect retry so a slow listener cannot hang the test.
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let mut stream = loop {
+            match UnixStream::connect(&socket) {
+                Ok(stream) => break stream,
+                Err(error) if Instant::now() < deadline => {
+                    thread::sleep(std::time::Duration::from_millis(20));
+                    let _ = error;
+                }
+                Err(error) => panic!("could not connect to broker socket: {error}"),
+            }
+        };
         let mut out = serde_json::to_vec(&json!({ "operation": "health" })).unwrap();
         out.push(b'\n');
         stream.write_all(&out).unwrap();
@@ -1021,11 +1053,22 @@ mod tests {
         );
         assert_eq!(status["result"]["state"], json!("running"));
         assert_eq!(status["result"]["exit_code"], json!(null));
-        thread::sleep(std::time::Duration::from_millis(600));
-        let status = broker.handle(
-            &json!({ "operation": "worker.status", "worker_id": worker_id }),
-            None,
-        );
+        // Poll for terminal state instead of a fixed sleep so a loaded CI
+        // runner cannot flake the transition.
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let status = loop {
+            let status = broker.handle(
+                &json!({ "operation": "worker.status", "worker_id": worker_id }),
+                None,
+            );
+            if status["result"]["state"] == json!("done") {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                panic!("worker did not reach done within 5s");
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        };
         assert_eq!(status["result"]["state"], json!("done"));
         assert_eq!(status["result"]["exit_code"], json!(0));
         let result = broker.handle(
