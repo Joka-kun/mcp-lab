@@ -17,7 +17,6 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: "1.99.1"
       CARGO_TARGET_DIR: ${{ github.workspace }}/experiments/core-rs/target
-      MCP_LAB_BIN: ${{ runner.temp }}/mcp-lab-ci-bin
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,11 +28,14 @@ jobs:
       - name: Fetch locked Rust Core dependencies
         run: cargo fetch --locked --manifest-path experiments/core-rs/Cargo.toml
       - name: Verify installed MCP Lab CLI
+        env:
+          MCP_LAB_BIN: ${{ runner.temp }}/mcp-lab-ci-bin
         run: ./mcp-lab --version
       # Single source of check procedures: the same script Local mode runs.
       # GitHub executes the identical checks against the exact checkout SHA.
       - name: Run shared CI checks
         env:
+          MCP_LAB_BIN: ${{ runner.temp }}/mcp-lab-ci-bin
           MCP_LAB_CI_STATE_DIR: ${{ runner.temp }}/mcp-lab-ci-state
           MCP_LAB_CI_RECEIPT: ${{ runner.temp }}/ci-receipt.json
         run: bash scripts/ci/run-checks.sh
