@@ -15,7 +15,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 from catalog_parity import PORTED_TOOLS, PROFILES, stdio
-from check import CORE, RUST, SNAPSHOT, call_params, git, server
+from check import CORE, RUST, SCHEMA_VERSION, SNAPSHOT, call_params, git, server
 from mcp_lab.state import register_workspace
 
 WRITABLE = "workspace-fixture-write.sqlite3"
@@ -64,8 +64,8 @@ def catalog_fixture():
             existing_id = register_workspace("Existing workspace label", paths["existing"]).id
         source_db = source / "state.sqlite3"
         with closing(sqlite3.connect(source_db)) as db:
-            if db.execute("PRAGMA user_version").fetchone() != (10,):
-                raise AssertionError("not a real SQLite v10 fixture")
+            if db.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
+                raise AssertionError(f"not a real SQLite v{SCHEMA_VERSION} fixture")
             db.execute("""
                 CREATE TRIGGER reject_fixture_attach BEFORE INSERT ON projects
                 WHEN NEW.name = 'Injected fail'

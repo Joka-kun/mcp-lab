@@ -31,7 +31,7 @@ const READ_DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC);
 const DATABASE: &str = "workspace-snapshot.sqlite3";
 pub(super) const WRITABLE_DATABASE: &str = "workspace-fixture-write.sqlite3";
-pub(super) const SCHEMA: i32 = 11;
+pub(super) const SCHEMA: i32 = 12;
 const MAX_SNAPSHOT: u64 = 8 * 1024 * 1024;
 
 const BUSY_WAIT: Duration = Duration::from_secs(5);
@@ -50,7 +50,7 @@ impl std::fmt::Display for FixtureSchemaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Snapshot => "unsupported snapshot schema",
-            Self::Rollback => "expected a pre-created v10 rollback-journal fixture",
+            Self::Rollback => "expected a pre-created compatible rollback-journal fixture",
         })
     }
 }
@@ -393,14 +393,14 @@ impl<'a> Fixture<'a> {
         // no-follow stat/openat checks are the trust boundary for this fixture.
         let db = Connection::open_with_flags(self.sqlite_path(WRITABLE_DATABASE), mode)?;
         if write && db.is_readonly(c"main")? {
-            return Err("the v10 write fixture is read-only".into());
+            return Err("the write fixture is read-only".into());
         }
         db.busy_timeout(busy_wait)?;
         db.execute_batch(
             "PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON;",
         )?;
         if db.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))? != "delete" {
-            return Err("expected a pre-created v10 rollback-journal fixture".into());
+            return Err("expected a pre-created compatible rollback-journal fixture".into());
         }
         if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != SCHEMA {
             return Err(FixtureSchemaError::Rollback.into());

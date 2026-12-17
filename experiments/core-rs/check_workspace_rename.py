@@ -1,4 +1,4 @@
-"""Differential workspace rename through real MCP stdio on private v10 fixtures."""
+"""Differential workspace rename through real MCP stdio on private registry fixtures."""
 
 import ctypes
 import os
@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from catalog_parity import PORTED_TOOLS, PROFILES
-from check import CORE, RUST, SNAPSHOT, call_params, server
+from check import CORE, RUST, SCHEMA_VERSION, SNAPSHOT, call_params, server
 from check_project_catalog import WRITABLE, call, error, rows
 from mcp_lab.state import register_workspace
 
@@ -35,8 +35,8 @@ def fixture():
                 path.rmdir()  # A registered but unavailable checkout can be renamed.
         original = source / "state.sqlite3"
         with closing(sqlite3.connect(original)) as db:
-            if db.execute("PRAGMA user_version").fetchone() != (10,):
-                raise AssertionError("not a real SQLite v10 fixture")
+            if db.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
+                raise AssertionError(f"not a real SQLite v{SCHEMA_VERSION} fixture")
             db.executemany("INSERT INTO projects(id, name, workspace_id, repository) VALUES (?, ?, ?, ?)", [
                 ("matching-project", NAMES["matching"], workspaces["matching"].id, None),
                 ("different-project", NAMES["different"].upper(), workspaces["different"].id, None),

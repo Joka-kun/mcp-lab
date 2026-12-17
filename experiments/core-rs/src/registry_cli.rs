@@ -11,7 +11,7 @@ use std::{
 const USAGE: &str =
     "usage: mcp-lab {workspace list | project list | project show ID | workflow list [--limit N]}";
 const UNAVAILABLE: &str =
-    "mcp-lab: private v10 registry unavailable; check MCP_LAB_STATE_DIR and maintenance status";
+    "mcp-lab: private registry unavailable; check MCP_LAB_STATE_DIR and maintenance status";
 
 enum Read<'a> {
     Workspaces,

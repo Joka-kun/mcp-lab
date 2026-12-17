@@ -259,7 +259,7 @@ pub(super) fn workspace_add(
             {
                 "database is locked"
             } else {
-                "workspace add requires a pre-created owner-only writable v10 fixture"
+                "workspace add requires a pre-created owner-only writable registry fixture"
             }
         })
 }

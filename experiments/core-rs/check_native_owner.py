@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from catalog_parity import stdio
-from check import RUST, call_params
+from check import RUST, SCHEMA_VERSION, call_params
 from mcp_lab import backup, beads
 from mcp_lab.state import register_workspace
 
@@ -155,7 +155,7 @@ class Guards(unittest.TestCase):
             self.assertTrue(action("restore", reference=saved["id"], confirmed=True)["isError"])
             database = bundle / "state/state.sqlite3"
             with closing(sqlite3.connect(database)) as db:
-                db.execute("PRAGMA user_version=11")
+                db.execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
                 db.commit()
             data["files"]["state.sqlite3"] = hashlib.sha256(database.read_bytes()).hexdigest()
             receipt.write_text(json.dumps(data))

@@ -11,7 +11,7 @@ import threading
 import unittest
 
 from catalog_parity import stdio
-from check import RUST, call_params, fixture
+from check import RUST, SCHEMA_VERSION, call_params, fixture
 
 
 @contextmanager
@@ -40,7 +40,9 @@ class LiveReadOnly(unittest.TestCase):
                 with stdio([RUST, "server", "run", *flags], env, 15) as (session, _):
                     session.initialize("fixture")
                     session.send("notifications/initialized", {})
-                    self.assertEqual(invoke(session, "lab_status")["access_profile"], profile)
+                    status = invoke(session, "lab_status")
+                    self.assertEqual(status["access_profile"], profile)
+                    self.assertEqual(status["schema_version"], SCHEMA_VERSION)
                     self.assertIn("error", session.rpc("tools/call", call_params(
                         "lab_status", {"access_profile": "full"})))
             for key in ["MCP_LAB_SPIKE_DIR", "MCP_LAB_SPIKE_WRITABLE", "MCP_LAB_SPIKE_QUEUE"]:
@@ -133,9 +135,9 @@ class LiveReadOnly(unittest.TestCase):
         with observer() as (session, root, endpoint):
             db = root / "state.sqlite3"
             with sqlite3.connect(db) as conn:
-                conn.execute("PRAGMA user_version=11")
+                conn.execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
             self.assertEqual(invoke(session, "lab_status")["state_status"], "unavailable")
-            conn.execute("PRAGMA user_version=10")
+            conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             conn.execute("PRAGMA journal_mode=WAL")
             conn.close()
             before = set(os.listdir(root))

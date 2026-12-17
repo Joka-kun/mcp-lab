@@ -17,7 +17,7 @@ from unittest.mock import patch
 from mcp_lab.state import list_workspaces
 
 from catalog_parity import PORTED_TOOLS, PROFILES
-from check import CORE, RUST, SNAPSHOT, call_params, server
+from check import CORE, RUST, SCHEMA_VERSION, SNAPSHOT, call_params, server
 from check_project_catalog import ATTACH, WRITABLE, attachment, call, error, repo_at, rows
 from check_workspace_rename import RENAME, database_state, observe_fixture_open
 
@@ -28,7 +28,7 @@ FINAL_NAME = "Café Dev"
 PY_OPERATOR = [*CORE[:-2], "workspace", "add"]
 RS_OPERATOR = [RUST, "workspace", "add"]
 FIXTURE_GATE = "workspace add requires MCP_LAB_SPIKE_DIR and MCP_LAB_SPIKE_WRITABLE=1"
-WRITE_GATE = "workspace add requires a pre-created owner-only writable v10 fixture"
+WRITE_GATE = "workspace add requires a pre-created owner-only writable registry fixture"
 SCOPE = "workspace path must stay below the private fixture root"
 
 
@@ -154,7 +154,7 @@ class WorkspaceLifecycle(unittest.TestCase):
                 self.assertEqual(sentinel.read(), b"fixture data only\n")
             self.assertTrue(opened_plain(), "positive control: watch a file deliberately opened by the test")
         with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (10,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (SCHEMA_VERSION,))
         state = database_state(database)
         self.assertEqual(len(state["workspaces"]), 2)
         self.assertEqual((state["projects"], state["anchors"]), ([], []))

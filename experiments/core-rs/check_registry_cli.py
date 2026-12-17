@@ -1,4 +1,4 @@
-"""Public operator commands and MCP observation on disposable v10 data outside /tmp."""
+"""Public operator commands and MCP observation on disposable registry data outside /tmp."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
@@ -14,7 +14,7 @@ import tempfile
 import unittest
 
 from catalog_parity import stdio
-from check import CORE, RUST, call_params, fixture
+from check import CORE, RUST, SCHEMA_VERSION, call_params, fixture
 
 
 @contextmanager
@@ -183,7 +183,7 @@ class RegistryCLI(unittest.TestCase):
                 conn.execute("PRAGMA user_version=9")
                 self.refused(env, "project", "list")
                 self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (9,))
-                conn.execute("PRAGMA user_version=10")
+                conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 conn.execute("PRAGMA journal_mode=WAL")
             before = fingerprint(db)
             self.refused(env, "workflow", "list")

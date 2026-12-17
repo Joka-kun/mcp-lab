@@ -20,6 +20,7 @@ from unittest.mock import patch
 from catalog_parity import PORTED_TOOLS, PROFILES, stdio
 
 from mcp_lab.projects import attach_project
+from mcp_lab.state import _SCHEMA_VERSION as SCHEMA_VERSION
 from mcp_lab.state import list_workspaces, register_workspace
 
 HERE = Path(__file__).resolve().parent
@@ -383,7 +384,8 @@ class Contract(unittest.TestCase):
                 else:
                     with closing(sqlite3.connect(db)) as conn:
                         if case in ("old", "new"):
-                            conn.execute("PRAGMA user_version = 9" if case == "old" else "PRAGMA user_version = 11")
+                            invalid_version = SCHEMA_VERSION - 1 if case == "old" else SCHEMA_VERSION + 1
+                            conn.execute(f"PRAGMA user_version = {invalid_version}")
                         else:
                             root = "relative" if case == "relative" else "/tmp/../outside"
                             conn.execute("UPDATE workspaces SET root_path=? WHERE name='Beta'", (root,))
