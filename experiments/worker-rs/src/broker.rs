@@ -346,7 +346,7 @@ fn parse_state(object: &Map<String, Value>) -> Result<WorkerState, BrokerError> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Outcome, Supervisor};
+    use crate::Supervisor;
     use serde_json::json;
     use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixListener;
@@ -545,6 +545,5 @@ mod tests {
         assert_eq!(server.join().unwrap()["operation"], "worker.status");
         assert_eq!(supervisor.in_flight(), 1);
         assert_eq!(supervisor.exit_outcome(), None);
-        let _ = Outcome::Failed;
     }
 }
