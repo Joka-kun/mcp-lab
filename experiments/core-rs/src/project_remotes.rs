@@ -168,8 +168,24 @@ fn redact(url: &str) -> String {
 
 #[derive(Default)]
 struct Urls<'a> {
-    fetch: Vec<&'a str>,
-    push: Vec<&'a str>,
+    fetch: Option<&'a str>,
+    push: Option<&'a str>,
+    multiple: bool,
+}
+
+impl<'a> Urls<'a> {
+    fn record(&mut self, field: &str, value: &'a str) {
+        let slot = match field {
+            "url" => &mut self.fetch,
+            "pushurl" => &mut self.push,
+            _ => return,
+        };
+        if slot.is_some() {
+            self.multiple = true;
+        } else {
+            *slot = Some(value);
+        }
+    }
 }
 
 pub(super) fn read(
@@ -213,10 +229,22 @@ pub(super) fn project(
         if !record.contains('\n') || !valid_name(name) {
             continue;
         }
-        match field {
-            "url" => remotes.entry(name).or_default().fetch.push(value),
-            "pushurl" => remotes.entry(name).or_default().push.push(value),
-            _ => {}
+        if !matches!(field, "url" | "pushurl") {
+            continue;
+        }
+        // Only the first MAX_REMOTES names in lexical order are observable.
+        // Once evicted, a name cannot become eligible again: the cutoff only
+        // decreases. Retain one URL per field and an ambiguity bit.
+        if remotes.len() == MAX_REMOTES
+            && remotes
+                .last_key_value()
+                .is_some_and(|(last, _)| name > *last)
+        {
+            continue;
+        }
+        remotes.entry(name).or_default().record(field, value);
+        if remotes.len() > MAX_REMOTES {
+            remotes.pop_last();
         }
     }
 
@@ -244,20 +272,19 @@ pub(super) fn project(
         .into_iter()
         .take(MAX_REMOTES)
         .map(|(name, urls)| {
-            let (fetch_url, push_url) =
-                match urls.fetch.as_slice() {
-                    [fetch]
-                        if !fetch.is_empty()
-                            && urls.push.len() <= 1
-                            && urls.push.iter().all(|url| !url.is_empty())
-                            && !urls.fetch.iter().chain(&urls.push).any(|url| {
-                                prefixes.iter().any(|prefix| url.starts_with(prefix))
-                            }) =>
-                    {
-                        (redact(fetch), redact(urls.push.first().unwrap_or(fetch)))
-                    }
-                    _ => (effective(name, false), effective(name, true)),
-                };
+            let (fetch_url, push_url) = match urls.fetch {
+                Some(fetch)
+                    if !urls.multiple
+                        && !fetch.is_empty()
+                        && urls.push.is_none_or(|url| !url.is_empty())
+                        && !std::iter::once(fetch)
+                            .chain(urls.push)
+                            .any(|url| prefixes.iter().any(|prefix| url.starts_with(prefix))) =>
+                {
+                    (redact(fetch), redact(urls.push.unwrap_or(fetch)))
+                }
+                _ => (effective(name, false), effective(name, true)),
+            };
             Remote {
                 name: name.into(),
                 fetch_url,
@@ -290,6 +317,50 @@ mod tests {
         .unwrap();
         assert_eq!(calls, 1);
         assert_eq!(result.structured["remotes"].as_array().unwrap().len(), 32);
+    }
+
+    #[test]
+    fn bounded_inventory_preserves_lexical_selection_and_duplicate_fallback() {
+        let mut config: String = (0..100)
+            .rev()
+            .map(|i| format!("remote.origin{i:03}.url\nhttps://public.invalid/{i}\0"))
+            .collect();
+        // A retained name can have a later push URL or duplicate fetch URL.
+        config.push_str("remote.origin001.pushurl\nssh://push.invalid/one\0");
+        config.push_str("remote.origin002.url\nhttps://duplicate.invalid/two\0");
+        // An evicted name cannot re-enter the displayed prefix.
+        config.push_str("remote.origin099.pushurl\nssh://ignored.invalid/ninety-nine\0");
+        let mut calls = Vec::new();
+        let rows = project(|words, _| {
+            if words == CONFIG {
+                return Ok(Output {
+                    returncode: 0,
+                    stdout: std::mem::take(&mut config),
+                    stderr: String::new(),
+                });
+            }
+            calls.push(
+                words
+                    .iter()
+                    .map(|word| word.to_string())
+                    .collect::<Vec<_>>(),
+            );
+            Ok(Output {
+                returncode: 0,
+                stdout: "https://resolved.invalid/two\n".into(),
+                stderr: String::new(),
+            })
+        })
+        .unwrap();
+        assert_eq!(rows.len(), MAX_REMOTES);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row.name, format!("origin{i:03}"));
+        }
+        assert_eq!(rows[1].push_url, "ssh://push.invalid/one");
+        assert_eq!(rows[2].fetch_url, "https://resolved.invalid/two");
+        assert_eq!(rows[2].push_url, "https://resolved.invalid/two");
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|args| args.last().unwrap() == "origin002"));
     }
 
     #[test]
