@@ -1,7 +1,7 @@
 //! Operator-selected, non-provisioning reads. Never open live state as a Fixture.
 use crate::{
     Failure, Payload, broker_health,
-    fixture::{Directory, SCHEMA, checked_path},
+    fixture::{Directory, checked_path},
     inventory, lab,
     resource_report::observe_registry,
 };
@@ -18,6 +18,9 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+// The live Python registry has its own schema contract; fixture snapshots remain v11.
+const LIVE_SCHEMA: i32 = 12;
 
 pub(super) struct Observer {
     pub(super) registry: Registry,
@@ -121,7 +124,7 @@ impl Registry {
         db.progress_handler(512, Some(move || Instant::now() >= deadline))?;
         db.busy_timeout(Duration::from_millis(500))?;
         db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; BEGIN DEFERRED;")?;
-        if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != SCHEMA {
+        if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != LIVE_SCHEMA {
             return Err("invalid live registry".into());
         }
         let result = f(&db, &root)?;
