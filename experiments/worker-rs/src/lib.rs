@@ -13,6 +13,7 @@ pub type RunId = u128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
+    Recovering,
     Running,
     Draining,
     Stopped,
@@ -27,6 +28,7 @@ pub enum Outcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReserveError {
+    Recovering,
     Stopping,
     AlreadyReserved,
     SlotsFull,
@@ -53,6 +55,7 @@ impl Reservation {
 pub struct Supervisor {
     slot_limit: NonZeroUsize,
     stop_requested: bool,
+    recovery_pending: bool,
     outcome: Outcome,
     active: BTreeMap<RunId, Arc<()>>,
 }
@@ -62,16 +65,37 @@ impl Supervisor {
         Self {
             slot_limit,
             stop_requested: false,
+            recovery_pending: false,
             outcome: Outcome::Clean,
             active: BTreeMap::new(),
         }
     }
 
+    /// Restart path: reject new admissions until the authoritative journal
+    /// has been enumerated and all issued attempts have been reconstructed.
+    pub fn recovering(slot_limit: NonZeroUsize) -> Self {
+        Self {
+            recovery_pending: true,
+            ..Self::new(slot_limit)
+        }
+    }
+
+    /// The caller attests that journal enumeration and reconstruction
+    /// completed successfully. Never call this on partial or failed recovery.
+    pub fn finish_recovery(&mut self) {
+        self.recovery_pending = false;
+    }
+
     pub fn phase(&self) -> Phase {
-        match (self.stop_requested, self.active.is_empty()) {
-            (false, _) => Phase::Running,
-            (true, false) => Phase::Draining,
-            (true, true) => Phase::Stopped,
+        match (
+            self.stop_requested,
+            self.recovery_pending,
+            self.active.is_empty(),
+        ) {
+            (false, true, _) => Phase::Recovering,
+            (false, false, _) => Phase::Running,
+            (true, false, true) => Phase::Stopped,
+            (true, _, _) => Phase::Draining,
         }
     }
 
@@ -92,8 +116,13 @@ impl Supervisor {
         run_id: RunId,
         recovering: bool,
     ) -> Result<Reservation, ReserveError> {
-        if self.stop_requested {
+        // A stop requested during recovery must still account for issued
+        // attempts before drain can finish. It never authorizes fresh work.
+        if self.stop_requested && !(recovering && self.recovery_pending) {
             return Err(ReserveError::Stopping);
+        }
+        if self.recovery_pending && !recovering {
+            return Err(ReserveError::Recovering);
         }
         let full = !recovering && self.active.len() >= self.slot_limit.get();
         match self.active.entry(run_id) {
@@ -139,3 +168,58 @@ impl Supervisor {
 
 pub mod broker;
 pub mod check;
+
+#[cfg(test)]
+mod recovery_gate_tests {
+    use super::*;
+    use crate::check::{Operation, Reply, WorkerState};
+
+    #[test]
+    fn recovery_gate_blocks_admission_until_enumeration_is_complete() {
+        let mut supervisor = Supervisor::recovering(2.try_into().unwrap());
+        assert_eq!(supervisor.phase(), Phase::Recovering);
+        assert_eq!(supervisor.reserve(1).unwrap_err(), ReserveError::Recovering);
+        assert_eq!(
+            supervisor.reserve_check(1, 2).unwrap_err(),
+            ReserveError::Recovering
+        );
+        let mut recovered = supervisor.recover_check(3, 4, Some(5), false).unwrap();
+        assert_eq!(supervisor.reserve(1).unwrap_err(), ReserveError::Recovering);
+        assert_eq!(
+            recovered.take_request().unwrap().operation(),
+            Operation::Status
+        );
+        supervisor.finish_recovery();
+        assert_eq!(supervisor.phase(), Phase::Running);
+        assert!(supervisor.reserve(1).is_ok());
+        assert_eq!(supervisor.reserve(6).unwrap_err(), ReserveError::SlotsFull);
+    }
+
+    #[test]
+    fn stop_during_recovery_never_reports_clean_before_journal_enumeration() {
+        let mut supervisor = Supervisor::recovering(1.try_into().unwrap());
+        supervisor.request_stop();
+        assert_eq!(supervisor.phase(), Phase::Draining);
+        assert_eq!(supervisor.exit_outcome(), None);
+        assert_eq!(supervisor.reserve(1).unwrap_err(), ReserveError::Stopping);
+        let mut recovered = supervisor.recover_check(3, 4, Some(5), false).unwrap();
+        let status = recovered.take_request().unwrap();
+        recovered
+            .receive(&status, Reply::Report(5, WorkerState::Done))
+            .unwrap();
+        let result = recovered.take_request().unwrap();
+        recovered
+            .receive(&result, Reply::Report(5, WorkerState::Done))
+            .unwrap();
+        supervisor.finish_check(&mut recovered, |_| true).unwrap();
+        assert_eq!(supervisor.in_flight(), 0);
+        assert_eq!(supervisor.exit_outcome(), None);
+        supervisor.finish_recovery();
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+        assert_eq!(supervisor.exit_outcome(), Some(Outcome::Clean));
+        assert_eq!(
+            supervisor.recover_check(6, 7, None, false).unwrap_err(),
+            ReserveError::Stopping
+        );
+    }
+}
