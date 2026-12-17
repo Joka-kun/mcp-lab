@@ -568,24 +568,50 @@ fn scan_worktree(
     Ok(false)
 }
 
-// Mirror Python inspect_source: sum regular files under .git recursively.
-fn repository_bytes(root: &Path) -> u64 {
-    let mut size: u64 = 0;
-    let mut pending: Vec<PathBuf> = vec![root.join(".git")];
-    while let Some(dir) = pending.pop() {
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                if let Ok(metadata) = entry.metadata() {
-                    if metadata.is_file() {
-                        size = size.saturating_add(metadata.len());
-                    } else if metadata.is_dir() {
-                        pending.push(entry.path());
-                    }
-                }
+// Python inspect_source counts regular files with lstat, not symlink targets.
+// Keep the traversal within the pinned Git directory and refuse incomplete scans.
+fn repository_bytes(gitdir: &Directory) -> Result<u64, Failure> {
+    let mut remaining = MAX_NESTED_SCAN;
+    scan_repository_bytes(gitdir, &mut remaining, 0)
+}
+
+fn scan_repository_bytes(
+    directory: &Directory,
+    remaining: &mut usize,
+    depth: usize,
+) -> Result<u64, Failure> {
+    use rustix::fs::{AtFlags, statat};
+    use std::os::unix::ffi::OsStrExt;
+
+    if depth > MAX_NESTED_DEPTH {
+        return Err("Git metadata scan depth exceeded".into());
+    }
+    let mut size = 0u64;
+    for entry in directory.entries()? {
+        let entry = entry?;
+        let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
+        if name == "." || name == ".." {
+            continue;
+        }
+        *remaining = remaining
+            .checked_sub(1)
+            .ok_or("Git metadata scan entry budget exceeded")?;
+        let info = statat(directory.fd(), name, AtFlags::SYMLINK_NOFOLLOW)?;
+        match FileType::from_raw_mode(info.st_mode) {
+            FileType::RegularFile => {
+                size = size.saturating_add(u64::try_from(info.st_size)?);
             }
+            FileType::Directory => {
+                let child = directory.closed_subdir(Path::new(name))?;
+                if !crate::fixture::same_file_version(&info, &fstat(child.fd())?) {
+                    return Err("Git metadata entry changed during scan".into());
+                }
+                size = size.saturating_add(scan_repository_bytes(&child, remaining, depth + 1)?);
+            }
+            _ => (),
         }
     }
-    size
+    Ok(size)
 }
 struct Scratch {
     path: PathBuf,
@@ -1100,7 +1126,7 @@ pub(super) fn project_git_inspect(
     .split_whitespace()
     .map(str::to_owned)
     .collect();
-    let size = repository_bytes(&repo.root);
+    let size = repository_bytes(&scope.gitdir)?;
     Payload::object(serde_json::json!({
         "workspace_id": repo.id,
         "path": repo.root.display().to_string(),
@@ -2946,6 +2972,29 @@ mod tests {
     fn canonical_json_sorts_object_keys() {
         let value = serde_json::json!({"b": 1, "a": {"d": 2, "c": 3}});
         assert_eq!(canonical_json(&value), "{\"a\":{\"c\":3,\"d\":2},\"b\":1}");
+    }
+
+    #[test]
+    fn git_metadata_size_ignores_links_and_refuses_incomplete_scan() -> Result<(), Failure> {
+        use std::os::unix::fs::symlink;
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let git = root.join("catalog");
+            fs::create_dir(git.join("objects"))?;
+            fs::write(git.join("objects/object"), b"abc")?;
+            fs::write(git.join("config"), b"de")?;
+            fs::write(root.join("outside"), b"not part of Git metadata")?;
+            symlink(root.join("outside"), git.join("link"))?;
+            symlink(&git, git.join("cycle"))?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let gitdir = fixture.root().closed_subdir(Path::new("catalog"))?;
+            assert_eq!(repository_bytes(&gitdir)?, 5);
+            assert!(scan_repository_bytes(&gitdir, &mut 1, 0).is_err());
+            assert!(scan_repository_bytes(&gitdir, &mut 1, MAX_NESTED_DEPTH + 1).is_err());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
     }
 
     fn private_catalog_fixture() -> PathBuf {
