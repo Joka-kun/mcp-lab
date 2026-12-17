@@ -367,7 +367,7 @@ fn append_frame_payload(frame: &mut Vec<u8>, bytes: &[u8]) -> bool {
             .capacity()
             .saturating_mul(2)
             .max(needed)
-            .min(MAX_LINE_BYTES);
+            .clamp(256, MAX_LINE_BYTES);
         frame.reserve_exact(capacity - frame.len());
     }
     frame.extend_from_slice(bytes);
@@ -565,9 +565,9 @@ fn read_frame(
     started: Instant,
     timeout: Duration,
 ) -> Result<Vec<u8>, BrokerError> {
-    // Most lifecycle receipts fit in this small allocation; the existing
-    // bounded growth path handles larger frames without raising the cap.
-    let mut frame = Vec::with_capacity(256);
+    // Defer allocation until the first received chunk so a larger initial
+    // response does not immediately grow a preallocated small buffer.
+    let mut frame = Vec::new();
     let mut chunk = [0_u8; 8192];
     loop {
         stream
@@ -734,6 +734,19 @@ mod tests {
         ] {
             let receipt = json!({"worker_id": raw});
             assert!(parse_worker_id(receipt.as_object().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn first_response_chunk_reserves_only_required_capacity() {
+        for size in [0, 100, 256, 257, 511, 4095] {
+            let (mut client, mut peer) = UnixStream::pair().unwrap();
+            let mut wire = vec![b'x'; size];
+            wire.push(b'\n');
+            peer.write_all(&wire).unwrap();
+            let frame = read_frame(&mut client, Instant::now(), Duration::from_secs(5)).unwrap();
+            assert_eq!(frame.as_slice(), &wire[..size]);
+            assert_eq!(frame.capacity(), (size + 1).max(256), "payload {size}");
         }
     }
 
