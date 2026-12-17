@@ -353,7 +353,10 @@ fn copy_tree(
 ) -> Result<(), Failure> {
     for entry in rustix::fs::Dir::read_from(source)? {
         let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let name = entry
+            .file_name()
+            .to_str()
+            .map_err(|_| LabError("backup entry name is not valid UTF-8"))?;
         if name == "." || name == ".." {
             continue;
         }
@@ -363,24 +366,24 @@ fn copy_tree(
         if entry.file_type() == FileType::Directory {
             let child = rustix::fs::openat(
                 source,
-                &name,
+                name,
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )?;
             // A restore merges into a live fixture that already holds these dirs.
-            let _ = mkdirat(dest, &name, Mode::from_raw_mode(0o700));
+            let _ = mkdirat(dest, name, Mode::from_raw_mode(0o700));
             let created = rustix::fs::openat(
                 dest,
-                &name,
+                name,
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )?;
             copy_tree(&child, &created, skip)?;
         } else {
-            let mut input = open_regular(source, &name)?;
+            let mut input = open_regular(source, name)?;
             let mut output = File::from(rustix::fs::openat(
                 dest,
-                &name,
+                name,
                 OFlags::WRONLY
                     | OFlags::CREATE
                     | OFlags::NOFOLLOW
@@ -701,6 +704,33 @@ mod bounded_io_tests {
                 .collect();
             assert_eq!(hash_reader(bytes.as_slice()).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn backup_copy_rejects_non_utf8_name_alias() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let path = std::env::temp_dir().join(format!("mcp-lab-backup-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        let src = path.join("src");
+        let dst = path.join("dst");
+        std::fs::create_dir(&src).unwrap();
+        std::fs::create_dir(&dst).unwrap();
+        // Lossy conversion would open the valid name instead of the invalid one.
+        std::fs::write(src.join("payload\u{fffd}"), b"valid").unwrap();
+        std::fs::write(src.join(OsStr::from_bytes(b"payload\xff")), b"invalid").unwrap();
+        let src_fd =
+            rustix::fs::open(&src, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
+        let dst_fd =
+            rustix::fs::open(&dst, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
+        let result = copy_tree(&src_fd, &dst_fd, "");
+        drop(src_fd);
+        drop(dst_fd);
+        std::fs::remove_dir_all(&path).unwrap();
+        assert!(
+            result.is_err(),
+            "non-UTF-8 name must not alias a valid entry"
+        );
     }
 
     #[test]
