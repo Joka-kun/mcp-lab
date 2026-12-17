@@ -794,6 +794,11 @@ impl Formatter for PythonJson {
         writer: &mut W,
         text: &str,
     ) -> io::Result<()> {
+        // Most JSON fragments are ASCII paths, keys or digests. Send those
+        // in one write rather than invoking the digest per UTF-16 code unit.
+        if text.is_ascii() && !text.as_bytes().contains(&0x7f) {
+            return writer.write_all(text.as_bytes());
+        }
         for code in text.encode_utf16() {
             if code < 0x7f {
                 writer.write_all(&[code as u8])?;
@@ -808,9 +813,29 @@ impl Formatter for PythonJson {
 fn signature(plan: &Plan<'_>, root: &Stat) -> Result<String, Failure> {
     let mut value = serde_json::to_value((plan, plan.name, root.st_dev, root.st_ino))?;
     value.sort_all_objects();
-    let mut serialized = Vec::new();
-    value.serialize(&mut Serializer::with_formatter(&mut serialized, PythonJson))?;
-    Ok(lower_hex(&Sha256::digest(serialized)))
+    Ok(lower_hex(&canonical_digest(&value)?))
+}
+
+struct DigestWriter<'a>(&'a mut Sha256);
+
+impl Write for DigestWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn canonical_digest(value: &serde_json::Value) -> Result<[u8; 32], Failure> {
+    let mut digest = Sha256::new();
+    value.serialize(&mut Serializer::with_formatter(
+        DigestWriter(&mut digest),
+        PythonJson,
+    ))?;
+    Ok(digest.finalize().into())
 }
 
 pub(super) fn validate_workspace_id(workspace_id: &str) -> Result<(), PreviewError> {
@@ -945,6 +970,25 @@ mod tests {
             String::from_utf8(bytes)?,
             r#"[{"a": "tab\t\\\"", "z": "\u0401 \ud83c\udf3f\u007f"}, true, 7]"#
         );
+        Ok(())
+    }
+
+    #[test]
+    fn streaming_migration_digest_matches_buffered_python_json() -> Result<(), Failure> {
+        for mut value in [
+            serde_json::json!(null),
+            serde_json::json!(["plain/ascii/path", "DEL\u{7f}", "Ё 🌿", "tab\t\\\""]),
+            serde_json::json!({"z": [true, false, 7, -1], "a": "x".repeat(8193)}),
+            serde_json::json!({"unicode": "🌿".repeat(2048), "nested": {"b": 1, "a": 2}}),
+        ] {
+            value.sort_all_objects();
+            let mut reference = Vec::new();
+            value.serialize(&mut Serializer::with_formatter(&mut reference, PythonJson))?;
+            assert_eq!(
+                canonical_digest(&value)?.as_slice(),
+                Sha256::digest(&reference).as_slice()
+            );
+        }
         Ok(())
     }
 
