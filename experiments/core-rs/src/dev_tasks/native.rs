@@ -75,9 +75,7 @@ impl<'a> Client<'a> {
         // Hold the global cache lock only while obtaining an independent
         // read-only descriptor. Never serialize the sandboxed bd processes.
         let bin = {
-            let mut state = CACHE
-                .lock()
-                .map_err(|_| "Beads binary cache unavailable")?;
+            let mut state = CACHE.lock().map_err(|_| "Beads binary cache unavailable")?;
             BD.executable(self.root, &mut state)?
         };
         let fd = self.store.fd();
