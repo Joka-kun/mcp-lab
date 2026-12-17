@@ -255,6 +255,16 @@ fn read_manifest(bundle: &Directory) -> Result<(Map<String, Value>, &'static str
     parse_backup_manifest(&raw)
 }
 
+fn read_verified_manifest(
+    bundle: &Directory,
+) -> Result<(Map<String, Value>, &'static str), Failure> {
+    crate::fixture::require_owner_only(&rustix::fs::fstat(bundle.fd())?)?;
+    let raw = bundle
+        .optional_private_file(MANIFEST, MAX_MANIFEST)?
+        .ok_or(LabError("backup manifest is missing"))?;
+    parse_backup_manifest(&raw)
+}
+
 fn parse_backup_manifest(raw: &[u8]) -> Result<(Map<String, Value>, &'static str), Failure> {
     let Value::Object(manifest) = crate::parse_unique_json(raw)? else {
         return Err(LabError("unsupported backup manifest schema version").into());
@@ -543,7 +553,7 @@ fn verified_content(
 
 fn verify_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Map<String, Value>, Failure> {
     let bundle = resolve_backup(fixture, reference)?;
-    let (manifest, database) = read_manifest(&bundle)?;
+    let (manifest, database) = read_verified_manifest(&bundle)?;
     verified_content(&bundle, &manifest, database)?;
     Ok(manifest)
 }
@@ -614,7 +624,7 @@ fn populate_backup(fixture: &Fixture<'_>, dest: &OwnedFd) -> Result<(), Failure>
 
 fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, Failure> {
     let bundle = resolve_backup(fixture, reference)?;
-    let (manifest, database) = read_manifest(&bundle)?;
+    let (manifest, database) = read_verified_manifest(&bundle)?;
     if manifest.get("state_dir") != Some(&json!(STATE_DIR_STAMP)) {
         return Err(LabError("restore requires the original absolute MCP Lab state path").into());
     }
@@ -1295,6 +1305,50 @@ mod backup_tests {
         assert_eq!(std::fs::read(&outside)?, b"keep");
         assert!(std::fs::symlink_metadata(root.join(MANIFEST))?.is_symlink());
         assert_eq!(std::fs::read_dir(&root)?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn backup_verification_requires_private_manifest_and_bundle() -> Result<(), Failure> {
+        use std::os::unix::fs::DirBuilderExt;
+
+        let root = std::env::temp_dir().join(format!("mcp-lab-backup-reader-{}", Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let db_path = root.join(STATE_DATABASE);
+        let db = rusqlite::Connection::open(&db_path)?;
+        db.pragma_update(None, "user_version", SCHEMA)?;
+        db.execute_batch("CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES (1);")?;
+        drop(db);
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
+
+        let fixture = Fixture::open(&root, false)?;
+        let backup = create_backup(&fixture)?;
+        let bundle = root.join(BACKUP_DIR).join(&backup.id);
+        let receipt = bundle.join(MANIFEST);
+        verify_backup(&fixture, &backup.id)?;
+        let db = rusqlite::Connection::open(&db_path)?;
+        db.execute_batch("UPDATE sample SET value=2;")?;
+        drop(db);
+        let live = std::fs::read(&db_path)?;
+        for (path, unsafe_mode, private_mode) in [(&receipt, 0o644, 0o600), (&bundle, 0o755, 0o700)]
+        {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(unsafe_mode))?;
+            assert!(verify_backup(&fixture, &backup.id).is_err());
+            assert!(verify_backup(&fixture, bundle.to_str().unwrap()).is_err());
+            assert!(restore_backup(&fixture, &backup.id).is_err());
+            assert_eq!(std::fs::read(&db_path)?, live);
+            assert_eq!(list_backups(&fixture)?[0]["id"], backup.id);
+            assert_eq!(std::fs::metadata(path)?.mode() & 0o777, unsafe_mode);
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(private_mode))?;
+            verify_backup(&fixture, &backup.id)?;
+        }
         Ok(())
     }
 
