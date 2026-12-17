@@ -410,6 +410,23 @@ pub(super) struct ProjectInfo {
     remote: Option<String>,
 }
 
+// Keep the MCP wire field order above; only the operator CLI uses sorted keys.
+#[derive(Serialize)]
+#[serde(remote = "ProjectInfo")]
+struct OrderedProject {
+    id: String,
+    mode: &'static str,
+    name: String,
+    path: Option<String>,
+    remote: Option<String>,
+    repository: Option<String>,
+    workspace_id: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(transparent)]
+pub(super) struct OperatorProject(#[serde(with = "OrderedProject")] pub(super) ProjectInfo);
+
 const PROJECT_SELECT: &str =
     "SELECT p.id, p.name, p.workspace_id, w.root_path, p.repository, p.remote
      FROM projects AS p LEFT JOIN workspaces AS w ON w.id = p.workspace_id";

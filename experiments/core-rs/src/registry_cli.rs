@@ -26,27 +26,31 @@ enum Read<'a> {
 enum Output {
     // Workspace fields are declared in the operator JSON key order.
     Workspaces(Vec<inventory::Workspace>),
+    Projects(Vec<inventory::OperatorProject>),
+    Project(inventory::OperatorProject),
     Json(Value),
 }
 
 impl Read<'_> {
     fn query(&self, db: &Connection) -> Result<Option<Output>, Failure> {
-        let value = match self {
-            Self::Workspaces => {
-                return Ok(Some(Output::Workspaces(inventory::operator_workspaces(
-                    db,
-                )?)));
-            }
-            Self::Projects => serde_json::to_value(inventory::projects(db)?)?,
+        let output = match self {
+            Self::Workspaces => Output::Workspaces(inventory::operator_workspaces(db)?),
+            Self::Projects => Output::Projects(
+                inventory::projects(db)?
+                    .into_iter()
+                    .map(inventory::OperatorProject)
+                    .collect(),
+            ),
             Self::Project(id) => {
-                let Some(project) = inventory::project_by_id(db, id)? else {
-                    return Ok(None);
-                };
-                serde_json::to_value(project)?
+                return Ok(inventory::project_by_id(db, id)?
+                    .map(inventory::OperatorProject)
+                    .map(Output::Project));
             }
-            Self::Recent(limit) => Value::Array(queue_ledger::recent_runs(db, *limit)?),
+            Self::Recent(limit) => {
+                Output::Json(Value::Array(queue_ledger::recent_runs(db, *limit)?))
+            }
         };
-        Ok(Some(Output::Json(value)))
+        Ok(Some(output))
     }
 }
 

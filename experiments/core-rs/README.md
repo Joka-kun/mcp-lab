@@ -57,10 +57,11 @@ core=experiments/core-rs/target/release/mcp-lab-core-spike
 Дифференциальная проверка: `.venv/bin/python experiments/core-rs/check_registry_cli.py -v`.
 Она использует одноразовый реестр в `/dev/shm`, не действующее состояние.
 
-Парный замер `workspace list` для двух release-бинарников:
+Парный замер `workspace list` или `project list` для двух release-бинарников:
 
 ```sh
 .venv/bin/python experiments/core-rs/bench_registry_cli.py /path/to/baseline /path/to/candidate
+.venv/bin/python experiments/core-rs/bench_registry_cli.py /path/to/baseline /path/to/candidate --inventory project
 ```
 
 Скрипт чередует процессы с одинаковыми данными и проверяет точное

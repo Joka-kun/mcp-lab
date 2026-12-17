@@ -51,6 +51,19 @@ def populate_workspaces(db, count):
         conn.commit()
 
 
+def populate_projects(db, count):
+    populate_workspaces(db, count)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executemany(
+            "INSERT INTO projects(id, name, workspace_id, repository, remote) VALUES (?, ?, ?, ?, ?)",
+            ((f"project-{i:04d}", f'Проект "{i // 2:04d}"',
+              f"00000000-0000-4000-8000-{i:012x}" if i % 3 != 1 else None,
+              f"example/project-{i:04d}" if i % 3 else None,
+              "upstream" if i % 3 == 2 else None) for i in range(count)),
+        )
+        conn.commit()
+
+
 class RegistryCLI(unittest.TestCase):
     def compare(self, env, *args, code=0):
         oracle = invoke(env, *args, python=True)
@@ -92,6 +105,24 @@ class RegistryCLI(unittest.TestCase):
             populate_workspaces(db, 1001)
             before = fingerprint(db)
             self.refused(env, "workspace", "list")
+            self.assertEqual(fingerprint(db), before)
+
+    def test_large_project_output_preserves_exact_bytes_and_row_limit(self):
+        with registry(False) as (env, db):
+            populate_projects(db, 1000)
+            before = fingerprint(db)
+            rows = self.compare(env, "project", "list")
+            self.assertEqual(len(rows), 1000)
+            self.assertEqual([row["id"] for row in rows[:3]], ["project-0000", "project-0001", "project-0002"])
+            for i, mode in enumerate(("local", "github", "hybrid")):
+                self.assertEqual(rows[i]["mode"], mode)
+                self.assertEqual(self.compare(env, "project", "show", rows[i]["id"]), rows[i])
+            self.assertEqual(fingerprint(db), before)
+
+        with registry(False) as (env, db):
+            populate_projects(db, 1001)
+            before = fingerprint(db)
+            self.refused(env, "project", "list")
             self.assertEqual(fingerprint(db), before)
 
     def test_observer_and_cli_see_only_committed_generations(self):
