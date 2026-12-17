@@ -1,17 +1,17 @@
 //! Evidence for one fixture run. Never start, resume, claim or renew a workflow.
 use std::{
     io::{Read, Seek, SeekFrom},
-    os::unix::fs::MetadataExt,
     sync::LazyLock,
 };
 
 use regex_lite::Regex;
+use rustix::fs::{FileType, Stat, fstat};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     Failure, Payload,
-    fixture::{Directory, Fixture},
+    fixture::{Directory, Fixture, same_file_version},
     workflow_runs::{self, Run, RunError},
 };
 
@@ -217,22 +217,34 @@ fn normalized_excerpt(text: &str) -> String {
 
 fn read_log(directory: &Directory, name: &str, tail: bool) -> Option<String> {
     let mut file = directory.open_file(name, u64::MAX).ok()?;
-    let info = file.metadata().ok()?;
-    if info.uid() != rustix::process::getuid().as_raw() {
+    let info = fstat(&file).ok()?;
+    if info.st_uid != rustix::process::getuid().as_raw()
+        || FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_nlink != 1
+    {
         return None;
     }
-    let limit = if tail { TAIL } else { EXCERPT * 4 };
-    if tail {
-        file.seek(SeekFrom::Start(info.len().saturating_sub(limit as u64)))
-            .ok()?;
-    }
-    let mut bytes = Vec::new();
-    file.take(limit as u64).read_to_end(&mut bytes).ok()?;
+    let bytes = read_log_bytes(&mut file, &info, tail)?;
     Some(if tail {
         crate::decode_lossy_owned(bytes)
     } else {
         normalized_excerpt(&String::from_utf8_lossy(&bytes))
     })
+}
+
+fn read_log_bytes(file: &mut std::fs::File, info: &Stat, tail: bool) -> Option<Vec<u8>> {
+    let limit = if tail { TAIL } else { EXCERPT * 4 };
+    let size = u64::try_from(info.st_size).ok()?;
+    let count = size.min(limit as u64) as usize;
+    if tail {
+        file.seek(SeekFrom::Start(size - count as u64)).ok()?;
+    }
+    // Allocate only the selected window, never the whole log or a growing Vec.
+    let mut bytes = vec![0; count];
+    file.read_exact(&mut bytes).ok()?;
+    // The selected log window must refer to the same validated file version.
+    // On a concurrent write, omit the evidence rather than parse a mixed log.
+    same_file_version(info, &fstat(&*file).ok()?).then_some(bytes)
 }
 
 fn check_excerpt(
@@ -432,6 +444,79 @@ mod tests {
             &json!({"custom": "ordinary"}),
             &[Some("known-token")]
         ));
+    }
+
+    #[test]
+    fn log_capture_rejects_changed_evidence() -> Result<(), Failure> {
+        use std::{
+            fs::{File, OpenOptions},
+            io::Write,
+            os::unix::fs::PermissionsExt,
+        };
+        let root = std::env::temp_dir().join(format!("mcp-lab-log-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let path = root.join("check.stderr.txt");
+        std::fs::write(&path, b"original")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        let mut file = File::open(&path)?;
+        let info = fstat(&file)?;
+        assert_eq!(
+            read_log_bytes(&mut file, &info, false).unwrap(),
+            b"original"
+        );
+        let mut file = File::open(&path)?;
+        assert_eq!(read_log_bytes(&mut file, &info, true).unwrap(), b"original");
+        let large = [vec![b'a'; TAIL], vec![b'b'; TAIL]].concat();
+        std::fs::write(&path, &large)?;
+        let mut file = File::open(&path)?;
+        let info = fstat(&file)?;
+        let prefix = read_log_bytes(&mut file, &info, false).unwrap();
+        assert_eq!(prefix, vec![b'a'; EXCERPT * 4]);
+        assert_eq!(prefix.capacity(), EXCERPT * 4);
+        let mut file = File::open(&path)?;
+        let tail = read_log_bytes(&mut file, &info, true).unwrap();
+        assert_eq!(tail, vec![b'b'; TAIL]);
+        assert_eq!(tail.capacity(), TAIL);
+        std::fs::write(&path, b"")?;
+        let mut file = File::open(&path)?;
+        assert!(
+            read_log_bytes(&mut file, &fstat(File::open(&path)?)?, true)
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::write(&path, b"original")?;
+        let mut file = File::open(&path)?;
+        let info = fstat(&file)?;
+        OpenOptions::new()
+            .append(true)
+            .open(&path)?
+            .write_all(b"changed")?;
+        assert!(
+            read_log_bytes(&mut file, &info, true).is_none(),
+            "accepted changed log"
+        );
+        let mut file = File::open(&path)?;
+        let info = fstat(&file)?;
+        OpenOptions::new().write(true).open(&path)?.set_len(1)?;
+        assert!(
+            read_log_bytes(&mut file, &info, false).is_none(),
+            "accepted truncated log"
+        );
+        let mut file = File::open(&path)?;
+        let info = fstat(&file)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        assert!(
+            read_log_bytes(&mut file, &info, false).is_none(),
+            "accepted changed mode"
+        );
+        Ok(())
     }
 
     #[test]
