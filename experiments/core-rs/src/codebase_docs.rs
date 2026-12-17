@@ -648,13 +648,16 @@ fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {
     if status.returncode != 0 {
         return Err(fail("Git working tree failed"));
     }
-    let clean = status.stdout.trim().is_empty();
-    let status_sha = crate::lower_hex(&Sha256::digest(status.stdout.as_bytes()));
+    // Python's process adapter strips stdout before hashing or previewing it.
+    let status = status
+        .stdout
+        .trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c));
+    let status_sha = crate::lower_hex(&Sha256::digest(status.as_bytes()));
     Ok(json!({
         "head_sha": head,
-        "clean": clean,
+        "clean": status.is_empty(),
         "status_sha256": status_sha,
-        "status_preview": status.stdout.chars().take(2000).collect::<String>(),
+        "status_preview": status.chars().take(2000).collect::<String>(),
     }))
 }
 
@@ -1728,6 +1731,60 @@ pub(super) fn codebase_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_snapshot_matches_trimmed_porcelain() -> Result<(), Failure> {
+        let root =
+            std::env::temp_dir().join(format!("mcp-lab-cbm-status-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let root = root.canonicalize()?;
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join("tracked"), b"before")?;
+        git(&["add", "tracked"]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "initial",
+        ]);
+        assert_eq!(git_snapshot(&root)?["clean"], true);
+        std::fs::write(root.join("tracked"), b"after")?;
+        std::fs::write(root.join("untracked"), b"new")?;
+        let raw = git(&["status", "--porcelain=v1", "--untracked-files=normal"]);
+        assert_eq!(raw, " M tracked\n?? untracked\n");
+        let expected = "M tracked\n?? untracked";
+        let snapshot = git_snapshot(&root)?;
+        assert_eq!(snapshot["clean"], false);
+        assert_eq!(snapshot["status_preview"], expected);
+        assert_eq!(
+            snapshot["status_sha256"],
+            crate::lower_hex(&Sha256::digest(expected.as_bytes()))
+        );
+        Ok(())
+    }
 
     #[test]
     fn git_snapshot_rejects_failed_status() {
