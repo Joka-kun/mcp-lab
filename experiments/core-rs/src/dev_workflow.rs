@@ -422,6 +422,68 @@ mod tests {
     }
 
     #[test]
+    fn unverified_run_cannot_be_reviewed_or_published() -> Result<(), Failure> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let root = std::path::Path::new("/tmp")
+            .join(format!("mcp-lab-unverified-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let path = root.join(crate::fixture::WRITABLE_DATABASE);
+        let db = rusqlite::Connection::open(&path)?;
+        db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
+        db.execute_batch(
+            "CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, attempt_id TEXT, payload TEXT NOT NULL);
+             CREATE TABLE workflow_events (run_id TEXT, status TEXT, attempt_id TEXT);",
+        )?;
+        let id = "a".repeat(32);
+        let attempt = "b".repeat(32);
+        let payload = serde_json::json!({
+            "id": id, "status": "awaiting_candidate",
+            "attempts": [{"id": attempt, "revision": 0}],
+        })
+        .to_string();
+        db.execute(
+            "INSERT INTO workflow_runs VALUES (?1, 'awaiting_candidate', ?2, ?3)",
+            rusqlite::params![id, attempt, payload],
+        )?;
+        drop(db);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        let fixture = Fixture::open_disposable(&root, true)?;
+        let args = serde_json::json!({
+            "run_id": id, "attempt_id": attempt, "confirmed": true,
+        });
+        let args = args.as_object().unwrap();
+        assert!(
+            dev_review(&fixture, args).is_err(),
+            "review accepted an unverified run"
+        );
+        assert!(
+            dev_publish_local(&fixture, args).is_err(),
+            "publication accepted an unverified run"
+        );
+        assert!(
+            dev_complete(&fixture, args).is_err(),
+            "completion accepted an unverified run"
+        );
+        let db = fixture.database()?;
+        let stored: String = db.query_row(
+            "SELECT payload FROM workflow_runs WHERE id=?1",
+            [&id],
+            |r| r.get(0),
+        )?;
+        assert_eq!(stored, payload);
+        let events: i64 = db.query_row("SELECT COUNT(*) FROM workflow_events", [], |r| r.get(0))?;
+        assert_eq!(events, 0);
+        Ok(())
+    }
+
+    #[test]
     fn integration_selection_matches_python_bounds_and_uniqueness() -> Result<(), Failure> {
         for args in [
             serde_json::json!({}),
