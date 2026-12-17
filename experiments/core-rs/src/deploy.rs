@@ -1,39 +1,37 @@
-//! Standalone Compose deployment lifecycle (port of `src/mcp_lab/deploy.py`).
-//!
-//! One Compose project (``compose.yaml`` plus the optional
-//! ``deploy/compose.minipc.yaml`` override) runs the whole product: the ``mcp``
-//! Core service and the ``broker`` sidecar from the same immutable image. Every
-//! host interaction here is a fixed-argv ``docker compose`` invocation supervised
-//! by the shared bounded process runner; no shell command strings are accepted.
-//!
-//! The state root is bind-mounted at an identical absolute path in Core, Broker
-//! and every Worker bind source the Broker issues, because the Docker daemon
-//! resolves those sources on the host. ``install`` creates it, stamps the image
-//! build identity and writes the detected host values into ``.env``.
+//! Existing internal Compose update adapter and mock-only deployment contracts.
+//! Other lifecycle operations have no production caller; keep only the parts
+//! exercised by the existing tests. This module does not register CLI commands.
 use std::{
-    collections::HashMap,
     env,
     io::{self, Write},
     path::{Path, PathBuf},
     process::Command,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use rustix::fs::{Mode, chmod, chown, stat};
-use rustix::process::{Gid, Uid, getuid};
+#[cfg(test)]
+use std::{collections::HashMap, thread, time::Instant};
+
+#[cfg(test)]
+use rustix::{
+    fs::{Mode, chmod, chown, stat},
+    process::{Gid, Uid},
+};
 
 use crate::native_process::{self, Output};
 
-pub const DEFAULT_IMAGE: &str = "mcp-lab:local";
+#[cfg(test)]
 pub const DEFAULT_STATE_ROOT: &str = "/var/lib/mcp-lab/.state";
+#[cfg(test)]
 pub const CONTAINER_UID: u32 = 65532;
+#[cfg(test)]
 pub const CONTAINER_GID: u32 = 65532;
 pub const BUILD_TIMEOUT: Duration = Duration::from_secs(3600);
+#[cfg(test)]
 pub const READY_TIMEOUT: Duration = Duration::from_secs(240);
+#[cfg(test)]
 pub const READY_POLL: Duration = Duration::from_secs(3);
 pub const OUTPUT_LIMIT: usize = 1 << 20;
-const STATE_ENV: &str = "MCP_LAB_STATE_DIR";
 
 /// A deployment step failed; the message is operator-actionable.
 #[derive(Debug)]
@@ -58,6 +56,7 @@ pub trait Runner {
         check: bool,
     ) -> Result<Output, DeployError>;
 
+    #[cfg(test)]
     fn compose(
         &self,
         root: &Path,
@@ -108,6 +107,7 @@ impl Runner for RealRunner {
 }
 
 /// Fixed-argv ``docker compose --project-directory <root> <args...>``.
+#[cfg(test)]
 pub fn compose_argv(root: &Path, args: &[&str]) -> Vec<String> {
     let mut argv = vec![
         "docker".to_string(),
@@ -140,15 +140,6 @@ pub fn update_argv(
     argv
 }
 
-/// Fixed-argv ``docker compose logs`` invocation (no follow).
-pub fn logs_argv(root: &Path, service: Option<&str>, tail: i64) -> Vec<String> {
-    let mut argv = compose_argv(root, &["logs", "--tail", &tail.to_string()]);
-    if let Some(service) = service {
-        argv.push(service.to_string());
-    }
-    argv
-}
-
 fn which(name: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH")?;
     env::split_paths(&path)
@@ -156,6 +147,7 @@ fn which(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+#[cfg(test)]
 pub fn read_env(root: &Path) -> HashMap<String, String> {
     let env_file = root.join(".env");
     let mut values = HashMap::new();
@@ -182,6 +174,7 @@ pub fn read_env(root: &Path) -> HashMap<String, String> {
 }
 
 /// Create .env from the template and upsert the detected host values.
+#[cfg(test)]
 pub fn write_env_values(root: &Path, updates: &HashMap<String, String>) -> Result<(), DeployError> {
     let env_file = root.join(".env");
     let example = root.join(".env.example");
@@ -239,6 +232,7 @@ pub fn write_env_values(root: &Path, updates: &HashMap<String, String>) -> Resul
 }
 
 /// Return (socket path, socket group GID) for the host Docker daemon.
+#[cfg(test)]
 pub fn detect_docker_identity(runner: &dyn Runner) -> (String, String) {
     let mut socket_path = env::var("DOCKER_HOST").unwrap_or_default();
     if let Some(rest) = socket_path.strip_prefix("unix://") {
@@ -267,6 +261,7 @@ pub fn detect_docker_identity(runner: &dyn Runner) -> (String, String) {
     (socket_path, gid)
 }
 
+#[cfg(test)]
 pub fn git_sha(runner: &dyn Runner, root: &Path) -> String {
     let argv = vec!["git".to_string(), "rev-parse".into(), "HEAD".into()];
     match runner.run(root, &argv, Duration::from_secs(30), false) {
@@ -276,6 +271,7 @@ pub fn git_sha(runner: &dyn Runner, root: &Path) -> String {
 }
 
 /// True when sudo can run without a password or terminal.
+#[cfg(test)]
 fn sudo_usable(runner: &dyn Runner, root: &Path, sudo: &Path) -> bool {
     let argv = vec![
         sudo.to_string_lossy().into_owned(),
@@ -286,6 +282,7 @@ fn sudo_usable(runner: &dyn Runner, root: &Path, sudo: &Path) -> bool {
 }
 
 /// Create the host state root; return (path, the GID the Broker joins).
+#[cfg(test)]
 pub fn ensure_state_root(
     runner: &dyn Runner,
     root: &Path,
@@ -424,6 +421,7 @@ pub fn require_docker(runner: &dyn Runner, root: &Path) -> Result<(), DeployErro
     Ok(())
 }
 
+#[cfg(test)]
 pub fn check_platform() {
     let system = env::consts::OS;
     let machine = env::consts::ARCH.to_lowercase();
@@ -437,6 +435,7 @@ pub fn check_platform() {
     }
 }
 
+#[cfg(test)]
 fn build(runner: &dyn Runner, root: &Path) -> Result<(), DeployError> {
     println!(
         "mcp-lab: building the pinned image (components are checksum-verified during build)..."
@@ -445,11 +444,13 @@ fn build(runner: &dyn Runner, root: &Path) -> Result<(), DeployError> {
     Ok(())
 }
 
+#[cfg(test)]
 fn up(runner: &dyn Runner, root: &Path) -> Result<(), DeployError> {
     runner.compose(root, &["up", "-d"], Duration::from_secs(300), true)?;
     Ok(())
 }
 
+#[cfg(test)]
 fn container_id(runner: &dyn Runner, root: &Path, service: &str) -> String {
     match runner.compose(root, &["ps", "-q", service], Duration::from_secs(60), false) {
         Ok(output) => {
@@ -460,6 +461,7 @@ fn container_id(runner: &dyn Runner, root: &Path, service: &str) -> String {
     }
 }
 
+#[cfg(test)]
 pub fn wait_ready(runner: &dyn Runner, root: &Path, timeout: Duration) -> Result<(), DeployError> {
     let deadline = Instant::now() + timeout;
     let mut last = String::new();
@@ -541,6 +543,7 @@ pub fn wait_ready(runner: &dyn Runner, root: &Path, timeout: Duration) -> Result
     }
 }
 
+#[cfg(test)]
 fn smoke(runner: &dyn Runner, root: &Path) -> Result<Vec<String>, DeployError> {
     let result = runner.compose(
         root,
@@ -563,6 +566,7 @@ fn smoke(runner: &dyn Runner, root: &Path) -> Result<Vec<String>, DeployError> {
         .collect())
 }
 
+#[cfg(test)]
 #[derive(serde::Serialize)]
 pub struct InstallReport {
     pub status: &'static str,
@@ -574,6 +578,7 @@ pub struct InstallReport {
 }
 
 /// Full idempotent installation: checks, .env, state root, build, up, smoke.
+#[cfg(test)]
 pub fn install(
     runner: &dyn Runner,
     root: &Path,
@@ -604,66 +609,17 @@ pub fn install(
     })
 }
 
+#[cfg(test)]
 pub fn start(runner: &dyn Runner, root: &Path) -> Result<(), DeployError> {
     require_docker(runner, root)?;
     up(runner, root)?;
     wait_ready(runner, root, Duration::from_secs(120))
 }
 
+#[cfg(test)]
 pub fn stop(runner: &dyn Runner, root: &Path) -> Result<(), DeployError> {
     require_docker(runner, root)?;
     runner.compose(root, &["stop"], Duration::from_secs(120), true)?;
-    Ok(())
-}
-
-pub fn restart(runner: &dyn Runner, root: &Path) -> Result<(), DeployError> {
-    require_docker(runner, root)?;
-    runner.compose(root, &["restart"], Duration::from_secs(300), true)?;
-    wait_ready(runner, root, Duration::from_secs(120))
-}
-
-pub fn logs(
-    runner: &dyn Runner,
-    root: &Path,
-    service: Option<&str>,
-    tail: i64,
-    follow: bool,
-) -> Result<(), DeployError> {
-    require_docker(runner, root)?;
-    let argv = logs_argv(root, service, tail);
-    if follow {
-        // follow streams until interrupted; the bounded runner collects output
-        // instead of streaming, so this one interactive path keeps a raw spawn.
-        let mut command = Command::new(&argv[0]);
-        command.args(&argv[1..]).current_dir(root);
-        let status = command
-            .status()
-            .map_err(|e| DeployError(format!("`docker compose logs` failed to start: {e}")))?;
-        if !status.success() {
-            return Err(DeployError(format!(
-                "`docker compose logs` failed ({})",
-                status.code().unwrap_or(-1)
-            )));
-        }
-        return Ok(());
-    }
-    let completed = runner.run(root, &argv, Duration::from_secs(120), false)?;
-    let mut stdout = io::stdout().lock();
-    stdout
-        .write_all(completed.stdout.as_bytes())
-        .map_err(|e| DeployError(format!("could not write logs output: {e}")))?;
-    if !completed.stderr.is_empty() {
-        io::stderr()
-            .lock()
-            .write_all(completed.stderr.as_bytes())
-            .map_err(|e| DeployError(format!("could not write logs stderr: {e}")))?;
-    }
-    if completed.returncode != 0 {
-        return Err(DeployError(format!(
-            "`docker compose logs` failed ({})",
-            completed.returncode
-        )));
-    }
     Ok(())
 }
 
@@ -701,6 +657,7 @@ pub fn update(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn uninstall(
     runner: &dyn Runner,
     root: &Path,
@@ -748,53 +705,7 @@ pub fn uninstall(
     Ok(())
 }
 
-/// The deployment state root recorded in the checkout .env.
-pub fn state_root_from_env(root: &Path) -> PathBuf {
-    PathBuf::from(
-        read_env(root)
-            .get("MCP_LAB_STATE_ROOT")
-            .cloned()
-            .unwrap_or_else(|| DEFAULT_STATE_ROOT.to_string()),
-    )
-}
-
-/// The state directory this invocation operates on.
-pub fn invocation_state_root(root: &Path) -> Result<PathBuf, DeployError> {
-    if let Ok(runtime) = env::var(STATE_ENV)
-        && !runtime.is_empty()
-    {
-        let path = PathBuf::from(shellexpand(&runtime));
-        if !path.is_absolute() {
-            return Err(DeployError(format!("{STATE_ENV} must be an absolute path")));
-        }
-        return Ok(path);
-    }
-    Ok(state_root_from_env(root))
-}
-
-fn shellexpand(value: &str) -> String {
-    if let Some(rest) = value.strip_prefix("~/")
-        && let Ok(home) = env::var("HOME")
-    {
-        return format!("{home}/{rest}");
-    }
-    value.to_string()
-}
-
-/// True when the state directory is owned by the container identity.
-pub fn container_owned_state(root: &Path, state_dir: Option<&Path>) -> bool {
-    let state_root = state_dir
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state_root_from_env(root));
-    if !state_root.exists() {
-        return false;
-    }
-    match stat(&state_root) {
-        Ok(info) => info.st_uid != getuid().as_raw(),
-        Err(_) => false,
-    }
-}
-
+#[cfg(test)]
 pub fn service_running(runner: &dyn Runner, root: &Path, service: &str) -> bool {
     let container = container_id(runner, root, service);
     if container.is_empty() {
@@ -814,6 +725,7 @@ pub fn service_running(runner: &dyn Runner, root: &Path, service: &str) -> bool 
 }
 
 /// Run ``mcp-lab <arguments>`` inside the Core container as its owner.
+#[cfg(test)]
 pub fn delegate_state_command(
     runner: &dyn Runner,
     root: &Path,
@@ -832,45 +744,7 @@ pub fn delegate_state_command(
     }
 }
 
-pub fn stop_service(runner: &dyn Runner, root: &Path, service: &str) -> Result<(), DeployError> {
-    runner.compose(root, &["stop", service], Duration::from_secs(120), true)?;
-    Ok(())
-}
-
-pub fn start_service(
-    runner: &dyn Runner,
-    root: &Path,
-    service: &str,
-    timeout: Duration,
-) -> Result<(), DeployError> {
-    runner.compose(root, &["up", "-d", service], Duration::from_secs(300), true)?;
-    wait_ready(runner, root, timeout)
-}
-
-// ---------------------------------------------------------------------------
-// Public entry points (real runner) and CLI
-// ---------------------------------------------------------------------------
-
-pub fn install_default(root: &Path, skip_build: bool) -> Result<InstallReport, DeployError> {
-    install(&RealRunner, root, skip_build)
-}
-pub fn start_default(root: &Path) -> Result<(), DeployError> {
-    start(&RealRunner, root)
-}
-pub fn stop_default(root: &Path) -> Result<(), DeployError> {
-    stop(&RealRunner, root)
-}
-pub fn restart_default(root: &Path) -> Result<(), DeployError> {
-    restart(&RealRunner, root)
-}
-pub fn logs_default(
-    root: &Path,
-    service: Option<&str>,
-    tail: i64,
-    follow: bool,
-) -> Result<(), DeployError> {
-    logs(&RealRunner, root, service, tail, follow)
-}
+/// Preserve the existing update adapter used by the internal CLI dispatch.
 pub fn update_default(
     root: &Path,
     include_broker: bool,
@@ -878,107 +752,6 @@ pub fn update_default(
 ) -> Result<(), DeployError> {
     update(&RealRunner, root, include_broker, expected_head)
 }
-pub fn uninstall_default(root: &Path, purge: bool, confirmed: bool) -> Result<(), DeployError> {
-    uninstall(&RealRunner, root, purge, confirmed)
-}
-pub fn delegate_state_command_default(
-    root: &Path,
-    arguments: &[String],
-    timeout: Duration,
-    service: &str,
-) -> Result<Output, DeployError> {
-    delegate_state_command(&RealRunner, root, arguments, timeout, service)
-}
-
-const USAGE: &str = "usage: mcp-lab deploy {install [--skip-build] | start | stop | restart | \
-update [--include-broker] [--expected-head SHA] | logs [--service S] [--tail N] [-f|--follow] | \
-uninstall [--purge] [--confirm]}";
-
-fn parse_tail(value: &str) -> Result<i64, &'static str> {
-    value
-        .parse::<i64>()
-        .map_err(|_| "--tail must be an integer")
-}
-
-pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> i32 {
-    let raw = args.collect::<Vec<_>>();
-    let Some(argv) = raw.iter().map(|a| a.to_str()).collect::<Option<Vec<_>>>() else {
-        eprintln!("{USAGE}");
-        return 2;
-    };
-    let Some(operation) = argv.first() else {
-        eprintln!("{USAGE}");
-        return 2;
-    };
-    let rest = &argv[1..];
-    let root = match env::var_os("MCP_LAB_SPIKE_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => match env::current_dir() {
-            Ok(cwd) => cwd,
-            Err(_) => {
-                eprintln!("mcp-lab: cannot determine deployment root");
-                return 1;
-            }
-        },
-    };
-    let result = match *operation {
-        "install" => {
-            let skip_build = rest.contains(&"--skip-build");
-            install_default(&root, skip_build).map(|report| {
-                serde_json::to_writer_pretty(io::stdout().lock(), &report).unwrap();
-                println!();
-            })
-        }
-        "start" => start_default(&root),
-        "stop" => stop_default(&root),
-        "restart" => restart_default(&root),
-        "update" => {
-            let include_broker = rest.contains(&"--include-broker");
-            let expected_head = rest
-                .iter()
-                .position(|a| *a == "--expected-head")
-                .and_then(|i| rest.get(i + 1))
-                .copied();
-            update_default(&root, include_broker, expected_head)
-        }
-        "logs" => {
-            let service = rest
-                .iter()
-                .position(|a| *a == "--service")
-                .and_then(|i| rest.get(i + 1))
-                .copied();
-            let tail = rest
-                .iter()
-                .position(|a| *a == "--tail")
-                .and_then(|i| rest.get(i + 1))
-                .and_then(|v| parse_tail(v).ok())
-                .unwrap_or(200);
-            let follow = rest.iter().any(|a| *a == "-f" || *a == "--follow");
-            logs_default(&root, service, tail, follow)
-        }
-        "uninstall" => {
-            let purge = rest.contains(&"--purge");
-            let confirmed = rest.contains(&"--confirm");
-            uninstall_default(&root, purge, confirmed)
-        }
-        "-h" | "--help" => {
-            println!("{USAGE}");
-            return 0;
-        }
-        _ => {
-            eprintln!("{USAGE}");
-            return 2;
-        }
-    };
-    match result {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("mcp-lab: {error}");
-            1
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1115,6 +888,11 @@ mod tests {
         }));
         assert_eq!(report.status, "installed");
         assert_eq!(report.components.len(), 4);
+        let env = read_env(&root);
+        assert_eq!(report.state_root, root.join("state").to_str().unwrap());
+        assert_eq!(env["MCP_LAB_STATE_GID"], report.state_gid);
+        assert_eq!(env["MCP_LAB_DOCKER_SOCKET"], report.docker_socket);
+        assert_eq!(env["MCP_LAB_DOCKER_GID"], report.docker_gid);
     }
 
     #[test]
