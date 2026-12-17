@@ -157,6 +157,20 @@ fn present_raw<'de, D: serde::Deserializer<'de>>(
     <&RawValue>::deserialize(deserializer).map(Some)
 }
 
+fn cursor_text_matches(raw: &RawValue, expected: &str) -> bool {
+    // The usual UUID, SHA and view strings contain no JSON escapes.
+    // Borrow them directly; escaped spellings still use the JSON decoder.
+    if let Some(text) = raw
+        .get()
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        && !text.as_bytes().contains(&b'\\')
+    {
+        return text == expected;
+    }
+    serde_json::from_str::<String>(raw.get()).is_ok_and(|text| text == expected)
+}
+
 fn decode_cursor(token: &str, scope: Scope<'_>) -> Result<Cursor, &'static str> {
     let bytes = decode_base64_url(token)?;
     let bad_shape = || {
@@ -172,16 +186,14 @@ fn decode_cursor(token: &str, scope: Scope<'_>) -> Result<Cursor, &'static str> 
         return Err(bad_shape());
     }
     let fields: CursorFields<'_> = serde_json::from_slice(&bytes).map_err(|_| bad_shape())?;
-    let text_matches = |raw: &RawValue, expected: &str| {
-        serde_json::from_str::<String>(raw.get()).is_ok_and(|text| text == expected)
-    };
+
     let matches_view = match (scope.view, fields.view) {
         (None, None) => true,
-        (Some(view), Some(raw)) => text_matches(raw, view),
+        (Some(view), Some(raw)) => cursor_text_matches(raw, view),
         _ => false,
     };
-    if !text_matches(fields.workspace_id, scope.workspace_id)
-        || !text_matches(fields.head_sha, scope.head_sha)
+    if !cursor_text_matches(fields.workspace_id, scope.workspace_id)
+        || !cursor_text_matches(fields.head_sha, scope.head_sha)
         || !matches_view
     {
         return Err(BAD_SCOPE);
@@ -636,6 +648,41 @@ mod view_tests {
         let decoded = decode_cursor(&token, scope).unwrap();
         assert_eq!(decoded.sequence, Some(7));
         assert_eq!(decoded.offset, 3);
+    }
+
+    #[test]
+    fn cursor_text_comparison_preserves_json_string_semantics() {
+        for (encoded, expected) in [
+            (r#""workspace""#, "workspace"),
+            (r#""w\u006frkspace""#, "workspace"),
+            (r#""日本語🙂""#, "日本語🙂"),
+            (r#""\ud83d\ude42""#, "🙂"),
+            (r#""a\\b""#, "a\\b"),
+            (r#""a\"b""#, "a\"b"),
+            (r#""a\/b""#, "a/b"),
+            (r#""""#, ""),
+            (r#""other""#, "workspace"),
+            ("null", "null"),
+            ("42", "42"),
+            (r#"["workspace"]"#, "workspace"),
+            (r#"{"text":"workspace"}"#, "workspace"),
+            (r#""\ud800""#, "�"),
+        ] {
+            let raw: &RawValue = serde_json::from_str(encoded).unwrap();
+            assert_eq!(
+                cursor_text_matches(raw, expected),
+                serde_json::from_str::<String>(encoded).is_ok_and(|text| text == expected),
+                "{encoded}"
+            );
+        }
+        let raw = r#"{"workspace_id":"\u0077","head_sha":"\u0068","sequence":0,"offset":0,"view":"unfinish\u0065d"}"#;
+        assert!(
+            decode_cursor(
+                &base64_url(raw.as_bytes()),
+                View::Unfinished.scope("w", "h")
+            )
+            .is_ok()
+        );
     }
 
     #[test]
