@@ -1,7 +1,9 @@
 //! Bounded, read-only migration preview on private disposable fixtures.
 use crate::{
     Failure, Payload,
-    fixture::{CLOSED_TREE, Directory, Fixture, checked_path, is_canonical_uuid, same_file_version},
+    fixture::{
+        CLOSED_TREE, Directory, Fixture, checked_path, is_canonical_uuid, same_file_version,
+    },
     inventory::workspace_unregister_preview_counts,
     lower_hex,
 };
@@ -253,7 +255,6 @@ fn tree_digest(fd: &OwnedFd, beads: bool, budget: &mut Budget) -> Result<String,
     Ok(lower_hex(&signature.finalize()))
 }
 
-
 fn account_path(budget: &mut Budget, relative: &str, name: &str) -> Result<(), Failure> {
     budget.entries += 1;
     budget.paths += relative.len();
@@ -303,10 +304,7 @@ fn ensure_private_child(parent: &Directory, name: &str) -> Result<Directory, Fai
     Ok(directory)
 }
 
-fn ensure_private_chain(
-    fixture: &Fixture<'_>,
-    relative: &Path,
-) -> Result<Directory, Failure> {
+fn ensure_private_chain(fixture: &Fixture<'_>, relative: &Path) -> Result<Directory, Failure> {
     let mut current = fixture.root().closed_subdir(Path::new("."))?;
     for component in relative.components() {
         let Component::Normal(part) = component else {
