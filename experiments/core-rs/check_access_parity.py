@@ -454,9 +454,17 @@ class AccessParity(unittest.TestCase):
                                     arguments = minimal_arguments(tools[name]["inputSchema"], directory)
                                     if name == "lab_backup":
                                         arguments["action"] = "create"
-                                    reply = session.rpc(
-                                        "tools/call", {"name": name, "arguments": arguments}
-                                    )
+                                    try:
+                                        reply = session.rpc(
+                                            "tools/call", {"name": name, "arguments": arguments}
+                                        )
+                                    finally:
+                                        # Inspect the fixture even if the RPC fails or
+                                        # returns an unexpected authorization envelope.
+                                        self.assertEqual(
+                                            fixture_snapshot(directory), before,
+                                            f"{runtime} {profile} {name} changed a denied fixture",
+                                        )
                                     result = reply.get("result")
                                     self.assertIsInstance(result, dict, (runtime, profile, name, reply))
                                     self.assertIs(result.get("isError"), True, (runtime, profile, name, reply))
@@ -465,10 +473,6 @@ class AccessParity(unittest.TestCase):
                                     self.assertTrue(
                                         blocks and blocks[0].get("text") == expected_error,
                                         (runtime, profile, name, reply),
-                                    )
-                                    self.assertEqual(
-                                        fixture_snapshot(directory), before,
-                                        f"{runtime} {profile} {name} changed a denied fixture",
                                     )
 
                             if profile == "project_management":
