@@ -33,7 +33,7 @@ use std::{
         io::{AsRawFd, OwnedFd},
         process::CommandExt,
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
     sync::OnceLock,
     time::Duration,
@@ -1520,6 +1520,115 @@ pub(super) fn project_git_merge_apply(
     )
 }
 
+
+struct CatalogTarget {
+    path: PathBuf,
+    parent: Directory,
+    leaf: String,
+}
+
+// Catalog paths are deliberately shallow and descriptor-relative. A lexical
+// prefix check alone accepts ".." components and follows symlinked parents.
+fn catalog_target(
+    fixture: &Fixture<'_>,
+    destination: &str,
+    create_parents: bool,
+) -> Result<CatalogTarget, Failure> {
+    let catalog_path = fixture.path().join("catalog");
+    let requested = Path::new(destination);
+    let target = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        catalog_path.join(requested)
+    };
+    let target = PathBuf::from(checked_path(
+        target
+            .to_str()
+            .ok_or("destination is not UTF-8")?
+            .to_owned(),
+    )?);
+    let relative = target
+        .strip_prefix(&catalog_path)
+        .map_err(|_| "destination must be inside the project catalog")?;
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        let Component::Normal(segment) = component else {
+            return Err("destination must be a canonical path in the project catalog".into());
+        };
+        let segment = segment.to_str().ok_or("destination is not UTF-8")?;
+        if segment.starts_with('.') {
+            return Err("destination must not contain hidden path segments".into());
+        }
+        parts.push(segment.to_owned());
+    }
+    if !(1..=2).contains(&parts.len()) {
+        return Err("destination must contain one or two catalog path segments".into());
+    }
+    let leaf = parts.pop().ok_or("destination must name a project")?;
+    let mut parent = fixture.root().closed_subdir(Path::new("catalog"))?;
+    for segment in parts {
+        let next = match parent.closed_subdir(Path::new(&segment)) {
+            Ok(next) => next,
+            Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => {
+                if !create_parents {
+                    return Err(error);
+                }
+                match mkdirat(parent.fd(), segment.as_str(), Mode::from_raw_mode(0o700)) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(error) => return Err(error.into()),
+                }
+                parent.closed_subdir(Path::new(&segment))?
+            }
+            Err(error) => return Err(error),
+        };
+        parent = next;
+    }
+    Ok(CatalogTarget {
+        path: target,
+        parent,
+        leaf,
+    })
+}
+
+fn optional_closed_subdir(
+    parent: &Directory,
+    name: &str,
+) -> Result<Option<Directory>, Failure> {
+    match parent.closed_subdir(Path::new(name)) {
+        Ok(directory) => Ok(Some(directory)),
+        Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => Ok(None),
+        Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOTDIR) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn git_checked_worktree(
+    path: &Path,
+    gitdir: &Directory,
+    worktree: &Directory,
+    arguments: &[&str],
+) -> Result<String, Failure> {
+    let mut command = fixture_git_command(path, gitdir, Some(worktree))?;
+    command.args(arguments);
+    let descriptors = [gitdir.fd(), worktree.fd()];
+    let result = bounded(&mut command, &descriptors, GIT_TIMEOUT, GIT_OUTPUT)
+        .map_err(|_| "bounded fixture Git operation failed")?;
+    if result.returncode != 0 {
+        let detail = if result.stderr.is_empty() {
+            &result.stdout
+        } else {
+            &result.stderr
+        };
+        return Err(format!(
+            "Git {} failed: {}",
+            arguments.first().copied().unwrap_or("op"),
+            detail.trim()
+        )
+        .into());
+    }
+    Ok(result.stdout)
+}
+
 #[derive(Deserialize)]
 pub(super) struct ImportRequest {
     name: String,
@@ -1537,31 +1646,26 @@ pub(super) fn project_import(
         return Err("project import requires explicit confirmation".into());
     }
     let (display, name_key) = name(&request.name).map_err(|error| error.0)?;
-    let catalog = fixture.path().join("catalog");
-    let target = match &request.destination {
-        Some(dest) if Path::new(dest).is_absolute() => PathBuf::from(dest),
-        Some(dest) => catalog.join(dest),
-        None => catalog.join(&display),
-    };
-    if !target.starts_with(&catalog) {
-        return Err("import destination must be inside the project catalog".into());
-    }
-    let is_git_root = target.join(".git").is_dir() && !target.join(".git").is_symlink();
-    let result = if is_git_root {
-        let gitdir = Directory::from_fd(rustix::fs::open(
-            target.join(".git"),
-            OFlags::RDONLY | OFlags::DIRECTORY,
-            Mode::empty(),
-        )?);
-        let root_commit = git_checked(&target, &gitdir, &["rev-list", "--max-parents=0", "HEAD"])?
-            .split_whitespace()
-            .next()
-            .map(str::to_owned);
+    let requested_destination = request.destination.as_deref().unwrap_or(&display);
+    let target = catalog_target(fixture, requested_destination, true)?;
+    let (result, imported_gitdir) = if target.parent.lexists(&target.leaf)? {
+        let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+        let gitdir = optional_closed_subdir(&target_dir, ".git")?
+            .ok_or("import destination exists and is not a Git repository")?;
+        let root_commit = git_checked_worktree(
+            &target.path,
+            &gitdir,
+            &target_dir,
+            &["rev-list", "--max-parents=0", "HEAD"],
+        )?
+        .split_whitespace()
+        .next()
+        .map(str::to_owned);
         let source_path = Path::new(&request.source);
         let matches = if source_path.is_dir() {
             let src_git = Directory::from_fd(rustix::fs::open(
                 source_path.join(".git"),
-                OFlags::RDONLY | OFlags::DIRECTORY,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
                 Mode::empty(),
             )?);
             git_checked(
@@ -1573,7 +1677,7 @@ pub(super) fn project_import(
             .next()
                 == root_commit.as_deref()
         } else {
-            let origin = git_run(&target, &gitdir, &["remote", "get-url", "origin"])?;
+            let origin = git_run(&target.path, &gitdir, &["remote", "get-url", "origin"])?;
             origin.returncode == 0
                 && !origin.stdout.trim().is_empty()
                 && origin.stdout.trim().trim_end_matches('/')
@@ -1582,24 +1686,15 @@ pub(super) fn project_import(
         if root_commit.is_none() || !matches {
             return Err("import destination already holds a different repository".into());
         }
-        serde_json::json!({"status": "existing"})
+        (serde_json::json!({"status": "existing"}), gitdir)
     } else {
-        if target.exists() {
-            return Err("import destination exists and is not a Git repository".into());
-        }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let mut arguments: Vec<&str> = vec!["clone", "--no-single-branch"];
         if let Some(branch) = &request.branch {
             branch_name(branch, "branch")?;
             arguments.extend(["--branch", branch]);
         }
-        arguments.extend([
-            "--",
-            &request.source,
-            target.to_str().ok_or("destination is not UTF-8")?,
-        ]);
+        arguments.extend(["--", &request.source, &target.leaf]);
+        let parent_fd = target.parent.fd().as_raw_fd().to_string();
         let mut command = Command::new("/usr/bin/bwrap");
         let (loader, libs) = git_libraries()?;
         let loader_path = loader.display().to_string();
@@ -1622,9 +1717,9 @@ pub(super) fn project_import(
             "--ro-bind",
             &request.source,
             &request.source,
-            "--bind",
-            &catalog.display().to_string(),
-            &catalog.display().to_string(),
+            "--bind-fd",
+            parent_fd.as_str(),
+            "/destination",
             "--ro-bind",
             "/usr/bin/git",
             "/usr/bin/git",
@@ -1632,7 +1727,7 @@ pub(super) fn project_import(
             loader_path.as_str(),
             "/lib64/ld-linux-x86-64.so.2",
             "--chdir",
-            &catalog.display().to_string(),
+            "/destination",
         ]);
         for source in &libs {
             let lib_name = source
@@ -1663,31 +1758,55 @@ pub(super) fn project_import(
         if output.returncode != 0 {
             return Err(format!("Git clone failed: {}", output.stderr.trim()).into());
         }
-        let gitdir = Directory::from_fd(rustix::fs::open(
-            target.join(".git"),
-            OFlags::RDONLY | OFlags::DIRECTORY,
-            Mode::empty(),
-        )?);
-        let root_commit =
-            sha(
-                git_checked(&target, &gitdir, &["rev-list", "--max-parents=0", "HEAD"])?
-                    .split_whitespace()
-                    .next()
-                    .ok_or("imported repository lost its history")?,
-            )?;
-        serde_json::json!({"status": "imported", "root_commit": root_commit, "source": request.source})
+        let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+        let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
+        let root_commit = sha(
+            git_checked_worktree(
+                &target.path,
+                &gitdir,
+                &target_dir,
+                &["rev-list", "--max-parents=0", "HEAD"],
+            )?
+            .split_whitespace()
+            .next()
+            .ok_or("imported repository lost its history")?,
+        )?;
+        (
+            serde_json::json!({
+                "status": "imported",
+                "root_commit": root_commit,
+                "source": request.source
+            }),
+            gitdir,
+        )
     };
+    let verified_parent = catalog_target(fixture, requested_destination, false)?;
+    if !verified_parent.parent.same_directory(&target.parent)? {
+        return Err("import destination changed during operation".into());
+    }
+    let verified_target = target.parent.closed_subdir(Path::new(&target.leaf))?;
+    let verified_gitdir = verified_target.closed_subdir(Path::new(".git"))?;
+    if !verified_gitdir.same_directory(&imported_gitdir)? {
+        return Err("import destination changed during operation".into());
+    }
     let workspace = fixture.write(|tx| {
-        workspace_for_attachment(tx, &target.display().to_string(), &display, &name_key)
+        workspace_for_attachment(tx, &target.path.display().to_string(), &display, &name_key)
     })?;
     let mut result = result.as_object().cloned().unwrap_or_default();
     result.insert("workspace_id".into(), serde_json::json!(workspace.id));
     result.insert(
         "path".into(),
-        serde_json::json!(target.display().to_string()),
+        serde_json::json!(target.path.display().to_string()),
     );
     Payload::object(result)
 }
+#[derive(Deserialize)]
+pub(super) struct MoveRequest {
+    workspace_id: String,
+    destination: String,
+    confirmed: bool,
+}
+
 
 #[derive(Deserialize)]
 pub(super) struct MoveRequest {
@@ -1704,53 +1823,99 @@ pub(super) fn project_move(
         return Err("project move requires explicit confirmation".into());
     }
     let repo = resolve_repo(fixture, &request.workspace_id)?;
-    let catalog = fixture.path().join("catalog");
-    let target = catalog.join(&request.destination);
-    if !target.starts_with(&catalog) {
-        return Err("destination must be a canonical path in the project catalog".into());
-    }
-    if target.exists() || target.symlink_metadata().is_ok() {
+    let target = catalog_target(fixture, &request.destination, true)?;
+    if target.parent.lexists(&target.leaf)? {
         return Err("move destination exists or is within the source".into());
     }
-    if target.starts_with(&repo.root) {
+    if target.path.starts_with(&repo.root) {
         return Err("move destination exists or is within the source".into());
     }
-    let head = sha(&git_checked(
+    let catalog_path = fixture.path().join("catalog");
+    if target.path.parent() != Some(catalog_path.as_path()) && target.parent.lexists(".git")? {
+        return Err("destination cannot be nested inside a Git project".into());
+    }
+
+    let source_parent_path = repo
+        .root
+        .parent()
+        .ok_or("registered repository has no parent")?;
+    let source_relative = source_parent_path
+        .strip_prefix(fixture.path())
+        .map_err(|_| "registered repository is outside the private fixture")?;
+    let source_parent = fixture.root().closed_subdir(source_relative)?;
+    let source_leaf = repo
+        .root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("registered repository name is not UTF-8")?;
+    let source_dir = source_parent.closed_subdir(Path::new(source_leaf))?;
+    let source_gitdir = source_dir.closed_subdir(Path::new(".git"))?;
+    if !source_gitdir.same_directory(&repo.gitdir)? {
+        return Err("registered repository changed during move".into());
+    }
+    let head = sha(git_checked_worktree(
         &repo.root,
-        &repo.gitdir,
+        &source_gitdir,
+        &source_dir,
         &["rev-parse", "HEAD"],
     )?)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::rename(&repo.root, &target)?;
-    let moved_gitdir = Directory::from_fd(rustix::fs::open(
-        target.join(".git"),
-        OFlags::RDONLY | OFlags::DIRECTORY,
-        Mode::empty(),
-    )?);
-    let moved_head = sha(&git_checked(
-        &target,
-        &moved_gitdir,
-        &["rev-parse", "HEAD"],
-    )?)?;
-    if moved_head != head {
-        let _ = fs::rename(&target, &repo.root);
-        return Err("moved repository changed identity".into());
-    }
-    let root_commit = git_checked(
-        &target,
-        &moved_gitdir,
-        &["rev-list", "--max-parents=0", "HEAD"],
-    )?
-    .split_whitespace()
-    .next()
-    .map(str::to_owned);
-    fixture.write(|tx| {
+
+    renameat(
+        source_parent.fd(),
+        source_leaf,
+        target.parent.fd(),
+        target.leaf.as_str(),
+    )?;
+
+    let moved = (|| -> Result<String, Failure> {
+        let moved_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+        let moved_gitdir = moved_dir.closed_subdir(Path::new(".git"))?;
+        if !moved_gitdir.same_directory(&repo.gitdir)? {
+            return Err("moved repository changed identity".into());
+        }
+        let moved_head = sha(git_checked_worktree(
+            &target.path,
+            &moved_gitdir,
+            &moved_dir,
+            &["rev-parse", "HEAD"],
+        )?)?;
+        if moved_head != head {
+            return Err("moved repository changed identity".into());
+        }
+        let root_commit = sha(
+            git_checked_worktree(
+                &target.path,
+                &moved_gitdir,
+                &moved_dir,
+                &["rev-list", "--max-parents=0", "HEAD"],
+            )?
+            .split_whitespace()
+            .next()
+            .ok_or("moved repository lost its history")?,
+        )?;
+        let verified_parent = catalog_target(fixture, &request.destination, false)?;
+        if !verified_parent.parent.same_directory(&target.parent)? {
+            return Err("move destination changed during operation".into());
+        }
+        Ok(root_commit)
+    })();
+    let root_commit = match moved {
+        Ok(root_commit) => root_commit,
+        Err(error) => {
+            let _ = renameat(
+                target.parent.fd(),
+                target.leaf.as_str(),
+                source_parent.fd(),
+                source_leaf,
+            );
+            return Err(error);
+        }
+    };
+    if let Err(error) = fixture.write(|tx| {
         let updated = tx.execute(
             "UPDATE workspaces SET root_path = ?1 WHERE id = ?2 AND root_path = ?3",
             params![
-                target.display().to_string(),
+                target.path.display().to_string(),
                 repo.id,
                 repo.root.display().to_string()
             ],
@@ -1764,15 +1929,22 @@ pub(super) fn project_move(
             params![repo.id, head],
         )?;
         Ok(())
-    })?;
+    }) {
+        let _ = renameat(
+            target.parent.fd(),
+            target.leaf.as_str(),
+            source_parent.fd(),
+            source_leaf,
+        );
+        return Err(error);
+    }
     Payload::object(serde_json::json!({
         "status": "moved",
         "workspace_id": repo.id,
-        "path": target.display().to_string(),
+        "path": target.path.display().to_string(),
         "root_commit": root_commit,
     }))
 }
-
 // ---------------------------------------------------------------------------
 // Workspace repair and store migration tools
 // ---------------------------------------------------------------------------
@@ -1815,21 +1987,16 @@ fn repair_plan(
                 .into(),
         );
     }
-    let catalog = fixture.path().join("catalog");
-    let target = catalog.join(destination);
-    if !target.starts_with(&catalog) {
-        return Err("repair requires an ordinary catalog Git root".into());
-    }
-    if !target.join(".git").is_dir() || target.join(".git").is_symlink() {
-        return Err("repair requires an ordinary catalog Git root".into());
-    }
-    let gitdir = Directory::from_fd(rustix::fs::open(
-        target.join(".git"),
-        OFlags::RDONLY | OFlags::DIRECTORY,
-        Mode::empty(),
-    )?);
-    let head = sha(&git_checked(&target, &gitdir, &["rev-parse", "HEAD"])?)
-        .map_err(|_| "repair target has no HEAD")?;
+    let target = catalog_target(fixture, destination, false)?;
+    let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+    let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
+    let head = sha(git_checked_worktree(
+        &target.path,
+        &gitdir,
+        &target_dir,
+        &["rev-parse", "HEAD"],
+    )?)
+    .map_err(|_| "repair target has no HEAD")?;
     let mut evidence = "unverified";
     if remote.as_deref().is_some_and(|r| !r.is_empty()) {
         evidence = "remote";
@@ -1846,7 +2013,7 @@ fn repair_plan(
         "workspace_id": id,
         "name": name,
         "previous_path": previous.display().to_string(),
-        "path": target.display().to_string(),
+        "path": target.path.display().to_string(),
         "head": head,
         "recorded_commit": anchor,
         "repository": remote,
@@ -1854,14 +2021,14 @@ fn repair_plan(
         "specs": "missing",
         "beads": "missing",
     });
-    let info = fs::symlink_metadata(&target)?;
-    let signature = canonical_json(&serde_json::json!([plan, info.dev(), info.ino(), remote]));
+    let info = rustix::fs::fstat(target_dir.fd())?;
+    let signature = canonical_json(&serde_json::json!([plan, info.st_dev, info.st_ino, remote]));
     let mut plan = plan.as_object().cloned().unwrap();
     plan.insert(
         "preview_sha256".into(),
         serde_json::json!(sha256_hex(signature.as_bytes())),
     );
-    Ok((serde_json::Value::Object(plan), target))
+    Ok((serde_json::Value::Object(plan), target.path))
 }
 
 pub(super) fn workspace_repair_preview(
