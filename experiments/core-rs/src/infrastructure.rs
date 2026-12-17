@@ -27,8 +27,6 @@ use sha2::{Digest, Sha256};
 use crate::{Failure, Payload};
 
 // Compile fixed validation patterns once, retaining the exact accepted inputs.
-static HOST_ALIAS_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[^\W_][\w .-]{0,63}$").unwrap());
 static SSH_USERNAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").unwrap());
 static SSH_HOSTNAME_RE: LazyLock<Regex> =
@@ -113,7 +111,19 @@ impl std::error::Error for TargetError {}
 // ---------------------------------------------------------------------------
 
 fn host_name(value: &str) -> Result<String, HostError> {
-    if !HOST_ALIAS_RE.is_match(value) || value != value.trim() {
+    // Python re.fullmatch(r"[^\W_][\w .-]{0,63}", value) is Unicode-aware.
+    // Reuse the pinned Python word table instead of regex-lite's ASCII \w.
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return Err(HostError("invalid host alias"));
+    };
+    if first == '_'
+        || !crate::project_name::python_word(first)
+        || value.ends_with(' ')
+        || !chars.enumerate().all(|(index, ch)| {
+            index < 63 && (matches!(ch, ' ' | '.' | '-') || crate::project_name::python_word(ch))
+        })
+    {
         return Err(HostError("invalid host alias"));
     }
     Ok(value.to_string())
@@ -3324,6 +3334,21 @@ fn exact_route_present(stdout: &str, destination: &str) -> Option<bool> {
 mod host_frame_tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn host_alias_matches_python_unicode_word_contract() {
+        for alias in ["минипк", "пк", "東京", "Étage 2", "²-node", "A_b.c-d", "x"] {
+            assert_eq!(host_name(alias).unwrap(), alias);
+        }
+        for alias in [
+            "", "_node", "-node", ".node", " node", "node ", "node\n",
+            "node\t", "a\u{301}", "a🙂", "a\u{a0}b", "a/b", "a\\b",
+        ] {
+            assert!(host_name(alias).is_err(), "{alias:?}");
+        }
+        assert!(host_name(&"я".repeat(64)).is_ok());
+        assert!(host_name(&"я".repeat(65)).is_err());
+    }
 
     #[test]
     fn slow_host_reply_cannot_extend_deadline() {
