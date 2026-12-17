@@ -500,10 +500,13 @@ mod tests {
             let mut row: serde_json::Value = serde_json::from_str(&payload)?;
             row["status"] = serde_json::json!(status);
             let baseline = row.to_string();
-            db.execute(
-                "UPDATE workflow_runs SET status=?1, payload=?2 WHERE id=?3",
-                rusqlite::params![status, baseline, id],
-            )?;
+            fixture.write(|tx| {
+                tx.execute(
+                    "UPDATE workflow_runs SET status=?1, payload=?2 WHERE id=?3",
+                    rusqlite::params![status, baseline, id],
+                )?;
+                Ok(())
+            })?;
             assert_eq!(
                 crate::workflow_runs::stored_run(&db, &id)?
                     .unwrap()
