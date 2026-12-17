@@ -10,11 +10,11 @@
 use std::os::unix::fs::MetadataExt;
 use std::{
     collections::BTreeMap,
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::Shutdown,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use regex_lite::Regex;
@@ -126,29 +126,114 @@ fn line(payload: &Value, limit: usize) -> Result<Vec<u8>, HostError> {
     Ok(raw)
 }
 
+const HOST_UNAVAILABLE: HostError = HostError("host unavailable, check state before retrying");
+
+fn remaining_host_time(deadline: Instant) -> io::Result<Duration> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(remaining)
+}
+
+fn connect_host(path: &str, deadline: Instant) -> Result<UnixStream, HostError> {
+    use rustix::{
+        event::{PollFd, PollFlags, Timespec, poll},
+        io::Errno,
+        net::{
+            AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with, sockopt,
+        },
+    };
+    remaining_host_time(deadline).map_err(|_| HOST_UNAVAILABLE)?;
+    let address = SocketAddrUnix::new(path).map_err(|_| HOST_UNAVAILABLE)?;
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        None,
+    )
+    .map_err(|_| HOST_UNAVAILABLE)?;
+    match connect(&fd, &address) {
+        Ok(()) => (),
+        Err(Errno::INPROGRESS | Errno::ALREADY | Errno::INTR) => loop {
+            let left = remaining_host_time(deadline).map_err(|_| HOST_UNAVAILABLE)?;
+            let interval = Timespec {
+                tv_sec: left.as_secs().min(i64::MAX as u64) as i64,
+                tv_nsec: left.subsec_nanos().into(),
+            };
+            let mut fds = [PollFd::new(&fd, PollFlags::OUT)];
+            match poll(&mut fds, Some(&interval)) {
+                Ok(0) => return Err(HOST_UNAVAILABLE),
+                Ok(_) => {
+                    sockopt::socket_error(&fd)
+                        .and_then(|result| result)
+                        .map_err(|_| HOST_UNAVAILABLE)?;
+                    break;
+                }
+                Err(Errno::INTR) => continue,
+                Err(_) => return Err(HOST_UNAVAILABLE),
+            }
+        },
+        // A full Unix listen backlog must not block or retry a host operation.
+        Err(_) => return Err(HOST_UNAVAILABLE),
+    }
+    let stream = UnixStream::from(fd);
+    stream
+        .set_nonblocking(false)
+        .map_err(|_| HOST_UNAVAILABLE)?;
+    remaining_host_time(deadline).map_err(|_| HOST_UNAVAILABLE)?;
+    Ok(stream)
+}
+
+struct DeadlineStream {
+    stream: UnixStream,
+    deadline: Instant,
+}
+
+impl Read for DeadlineStream {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        self.stream
+            .set_read_timeout(Some(remaining_host_time(self.deadline)?))?;
+        let read = self.stream.read(data)?;
+        remaining_host_time(self.deadline)?;
+        Ok(read)
+    }
+}
+
+impl Write for DeadlineStream {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.stream
+            .set_write_timeout(Some(remaining_host_time(self.deadline)?))?;
+        let written = self.stream.write(data)?;
+        remaining_host_time(self.deadline)?;
+        Ok(written)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        remaining_host_time(self.deadline)?;
+        self.stream.flush()
+    }
+}
+
 fn exchange(path: &str, payload: &Value, timeout: Duration) -> Result<Value, HostError> {
     let raw = line(payload, REQUEST_LIMIT)?;
-    let mut stream = UnixStream::connect(path)
-        .map_err(|_| HostError("host unavailable, check state before retrying"))?;
-    stream
-        .set_read_timeout(Some(timeout))
-        .map_err(|_| HostError("host unavailable, check state before retrying"))?;
-    stream
-        .write_all(&raw)
-        .map_err(|_| HostError("host unavailable, check state before retrying"))?;
-    stream
-        .flush()
-        .map_err(|_| HostError("host unavailable, check state before retrying"))?;
+    let deadline = Instant::now() + timeout;
+    let mut stream = DeadlineStream {
+        stream: connect_host(path, deadline)?,
+        deadline,
+    };
+    stream.write_all(&raw).map_err(|_| HOST_UNAVAILABLE)?;
+    stream.flush().map_err(|_| HOST_UNAVAILABLE)?;
     let response = read_host_frame(&mut stream)?;
-    let _ = stream.shutdown(Shutdown::Both);
+    let _ = stream.stream.shutdown(Shutdown::Both);
     parse_reply(&response)
 }
 
 fn read_host_frame(reader: impl Read) -> Result<Vec<u8>, HostError> {
     let mut response = Vec::new();
-    let _ = BufReader::new(reader)
+    BufReader::new(reader)
         .take((REPLY_LIMIT + 1) as u64)
-        .read_until(b'\n', &mut response);
+        .read_until(b'\n', &mut response)
+        .map_err(|_| HOST_UNAVAILABLE)?;
     if response.len() > REPLY_LIMIT && !response.ends_with(b"\n") {
         return Err(HostError("invalid or oversized host response"));
     }
@@ -3229,6 +3314,45 @@ fn exact_route_present(stdout: &str, destination: &str) -> Option<bool> {
 mod host_frame_tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn slow_host_reply_cannot_extend_deadline() {
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || {
+            for _ in 0..40 {
+                if peer.write_all(b" ").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        });
+        let mut stream = DeadlineStream {
+            stream: client,
+            deadline: Instant::now() + Duration::from_millis(120),
+        };
+        let error = read_host_frame(&mut stream).unwrap_err();
+        assert_eq!(error.0, HOST_UNAVAILABLE.0);
+        drop(stream);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn expired_host_deadline_rejects_ready_read_and_write() {
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        peer.write_all(b"{\"ok\":true}\n").unwrap();
+        let mut stream = DeadlineStream {
+            stream: client,
+            deadline: Instant::now(),
+        };
+        assert_eq!(
+            stream.write(b"request").unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert_eq!(
+            stream.read(&mut [0; 32]).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+    }
 
     #[test]
     fn buffered_frame_preserves_boundaries_and_errors() {
