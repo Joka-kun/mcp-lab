@@ -1554,13 +1554,21 @@ class DeveloperServiceTests(unittest.TestCase):
             db.executemany("INSERT INTO workflow_events(run_id, status) VALUES (?, ?)",
                            [(foreign, "verified"), (never, "failed")] * 128)
             db.commit()
-            db.execute("PRAGMA query_only = ON")
-            # Use a generous VM instruction budget rather than timing the query.
-            db.set_progress_handler(lambda: 1, 16000)
-            with patch.object(run_store, "_database", return_value=nullcontext(db)):
-                second = developer.queue_view(self.workspace, cursor, limit=1)
-        self.assertEqual([row["run_id"] for row in second["candidates"]], [second_id])
-        self.assertIsNone(second["next_cursor"])
+
+        # Statistics can change SQLite's choice of index. Qualify both plans
+        # under the same budget using fresh connections (no accumulated VM work).
+        for analyzed in (False, True):
+            with self.subTest(analyzed=analyzed), run_store._database() as db:
+                if analyzed:
+                    db.execute("ANALYZE")
+                    db.commit()
+                db.execute("PRAGMA query_only = ON")
+                # Bound VM instructions rather than timing the query.
+                db.set_progress_handler(lambda: 1, 16000)
+                with patch.object(run_store, "_database", return_value=nullcontext(db)):
+                    second = developer.queue_view(self.workspace, cursor, limit=1)
+                self.assertEqual([row["run_id"] for row in second["candidates"]], [second_id])
+                self.assertIsNone(second["next_cursor"])
 
         save(3, "failed")  # Historically verified, even though not visible as a candidate.
         with run_store._database() as db:
