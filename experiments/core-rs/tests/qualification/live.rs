@@ -672,6 +672,36 @@ fn scoped_openspec_artifact_reads_without_mutation() {
         result["sha256"],
         "03862585012a9c8e770ee36871f6483b00d93503a33b6f66acfd564dc1a64910"
     );
+    for (artifact, relative, capability) in [
+        ("design", "design.md", None),
+        ("tasks", "tasks.md", None),
+        ("spec_delta", "specs/demo/spec.md", Some("demo")),
+    ] {
+        let path = change.join(relative);
+        private(path.parent().unwrap());
+        file(&path, "# Proposal\n");
+        let reply = s.call(
+            "openspec_read_artifact",
+            json!({"workspace_id":ID,"change":"seed-change","artifact":artifact,"capability":capability}),
+        );
+        let value = &reply["result"]["structuredContent"];
+        assert_eq!(value["content"], "# Proposal\n", "{reply}");
+        assert_eq!(value["sha256"], result["sha256"], "{reply}");
+        assert_eq!(
+            value["path"],
+            format!("openspec/changes/seed-change/{relative}")
+        );
+    }
+    file(&proposal, "# Updated\n");
+    let updated = s.call("openspec_read_artifact", args.clone());
+    assert_eq!(
+        updated["result"]["structuredContent"]["content"],
+        "# Updated\n"
+    );
+    assert_ne!(
+        updated["result"]["structuredContent"]["sha256"],
+        result["sha256"]
+    );
     for (field, invalid) in [
         ("change", json!("../seed-change")),
         ("artifact", json!("../../README.md")),
@@ -698,6 +728,35 @@ fn scoped_openspec_artifact_reads_without_mutation() {
     );
     assert_eq!(fs::read(&lab.db).unwrap(), before);
     // Private OpenSpec stores require the registered binding and no local copy.
+    fs::remove_file(&proposal).unwrap();
+    fs::hard_link(&lab.db, &proposal).unwrap();
+    assert_eq!(
+        s.call("openspec_read_artifact", args.clone())["result"]["isError"],
+        true
+    );
+    fs::remove_file(&proposal).unwrap();
+    for invalid in [
+        vec![b'x'; 256 * 1024 + 1],
+        vec![0xff],
+        b"bad\0text".to_vec(),
+    ] {
+        file(&proposal, &invalid);
+        assert_eq!(
+            s.call("openspec_read_artifact", args.clone())["result"]["isError"],
+            true
+        );
+        assert_eq!(fs::read(&proposal).unwrap(), invalid);
+    }
+    file(&proposal, "# Proposal\n");
+    let marker = change.join(".openspec.yaml");
+    fs::remove_file(&marker).unwrap();
+    assert_eq!(
+        s.call("openspec_read_artifact", args.clone())["result"]["isError"],
+        true
+    );
+    assert!(!marker.exists());
+    file(&marker, "seed: true\n");
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
     fs::remove_file(&proposal).unwrap();
     let local = lab._home.path().join("sources/alpha/openspec");
     let store = lab.root.join("specs").join(ID);

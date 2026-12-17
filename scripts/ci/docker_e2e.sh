@@ -77,6 +77,10 @@ done
 git -C "$repo" add file-1 file-2
 expected=$(git -C "$repo" write-tree)
 git -C "$repo" reset -q HEAD -- file-1 file-2
+mkdir -p "$repo/openspec/changes/smoke" "$repo/openspec/specs"
+printf 'schema: spec-driven\n' > "$repo/openspec/changes/smoke/.openspec.yaml"
+printf '# Compose OpenSpec smoke\n' > "$repo/openspec/changes/smoke/proposal.md"
+artifact_digest=$(sha256sum "$repo/openspec/changes/smoke/proposal.md" | cut -d' ' -f1)
 state_init_attempted=1
 docker run --rm --pull=never --user 0:0 --entrypoint sh -v "$state:/state" "$image" -c \
     'chown -R 65532:65532 /state && chmod 700 /state'
@@ -129,7 +133,7 @@ for tool in workspace_metadata_status workspace_migration_status workspace_unreg
     request=$(jq -nc --argjson seq "$request_id" --arg name "$tool" --arg id "$workspace" '{jsonrpc:"2.0",id:$seq,method:"tools/call",params:{name:$name,arguments:{workspace_id:$id}}}')
     observer_request "$request_id" "$request" | jq -e --arg name "$tool" --arg id "$workspace" '
       .result.structuredContent |
-      if $name == "workspace_metadata_status" then .workspace_id == $id and .beads.status == "missing" and .openspec.status == "missing"
+      if $name == "workspace_metadata_status" then .workspace_id == $id and .beads.status == "missing" and .openspec.location == "workspace" and .openspec.readable
       elif $name == "workspace_migration_status" then .workspace_id == $id and .status == "not migrated"
       elif $name == "dev_test_profiles" then . == {"default_profile_id":"mixed-test","profiles":[{"id":"mixed-test","default":true},{"id":"rust-test","default":false}]}
       else .id == $id and .found and .path_available end' >/dev/null
@@ -138,6 +142,11 @@ request_id=$((request_id + 1))
 request=$(jq -nc --argjson seq "$request_id" '{jsonrpc:"2.0",id:$seq,method:"tools/call",params:{name:"dev_test_profiles",arguments:{}}}')
 observer_request "$request_id" "$request" | jq -e '
   .result.structuredContent == {"default_profile_id":"rust-test","profiles":[{"id":"mixed-test","default":false},{"id":"rust-test","default":true}]}' >/dev/null
+request_id=$((request_id + 1))
+request=$(jq -nc --argjson seq "$request_id" --arg id "$workspace" '{jsonrpc:"2.0",id:$seq,method:"tools/call",params:{name:"openspec_read_artifact",arguments:{workspace_id:$id,change:"smoke",artifact:"proposal"}}}')
+observer_request "$request_id" "$request" | jq -e --arg id "$workspace" --arg sha "$artifact_digest" '
+  .result.structuredContent | .workspace_id == $id and .sha256 == $sha and
+  .content == "# Compose OpenSpec smoke\n" and .path == "openspec/changes/smoke/proposal.md"' >/dev/null
 exec {observer_in}>&-
 wait "$observer_pid"
 exec {observer_out}<&-
