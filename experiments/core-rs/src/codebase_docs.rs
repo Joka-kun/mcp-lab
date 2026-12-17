@@ -293,8 +293,14 @@ fn openat_parent(path: &Path) -> Result<OwnedFd, Errno> {
     Ok(fd)
 }
 
+fn doc_path_length_valid(value: &str) -> bool {
+    // At most four UTF-8 bytes per scalar. Avoid scanning huge invalid input.
+    value.len() <= DOC_MAX_PATH * 4
+        && (value.len() <= DOC_MAX_PATH || value.chars().nth(DOC_MAX_PATH).is_none())
+}
+
 fn doc_parts(value: &str, empty: bool) -> Result<Vec<String>, Failure> {
-    if value.chars().count() > DOC_MAX_PATH {
+    if !doc_path_length_valid(value) {
         return Err(fail("path must be a bounded relative path"));
     }
     if value.is_empty() && empty {
@@ -2030,6 +2036,24 @@ mod tests {
     }
 
     #[test]
+    fn bounded_document_path_length_matches_scalar_count() {
+        for scalar in ["a", "é", "界", "🙂"] {
+            for length in [0, 1, DOC_MAX_PATH - 1, DOC_MAX_PATH, DOC_MAX_PATH + 1] {
+                let value = scalar.repeat(length);
+                assert_eq!(
+                    doc_path_length_valid(&value),
+                    value.chars().count() <= DOC_MAX_PATH
+                );
+            }
+        }
+        assert!(!doc_path_length_valid(&"a".repeat(1024 * 1024)));
+        assert!(doc_path_length_valid(&format!(
+            "{}🙂",
+            "a".repeat(DOC_MAX_PATH - 1)
+        )));
+    }
+
+    #[test]
     fn document_child_budget_handles_path_boundaries() -> Result<(), Failure> {
         // Five 204-character components plus four slashes reach the exact limit.
         let path = (0..5)
@@ -2053,23 +2077,15 @@ mod tests {
 
     #[test]
     fn document_listing_counts_unicode_child_characters() -> Result<(), Failure> {
-        let root =
-            std::env::temp_dir().join(format!("mcp-lab-doc-budget-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root)?;
-        struct Cleanup<'a>(&'a Path);
-        impl Drop for Cleanup<'_> {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(self.0);
-            }
-        }
-        let _cleanup = Cleanup(&root);
+        let fixture = TestDirectory::new("mcp-lab-doc-budget")?;
+        let root = &fixture.0;
         std::fs::write(root.join("é.txt"), b"ok")?;
-        let fd = open(&root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        let fd = open(root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
         let (entries, truncated) = list_document_entries(fd, 5)?;
         assert!(!truncated);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["name"], "é.txt");
-        let fd = open(&root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        let fd = open(root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
         let (entries, truncated) = list_document_entries(fd, 0)?;
         assert!(entries.is_empty());
         assert!(!truncated);
@@ -2132,18 +2148,11 @@ mod tests {
     #[test]
     fn documents_list_does_not_alias_non_utf8_names() -> Result<(), Failure> {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-        let root = std::env::temp_dir().join(format!("mcp-lab-doc-list-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root)?;
-        struct Cleanup<'a>(&'a Path);
-        impl Drop for Cleanup<'_> {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(self.0);
-            }
-        }
-        let _cleanup = Cleanup(&root);
+        let fixture = TestDirectory::new("mcp-lab-doc-list")?;
+        let root = &fixture.0;
         std::fs::write(root.join(OsStr::from_bytes(b"notes\xff.txt")), b"invalid")?;
         std::fs::write(root.join("notes\u{fffd}.txt"), b"valid")?;
-        let fd = open(&root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        let fd = open(root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
         let (entries, truncated) = list_document_entries(fd, DOC_MAX_PATH)?;
         assert!(!truncated);
         assert_eq!(
