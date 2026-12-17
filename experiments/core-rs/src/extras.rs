@@ -3024,18 +3024,28 @@ pub(super) fn workspace_migration_rollback(
     }
     check_workspace_id(workspace_id)?;
     fixture.require_writable()?;
-    let receipt_path = fixture
-        .path()
-        .join("state")
-        .join("migrated")
-        .join(workspace_id)
-        .join("receipt.json");
-    let text = match fs::read_to_string(&receipt_path) {
-        Ok(text) => text,
-        Err(_) => return Err(ReceiptAbsent.into()),
+    // Resolve the receipt below the pinned fixture, without following links
+    // or crossing mounts. Missing and unsafe receipts are distinct failures.
+    let missing = |error: Failure| -> Failure {
+        if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) {
+            ReceiptAbsent.into()
+        } else {
+            error
+        }
     };
+    let parent = fixture
+        .root()
+        .closed_subdir(Path::new("state/migrated"))
+        .map_err(missing)?;
+    let receipt_dir = parent
+        .closed_subdir(Path::new(workspace_id))
+        .map_err(missing)?;
+    let data = receipt_dir
+        .read_file("receipt.json", crate::migration_receipt::MAX_RECEIPT)
+        .map_err(missing)?;
     let recorded: serde_json::Value =
-        serde_json::from_str(&text).map_err(|_| "unsupported migration receipt schema")?;
+        serde_json::from_slice(&data).map_err(|_| "unsupported migration receipt schema")?;
+    drop(data);
     if recorded.get("schema").and_then(|v| v.as_i64()) != Some(1) {
         return Err("unsupported migration receipt schema".into());
     }
@@ -3127,8 +3137,12 @@ pub(super) fn workspace_migration_rollback(
             serde_json::json!(source.display().to_string()),
         );
     }
-    fs::remove_file(&receipt_path)?;
-    let _ = fs::remove_dir(receipt_path.parent().unwrap());
+    unlinkat(receipt_dir.fd(), "receipt.json", AtFlags::empty())?;
+    if let Ok(current) = parent.closed_subdir(Path::new(workspace_id))
+        && current.same_directory(&receipt_dir).unwrap_or(false)
+    {
+        let _ = unlinkat(parent.fd(), workspace_id, AtFlags::REMOVEDIR);
+    }
     let _ = crate::store_migration::remove_tree_path(fixture, &retired);
     Payload::object(serde_json::json!({
         "status": "rolled back",
@@ -3702,6 +3716,39 @@ mod tests {
                     "schema": 1, "path": workspace, "kinds": kinds,
                 }))?,
             )?;
+            // A valid receipt reached through a link must not authorize moves.
+            let original_receipt = fs::read(&receipt)?;
+            let other = root.join("other-receipt.json");
+            fs::rename(&receipt, &other)?;
+            std::os::unix::fs::symlink(&other, &receipt)?;
+            if workspace_migration_rollback(&fixture, &workspace_id, true).is_ok() {
+                return Err("rollback accepted a symlink receipt".into());
+            }
+            assert!(receipt.is_symlink());
+            fs::remove_file(&receipt)?;
+            fs::hard_link(&other, &receipt)?;
+            if workspace_migration_rollback(&fixture, &workspace_id, true).is_ok() {
+                return Err("rollback accepted a hard-linked receipt".into());
+            }
+            fs::remove_file(&receipt)?;
+            let mut oversized = original_receipt.clone();
+            oversized.resize(128 * 1024 + 1, b' ');
+            fs::write(&receipt, oversized)?;
+            if workspace_migration_rollback(&fixture, &workspace_id, true).is_ok() {
+                return Err("rollback accepted an oversized receipt".into());
+            }
+            fs::write(&receipt, &original_receipt)?;
+            let relocated = root.join("other-receipt-directory");
+            fs::rename(&receipt_dir, &relocated)?;
+            std::os::unix::fs::symlink(&relocated, &receipt_dir)?;
+            if workspace_migration_rollback(&fixture, &workspace_id, true).is_ok() {
+                return Err("rollback accepted a symlink receipt directory".into());
+            }
+            fs::remove_file(&receipt_dir)?;
+            fs::rename(&relocated, &receipt_dir)?;
+            assert!(!workspace.join(".beads").exists());
+            assert!(!workspace.join("openspec").exists());
+            assert!(receipt.is_file());
             let specs = state.join("specs").join(&workspace_id);
             fs::write(specs.join("data"), b"changed")?;
             let error = workspace_migration_rollback(&fixture, &workspace_id, true)
