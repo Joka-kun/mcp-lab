@@ -3027,26 +3027,38 @@ fn publish_migration_receipt(
         false,
     )
     .map_err(|_| "migration receipt exceeds the size limit")?;
+    publish_new_file(parent.fd(), "receipt.json", &bytes)
+}
+
+/// Publish a complete, synced file under a previously unused name.
+pub(super) fn publish_new_file(
+    parent: impl rustix::fd::AsFd,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), Failure> {
     let temporary = format!(".receipt-{}.tmp", Uuid::new_v4().simple());
     let fd = openat(
-        parent.fd(),
+        &parent,
         &temporary,
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::from_raw_mode(0o600),
     )?;
     let result = (|| -> Result<(), Failure> {
         let mut file = fs::File::from(fd);
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        rename_noreplace(parent, &temporary, parent, "receipt.json")?;
-        Ok(())
+        match renameat_with(&parent, &temporary, &parent, name, RenameFlags::NOREPLACE) {
+            Ok(()) => Ok(()),
+            Err(error) if error == Errno::EXIST => Err("rename destination already exists".into()),
+            Err(error) => Err(error.into()),
+        }
     })();
     if result.is_err() {
-        let _ = unlinkat(parent.fd(), &temporary, AtFlags::empty());
+        let _ = unlinkat(&parent, &temporary, AtFlags::empty());
     }
     result?;
-    fsync(parent.fd())?;
+    fsync(&parent)?;
     Ok(())
 }
 
