@@ -12,7 +12,6 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use regex_lite::Regex;
 use rustix::fs::{FileType, Mode, OFlags, mkdirat, unlinkat};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -588,7 +587,10 @@ fn plan_id_error() -> Failure {
 }
 
 fn valid_plan_id(value: &str) -> bool {
-    Regex::new(r"^[a-f0-9]{64}$").is_ok_and(|regex| regex.is_match(value))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn source_error() -> Failure {
@@ -691,6 +693,34 @@ pub(super) async fn lab_update_history(args: Map<String, Value>) -> Result<Paylo
 #[cfg(test)]
 mod bounded_io_tests {
     use super::*;
+
+    #[test]
+    fn update_plan_id_matches_regex_contract() {
+        let oracle = regex_lite::Regex::new(r"^[a-f0-9]{64}$").unwrap();
+        for size in 0..=128 {
+            let input = "a".repeat(size);
+            assert_eq!(valid_plan_id(&input), oracle.is_match(&input));
+        }
+        let mut bytes = [b'a'; 64];
+        for index in 0..bytes.len() {
+            for byte in 0..=127 {
+                bytes[index] = byte;
+                let input = std::str::from_utf8(&bytes).unwrap();
+                assert_eq!(valid_plan_id(input), oracle.is_match(input), "{input:?}");
+            }
+            bytes[index] = b'a';
+        }
+        for input in [
+            "é".repeat(32),
+            "０".repeat(64),
+            "a".repeat(63) + "\n",
+            "a".repeat(64) + "\n",
+            "0".repeat(64),
+            "f".repeat(64),
+        ] {
+            assert_eq!(valid_plan_id(&input), oracle.is_match(&input), "{input:?}");
+        }
+    }
 
     #[tokio::test]
     async fn update_exchange_checks_frames_and_shared_deadline() -> Result<(), Failure> {
