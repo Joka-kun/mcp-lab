@@ -308,7 +308,7 @@ fn doc_parts(value: &str, empty: bool) -> Result<Vec<String>, Failure> {
         return Err(fail("path has too many components"));
     }
     for part in &parts {
-        let name = part.to_lowercase();
+        let name = crate::project_name::fold(part);
         if part.is_empty()
             || *part == "."
             || *part == ".."
@@ -498,9 +498,8 @@ fn list_document_entries(
             continue;
         }
         let file_type = entry.file_type();
-        let allowed_suffix = DOC_SUFFIXES
-            .iter()
-            .any(|suffix| name.to_lowercase().ends_with(suffix));
+        let folded = crate::project_name::fold(name);
+        let allowed_suffix = DOC_SUFFIXES.iter().any(|suffix| folded.ends_with(suffix));
         let is_dir = matches!(file_type, rustix::fs::FileType::Directory);
         if !allowed_suffix && !is_dir {
             continue;
@@ -527,11 +526,9 @@ fn list_document_entries(
         }
     }
     drop(fd);
-    entries.sort_by(|a, b| {
-        let an = a["name"].as_str().unwrap_or("").to_lowercase();
-        let bn = b["name"].as_str().unwrap_or("").to_lowercase();
-        an.cmp(&bn)
-            .then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
+    entries.sort_by_cached_key(|entry| {
+        let name = entry["name"].as_str().unwrap_or("");
+        (crate::project_name::fold(name), name.to_owned())
     });
     Ok((entries, truncated))
 }
@@ -563,9 +560,8 @@ pub(super) fn documents_read(collection_id: &str, path: &str) -> Result<Payload,
     let name = parts
         .last()
         .ok_or_else(|| fail("only allowlisted UTF-8 text formats are readable"))?;
-    let suffix_ok = DOC_SUFFIXES
-        .iter()
-        .any(|suffix| name.to_lowercase().ends_with(suffix));
+    let folded = crate::project_name::fold(name);
+    let suffix_ok = DOC_SUFFIXES.iter().any(|suffix| folded.ends_with(suffix));
     if !suffix_ok {
         return Err(fail("only allowlisted UTF-8 text formats are readable"));
     }
@@ -2053,6 +2049,30 @@ mod tests {
         let (entries, truncated) = list_document_entries(fd, 0)?;
         assert!(entries.is_empty());
         assert!(!truncated);
+        Ok(())
+    }
+
+    #[test]
+    fn documents_reject_casefolded_protected_names() {
+        assert!(doc_parts("ſecrets/notes.txt", false).is_err());
+        assert!(doc_parts("paſsword.txt", false).is_err());
+        assert!(doc_parts("ordinary.txt", false).is_ok());
+    }
+
+    #[test]
+    fn documents_casefold_suffixes_and_sort_order() -> Result<(), Failure> {
+        let root = TestDirectory::new("mcp-lab-doc-fold")?;
+        for name in ["ß.txt", "t.txt", "report.cſv", "paſsword.txt"] {
+            std::fs::write(root.0.join(name), b"data")?;
+        }
+        let fd = open(&root.0, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        let (entries, truncated) = list_document_entries(fd, DOC_MAX_PATH)?;
+        assert!(!truncated);
+        let names: Vec<_> = entries
+            .iter()
+            .map(|entry| entry["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["report.cſv", "ß.txt", "t.txt"]);
         Ok(())
     }
 
