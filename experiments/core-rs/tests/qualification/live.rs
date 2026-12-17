@@ -573,3 +573,79 @@ fn live_test_profiles_use_operator_policy_only() {
         true
     );
 }
+
+#[test]
+fn live_writable_enables_beads_and_write_operations() {
+    let lab = Lab::new();
+    // matrix::seed privates beads/<id> but not the beads/ parent; the fixture
+    // Beads path requires every ancestor to be owner-only.
+    private(&lab.root.join("beads"));
+    // Read-only live never advertises the write/Beads tools.
+    let mut ro = lab.observe();
+    ro.send("tools/list", json!({}));
+    let ro_names: Vec<String> = ro.receive()["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    for name in [
+        "dev_task_create",
+        "dev_tasks",
+        "workspace_rename",
+        "lab_backup",
+    ] {
+        assert!(
+            !ro_names.iter().any(|n| n == name),
+            "{name} leaked into read-only live"
+        );
+    }
+    // Explicit --live-writable advertises them; the matrix still gates writes.
+    let mut cmd = Session::command();
+    cmd.env("HOME", lab._home.path())
+        .env("MCP_LAB_STATE_DIR", &lab.root)
+        .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
+        .args(["server", "run", "--live-writable"]);
+    let mut s = Session::connect(cmd, &[], true);
+    s.send("tools/list", json!({}));
+    let names: Vec<String> = s.receive()["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    for name in [
+        "dev_task_create",
+        "dev_tasks",
+        "workspace_rename",
+        "lab_backup",
+    ] {
+        assert!(
+            names.iter().any(|n| n == name),
+            "{name} missing from live-writable catalog"
+        );
+    }
+    // The shared seed lacks the Task struct's required priority/issue_type
+    // fields; write a valid Beads store so the live-writable Beads path has
+    // something to read and mutate.
+    file(
+        &lab.root.join("beads").join(ID).join("issues.json"),
+        r#"[{"id":"mcp-1","title":"seed","status":"open","priority":2,"issue_type":"task"}]"#,
+    );
+    // Native Beads read against the live registry's seeded store.
+    let tasks = s.call("dev_tasks", json!({"workspace_id": ID}));
+    assert!(tasks["result"]["structuredContent"].is_object(), "{tasks}");
+    // Write operation mutates the live registry's Beads store in place.
+    let beads = lab.root.join("beads").join(ID).join("issues.json");
+    let before = fs::read(&beads).unwrap();
+    let created = s.call(
+        "dev_task_create",
+        json!({"workspace_id": ID, "title": "live write", "description": "d", "idempotency_key": "live-write-key-0001"}),
+    );
+    assert!(
+        created["result"]["structuredContent"].is_object(),
+        "{created}"
+    );
+    let after = fs::read(&beads).unwrap();
+    assert_ne!(before, after, "live write did not mutate the Beads store");
+}

@@ -1244,6 +1244,7 @@ async fn run_async<T: Send + 'static>(
 
 struct Spike {
     native_owner: bool,
+    live_writable: bool,
     observer: Option<Arc<observer::Observer>>,
     dir: PathBuf,
     writable: bool,
@@ -1465,7 +1466,9 @@ impl ServerHandler for Spike {
             };
             return Ok(result.into());
         }
-        if let Some(obs) = self.observer.clone() {
+        if let Some(obs) = self.observer.clone()
+            && (!self.live_writable || !observer::Observer::live_writable(&params.name))
+        {
             let name = params.name;
             let mut args = params.arguments.unwrap_or_default();
             let id = if observer::Observer::workspace_tool(&name) {
@@ -2351,9 +2354,12 @@ async fn main() -> Result<(), Failure> {
     };
     let workspace_reads =
         flag.as_deref() == Some(std::ffi::OsStr::new("--live-workspace-read-only"));
-    let live = workspace_reads || flag.as_deref() == Some(std::ffi::OsStr::new("--live-read-only"));
+    let live_read_only = flag.as_deref() == Some(std::ffi::OsStr::new("--live-read-only"));
+    let live_writable = flag.as_deref() == Some(std::ffi::OsStr::new("--live-writable"));
+    let live = workspace_reads || live_read_only || live_writable;
     let scope = local_transport::Scope::select(flag.as_deref())?;
     let profile = match flag {
+        _ if live_writable => Profile::Full,
         _ if live || scope.is_some() => Profile::ReadOnly,
         None => Profile::Full,
         Some(flag) if flag == "--read-only" => Profile::ReadOnly,
@@ -2367,10 +2373,14 @@ async fn main() -> Result<(), Failure> {
         .then(|| observer::Observer::configured(workspace_reads))
         .transpose()?
         .map(Arc::new);
-    let writable = match env::var_os("MCP_LAB_SPIKE_WRITABLE") {
-        None => false,
-        Some(value) if value == "1" => true,
-        Some(_) => return Err("MCP_LAB_SPIKE_WRITABLE must be explicitly 1 or unset".into()),
+    let writable = if live {
+        live_writable
+    } else {
+        match env::var_os("MCP_LAB_SPIKE_WRITABLE") {
+            None => false,
+            Some(value) if value == "1" => true,
+            Some(_) => return Err("MCP_LAB_SPIKE_WRITABLE must be explicitly 1 or unset".into()),
+        }
     };
     let native_owner = match env::var_os("MCP_LAB_SPIKE_BEADS") {
         None => false,
@@ -2389,11 +2399,13 @@ async fn main() -> Result<(), Failure> {
     let catalog = Catalog::new(&DESCRIPTORS, |name| {
         (!live
             || observer::Observer::supports(name)
-            || (workspace_reads && observer::Observer::workspace_tool(name)))
+            || (workspace_reads && observer::Observer::workspace_tool(name))
+            || (live_writable && observer::Observer::live_writable(name)))
             && (!native_owner || dev_tasks::owner::supports(name))
     })?;
     let server = Spike {
         native_owner,
+        live_writable,
         dir: match &observer {
             Some(o) => o.registry.path.clone(),
             None => env::var_os("MCP_LAB_SPIKE_DIR")

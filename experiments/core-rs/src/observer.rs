@@ -197,6 +197,26 @@ impl Observer {
         )
     }
 
+    // Tools the live Core may mutate when the operator explicitly selects
+    // --live-writable. Native Beads task tools plus registry write operations.
+    // Gated in main by the same fail-closed permission matrix as fixtures.
+    pub(super) fn live_writable(name: &str) -> bool {
+        matches!(
+            name,
+            "dev_tasks"
+                | "dev_task_search"
+                | "dev_task_create"
+                | "dev_task_update"
+                | "dev_task_complete"
+                | "dev_task_dependency"
+                | "dev_session_open"
+                | "workspace_rename"
+                | "workspace_unregister"
+                | "project_import"
+                | "project_move"
+                | "lab_backup"
+        )
+    }
     fn workspace(&self, name: &str, id: &str) -> Result<Payload, Failure> {
         let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
         if !crate::fixture::is_lowercase_canonical_uuid(id) {
