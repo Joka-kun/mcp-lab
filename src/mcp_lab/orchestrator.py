@@ -1324,7 +1324,7 @@ def _impossible_budget(
     return None
 
 
-def _fail_impossible_queued(run_id: str) -> bool:
+def _fail_impossible_queued(run_id: str, snapshot: dict[str, Any] | None) -> bool:
     """Classify a queued request without launching a worker or using an advisory snapshot."""
     from mcp_lab.broker import query_broker_capacity
 
@@ -1335,7 +1335,7 @@ def _fail_impossible_queued(run_id: str) -> bool:
         if run.get("beads_admission") and _wait_for_beads(directory, run, defer=True):
             return False
         memory, cpus = _run_budgets(run)
-        reason = _impossible_budget(_broker_hard_limits(query_broker_capacity()), memory, cpus)
+        reason = _impossible_budget(_broker_hard_limits(snapshot), memory, cpus)
         if reason is None:
             return False
         run["status"] = "failed"
@@ -1632,7 +1632,7 @@ def work_queue(
                             if has_priority:
                                 cpu_priority = None
                             try:
-                                if _fail_impossible_queued(run_id):
+                                if _fail_impossible_queued(run_id, snapshot):
                                     rejected.add(run_id)
                                     failed = True
                                     continue

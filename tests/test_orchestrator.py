@@ -1151,11 +1151,11 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                                             "max_total_pids": RUN_PIDS_LIMIT}}
         for snapshot in (None, {"status": "ok", "limits": {"max_total_cpus": 1}}, fits):
             with patch("mcp_lab.broker.query_broker_capacity", return_value=snapshot):
-                self.assertFalse(_fail_impossible_queued(run["id"]))
+                self.assertFalse(_fail_impossible_queued(run["id"], snapshot))
                 self.assertEqual(get_run(run["id"])["status"], "queued")
         cancel_run(run["id"])
         with patch("mcp_lab.broker.query_broker_capacity") as query:
-            self.assertFalse(_fail_impossible_queued(run["id"]))
+            self.assertFalse(_fail_impossible_queued(run["id"], fits))
             query.assert_not_called()
         self.assertEqual(get_run(run["id"])["status"], "cancelled")
 

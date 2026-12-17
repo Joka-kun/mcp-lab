@@ -18,6 +18,19 @@ from mcp_lab.state import default_state_dir, guarded_operation, maintenance_lock
 
 TASK_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
 _TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count", "dependent_count")
+_BEADS_EXECUTABLE_CACHE: dict[tuple[Path, Path | None], Path | None] = {}
+
+
+def _beads_executable(project_root: Path, manifest_path: Path | None) -> Path | None:
+    """Pinned Beads executable, memoized per (root, manifest) so every read context
+    does not re-run the full installed-binary SHA-256 verification."""
+    key = (project_root, manifest_path)
+    if key in _BEADS_EXECUTABLE_CACHE:
+        return _BEADS_EXECUTABLE_CACHE[key]
+    from mcp_lab.artifacts import component_install_status
+    executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+    _BEADS_EXECUTABLE_CACHE[key] = executable
+    return executable
 
 
 class BeadsReadError(ValueError):
@@ -323,6 +336,7 @@ def _reader(
             # A missing per-workspace lock is a no-op: read-only discovery
             # never creates workspace lock state for an uninitialized store.
             with _workspace_store_lock(workspace_id, exclusive=False, create=False) as locked:
+                executable = _beads_executable(project_root, manifest_path)
                 try:
                     store = workspace_store_path(workspace_id, root)
                 except ValueError as exc:
