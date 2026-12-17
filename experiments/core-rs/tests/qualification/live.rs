@@ -745,3 +745,27 @@ fn scoped_openspec_artifact_reads_without_mutation() {
     let reply = basic.call("openspec_read_artifact", args);
     assert!(reply.get("error").is_some() || reply["result"]["isError"] == true);
 }
+
+#[test]
+fn full_only_host_targets_is_not_advertised_in_live_read_only() {
+    let lab = Lab::new();
+    let scoped = lab.scoped();
+    let before = fs::read(&lab.db).unwrap();
+    for mut session in [lab.observe(), scoped] {
+        session.send("tools/list", json!({}));
+        let reply = session.receive();
+        assert!(
+            reply["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|tool| tool["name"] != "host_targets"),
+            "{reply}"
+        );
+        for args in [json!({}), json!({"target":null}), json!({"target":"alpha"})] {
+            let reply = session.call("host_targets", args);
+            assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        }
+    }
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+}
