@@ -5,6 +5,8 @@
 //! pinned `.tar.gz`, extracts one allowlisted regular-file member into a
 //! versioned project-local directory and writes an installation receipt.
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
     io::{Read, Write},
@@ -12,8 +14,6 @@ use std::{
     process::Command,
     time::Duration,
 };
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -72,14 +72,15 @@ pub(super) fn linux_architecture() -> Result<&'static str, Failure> {
 
 fn safe_segment(value: &str) -> Result<(), Failure> {
     let bytes = value.as_bytes();
-    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit()
+    if bytes.is_empty()
+        || bytes.len() > 64
+        || !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit()
     {
         return Err("component identity or version is not a safe path segment".into());
     }
-    if !bytes
-        .iter()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'_' | b'-'))
-    {
+    if !bytes.iter().all(|b| {
+        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'_' | b'-')
+    }) {
         return Err("component identity or version is not a safe path segment".into());
     }
     Ok(())
@@ -114,7 +115,10 @@ fn sha256_path(path: &Path) -> Result<String, Failure> {
 }
 
 fn sha256_valid(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 /// Load and validate the pinned component manifest for a project root.
@@ -149,7 +153,13 @@ fn validate_manifest(data: &Value) -> Result<(), Failure> {
         if id.is_empty() {
             return Err("each component must have a non-empty string id".into());
         }
-        if item.get("name").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+        if item
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+        {
             return Err(format!("{id}: component must have a non-empty string name").into());
         }
         if item
@@ -162,18 +172,32 @@ fn validate_manifest(data: &Value) -> Result<(), Failure> {
             return Err(format!("{id}: component must declare a non-empty integration").into());
         }
         match item.get("version").and_then(Value::as_str) {
-            Some(version) if version.len() <= 64 && version.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-')) => {}
-            _ => return Err(format!("{id}: component version must be a safe non-empty string").into()),
+            Some(version)
+                if version.len() <= 64
+                    && version.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-')
+                    }) => {}
+            _ => {
+                return Err(
+                    format!("{id}: component version must be a safe non-empty string").into(),
+                );
+            }
         }
         if item.get("status") != Some(&json!("candidate")) {
             return Err(format!("{id}: component status must be candidate").into());
         }
-        if item.get("verification").and_then(|v| v.get("status")).is_none() {
+        if item
+            .get("verification")
+            .and_then(|v| v.get("status"))
+            .is_none()
+        {
             return Err(format!("{id}: component must declare a verification status").into());
         }
         ids.push(id);
     }
-    if ids.len() != REQUIRED_COMPONENTS.len() || !REQUIRED_COMPONENTS.iter().all(|r| ids.contains(r)) {
+    if ids.len() != REQUIRED_COMPONENTS.len()
+        || !REQUIRED_COMPONENTS.iter().all(|r| ids.contains(r))
+    {
         return Err(
             "manifest must contain exactly the four mandatory Developer Ecosystem components"
                 .into(),
@@ -184,19 +208,32 @@ fn validate_manifest(data: &Value) -> Result<(), Failure> {
 
 fn component<'a>(manifest: &'a Value, id: &str) -> Result<&'a Value, Failure> {
     if id == "superpowers" {
-        return Err("Superpowers is agent-side; install it through the selected agent harness".into());
+        return Err(
+            "Superpowers is agent-side; install it through the selected agent harness".into(),
+        );
     }
     manifest
         .get("components")
         .and_then(Value::as_array)
-        .and_then(|items| items.iter().find(|item| item.get("id").and_then(Value::as_str) == Some(id)))
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
+        })
         .ok_or_else(|| format!("unsupported Developer Ecosystem component: {id}").into())
 }
 
 /// Architecture pins for a component version, honoring the trusted catalog.
-fn artifact_for(component: &Value, architecture: &str, version: Option<&str>) -> Result<Value, Failure> {
+fn artifact_for(
+    component: &Value,
+    architecture: &str,
+    version: Option<&str>,
+) -> Result<Value, Failure> {
     let id = component.get("id").and_then(Value::as_str).unwrap_or("?");
-    let candidate = component.get("version").and_then(Value::as_str).unwrap_or("");
+    let candidate = component
+        .get("version")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let selected = version.unwrap_or(candidate);
     let artifacts = if selected == candidate {
         component.get("artifacts")
@@ -206,9 +243,13 @@ fn artifact_for(component: &Value, architecture: &str, version: Option<&str>) ->
             .and_then(Value::as_object)
             .and_then(|catalog| catalog.get(selected))
     };
-    let artifact = artifacts.and_then(Value::as_object).and_then(|m| m.get(architecture));
+    let artifact = artifacts
+        .and_then(Value::as_object)
+        .and_then(|m| m.get(architecture));
     let Some(artifact) = artifact.and_then(Value::as_object) else {
-        return Err(format!("{id} version {selected} has no trusted artifact for {architecture}").into());
+        return Err(
+            format!("{id} version {selected} has no trusted artifact for {architecture}").into(),
+        );
     };
     match artifact.get("size_bytes").and_then(Value::as_u64) {
         Some(size) if size > 0 => {}
@@ -234,7 +275,9 @@ fn validate_release_url(url: &str) -> Result<(), Failure> {
     };
     let (host, path) = match rest.split_once('/') {
         Some((host, path)) => (host, path),
-        None => return Err("artifact URL must be an official HTTPS GitHub release asset URL".into()),
+        None => {
+            return Err("artifact URL must be an official HTTPS GitHub release asset URL".into());
+        }
     };
     if host != "github.com" || !path.contains("/releases/download/") {
         return Err("artifact URL must be an official HTTPS GitHub release asset URL".into());
@@ -242,7 +285,12 @@ fn validate_release_url(url: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn download_verified(url: &str, expected_size: u64, expected_sha256: &str, destination: &Path) -> Result<(), Failure> {
+fn download_verified(
+    url: &str,
+    expected_size: u64,
+    expected_sha256: &str,
+    destination: &Path,
+) -> Result<(), Failure> {
     validate_release_url(url)?;
     if expected_size > MAX_ARCHIVE_BYTES {
         return Err("pinned archive exceeds the installer size limit".into());
@@ -290,13 +338,15 @@ fn download_verified(url: &str, expected_size: u64, expected_sha256: &str, desti
                     }
                     hasher.update(&chunk[..n]);
                     if let Err(error) = out.write_all(&chunk[..n]) {
-                        last_error = Some(format!("could not write pinned artifact: {error}").into());
+                        last_error =
+                            Some(format!("could not write pinned artifact: {error}").into());
                         failed = true;
                         break;
                     }
                 }
                 Err(error) => {
-                    last_error = Some(format!("could not download pinned artifact: {error}").into());
+                    last_error =
+                        Some(format!("could not download pinned artifact: {error}").into());
                     failed = true;
                     break;
                 }
@@ -308,12 +358,17 @@ fn download_verified(url: &str, expected_size: u64, expected_sha256: &str, desti
         }
         if written != expected_size {
             last_error = Some(
-                format!("artifact size mismatch: expected {expected_size}, received {written}").into(),
+                format!("artifact size mismatch: expected {expected_size}, received {written}")
+                    .into(),
             );
             let _ = fs::remove_file(destination);
             continue;
         }
-        let digest_hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let digest_hex: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         if digest_hex != expected_sha256 {
             last_error = Some("artifact SHA-256 does not match the pinned digest".into());
             let _ = fs::remove_file(destination);
@@ -346,7 +401,9 @@ fn extract_executable(archive: &Path, destination: &Path, allowed: &[&str]) -> R
         if header[..512].iter().all(|b| *b == 0) {
             break;
         }
-        let name = String::from_utf8_lossy(&header[..100]).trim_end_matches('\0').to_string();
+        let name = String::from_utf8_lossy(&header[..100])
+            .trim_end_matches('\0')
+            .to_string();
         let size_field = &header[124..136];
         let lossy = String::from_utf8_lossy(size_field);
         let octal = lossy.trim().trim_matches('\0');
@@ -416,8 +473,13 @@ fn safe_directory_chain(root: &Path, parts: &[&str]) -> Result<PathBuf, Failure>
     let mut current = root.to_path_buf();
     for part in parts {
         current = current.join(part);
-        if fs::symlink_metadata(&current).map(|i| i.file_type().is_symlink()).unwrap_or(false) {
-            return Err(format!("refusing symlinked state directory: {}", current.display()).into());
+        if fs::symlink_metadata(&current)
+            .map(|i| i.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(
+                format!("refusing symlinked state directory: {}", current.display()).into(),
+            );
         }
         if let Err(error) = fs::create_dir(&current) {
             if error.kind() != std::io::ErrorKind::AlreadyExists {
@@ -425,7 +487,9 @@ fn safe_directory_chain(root: &Path, parts: &[&str]) -> Result<PathBuf, Failure>
             }
         }
         if !current.is_dir() {
-            return Err(format!("state path is not a real directory: {}", current.display()).into());
+            return Err(
+                format!("state path is not a real directory: {}", current.display()).into(),
+            );
         }
         fs::set_permissions(&current, fs::Permissions::from_mode(0o700))?;
     }
@@ -438,7 +502,9 @@ fn bundled_components() -> Result<Option<PathBuf>, Failure> {
     };
     let directory = PathBuf::from(configured);
     if !directory.is_absolute()
-        || fs::symlink_metadata(&directory).map(|i| i.file_type().is_symlink()).unwrap_or(true)
+        || fs::symlink_metadata(&directory)
+            .map(|i| i.file_type().is_symlink())
+            .unwrap_or(true)
         || !directory.is_dir()
     {
         return Err("bundled components path must identify a real, absolute directory".into());
@@ -473,8 +539,15 @@ fn installed_binary(
     artifact: &Value,
     verify_integrity: bool,
 ) -> Result<Option<PathBuf>, Failure> {
-    if fs::symlink_metadata(target).map(|i| i.file_type().is_symlink()).unwrap_or(false) {
-        return Err(format!("refusing symlinked component installation: {}", target.display()).into());
+    if fs::symlink_metadata(target)
+        .map(|i| i.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(format!(
+            "refusing symlinked component installation: {}",
+            target.display()
+        )
+        .into());
     }
     if !target.exists() {
         return Ok(None);
@@ -484,8 +557,15 @@ fn installed_binary(
     let binary = binary_dir.join(binary_name);
     let receipt = target.join("install.json");
     for path in [&binary_dir, &binary, &receipt] {
-        if fs::symlink_metadata(path).map(|i| i.file_type().is_symlink()).unwrap_or(false) {
-            return Err(format!("refusing symlink inside component installation: {}", target.display()).into());
+        if fs::symlink_metadata(path)
+            .map(|i| i.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(format!(
+                "refusing symlink inside component installation: {}",
+                target.display()
+            )
+            .into());
         }
     }
     if !binary_dir.is_dir() || !receipt.is_file() {
@@ -536,7 +616,11 @@ fn installed_binary(
         return Err(format!("installed binary has an invalid size: {}", binary.display()).into());
     }
     if map.get("binary_size_bytes").and_then(Value::as_u64) != Some(binary_size) {
-        return Err(format!("installed binary size does not match its receipt: {}", binary.display()).into());
+        return Err(format!(
+            "installed binary size does not match its receipt: {}",
+            binary.display()
+        )
+        .into());
     }
     let expected_sha = map.get("binary_sha256").and_then(Value::as_str);
     let Some(expected_sha) = expected_sha.filter(|sha| sha256_valid(sha)) else {
@@ -575,7 +659,10 @@ fn find_installed(
 /// Resolve an activated version only when SQLite and the trusted catalog agree.
 fn active_version(root: &Path, component: &Value, architecture: &str) -> Result<String, Failure> {
     let database = default_state_dir().join("state.sqlite3");
-    if !database.is_file() || fs::symlink_metadata(&database).map(|i| i.file_type().is_symlink()).unwrap_or(true)
+    if !database.is_file()
+        || fs::symlink_metadata(&database)
+            .map(|i| i.file_type().is_symlink())
+            .unwrap_or(true)
     {
         return Ok(component["version"].as_str().unwrap_or("").to_string());
     }
@@ -584,7 +671,10 @@ fn active_version(root: &Path, component: &Value, architecture: &str) -> Result<
     let Some(activation) = activation else {
         return Ok(component["version"].as_str().unwrap_or("").to_string());
     };
-    let version = activation["active_version"].as_str().unwrap_or("").to_string();
+    let version = activation["active_version"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
     let artifact = artifact_for(component, architecture, Some(&version))?;
     if activation["active_artifact_sha256"].as_str() != artifact["sha256"].as_str() {
         return Err("active component identity does not match the trusted version catalog".into());
@@ -614,14 +704,17 @@ fn get_component_activation(root: &Path, component_id: &str) -> Result<Option<Va
         "SELECT active_version, active_artifact_sha256, previous_version, previous_artifact_sha256
          FROM component_activations WHERE root_path = ?1 AND component_id = ?2",
     )?;
-    let row = statement.query_row([canonical.display().to_string(), component_id.to_string()], |row| {
-        Ok(json!({
-            "active_version": row.get::<_, Option<String>>(0)?,
-            "active_artifact_sha256": row.get::<_, Option<String>>(1)?,
-            "previous_version": row.get::<_, Option<String>>(2)?,
-            "previous_artifact_sha256": row.get::<_, Option<String>>(3)?,
-        }))
-    });
+    let row = statement.query_row(
+        [canonical.display().to_string(), component_id.to_string()],
+        |row| {
+            Ok(json!({
+                "active_version": row.get::<_, Option<String>>(0)?,
+                "active_artifact_sha256": row.get::<_, Option<String>>(1)?,
+                "previous_version": row.get::<_, Option<String>>(2)?,
+                "previous_artifact_sha256": row.get::<_, Option<String>>(3)?,
+            }))
+        },
+    );
     Ok(row.ok())
 }
 
@@ -693,7 +786,9 @@ pub(super) fn component_inventory(project_root: &Path) -> Result<Payload, Failur
     let mut legacy_checked = false;
     let mut legacy: Option<PathBuf> = None;
     let mut inventory = Vec::new();
-    let components = manifest["components"].as_array().ok_or("components must be an array")?;
+    let components = manifest["components"]
+        .as_array()
+        .ok_or("components must be an array")?;
     for component in components {
         let id = component["id"].as_str().ok_or("component id missing")?;
         safe_segment(id)?;
@@ -708,7 +803,9 @@ pub(super) fn component_inventory(project_root: &Path) -> Result<Payload, Failur
         if executable {
             let artifact = artifact_for(component, architecture, Some(&active))?;
             for location in [bundled.as_deref(), project_root_components.as_deref()] {
-                if let Some(found) = find_installed(location, id, &active, architecture, &artifact, true)? {
+                if let Some(found) =
+                    find_installed(location, id, &active, architecture, &artifact, true)?
+                {
                     binary = Some(found);
                     break;
                 }
@@ -718,7 +815,14 @@ pub(super) fn component_inventory(project_root: &Path) -> Result<Payload, Failur
                     legacy = legacy_components_root();
                     legacy_checked = true;
                 }
-                if let Some(found) = find_installed(legacy.as_deref(), id, &active, architecture, &artifact, true)? {
+                if let Some(found) = find_installed(
+                    legacy.as_deref(),
+                    id,
+                    &active,
+                    architecture,
+                    &artifact,
+                    true,
+                )? {
                     binary = Some(found);
                 }
             }
@@ -760,12 +864,20 @@ pub(super) fn install_component(
         project_components_root(&root),
         legacy_components_root(),
     ] {
-        if let Some(found) = find_installed(location.as_deref(), component_id, selected, architecture, &artifact, true)? {
+        if let Some(found) = find_installed(
+            location.as_deref(),
+            component_id,
+            selected,
+            architecture,
+            &artifact,
+            true,
+        )? {
             return Ok(found);
         }
     }
 
-    let version_root = safe_directory_chain(&root, &[".state", "components", component_id, selected])?;
+    let version_root =
+        safe_directory_chain(&root, &[".state", "components", component_id, selected])?;
     let target = version_root.join(architecture.replace('/', "_"));
     // Installation lock: a single owner-only lock file per target directory.
     let lock_path = version_root.join(".install.lock");
@@ -774,7 +886,14 @@ pub(super) fn install_component(
         .write(true)
         .truncate(false)
         .open(&lock_path)?;
-    if let Some(existing) = installed_binary(&target, component_id, selected, architecture, &artifact, true)? {
+    if let Some(existing) = installed_binary(
+        &target,
+        component_id,
+        selected,
+        architecture,
+        &artifact,
+        true,
+    )? {
         return Ok(existing);
     }
     if target.exists() || fs::symlink_metadata(&target).is_ok() {
@@ -791,8 +910,12 @@ pub(super) fn install_component(
         let archive_path = stage.join("artifact.tar.gz");
         download_verified(
             artifact["url"].as_str().ok_or("artifact URL missing")?,
-            artifact["size_bytes"].as_u64().ok_or("artifact size missing")?,
-            artifact["sha256"].as_str().ok_or("artifact sha256 missing")?,
+            artifact["size_bytes"]
+                .as_u64()
+                .ok_or("artifact size missing")?,
+            artifact["sha256"]
+                .as_str()
+                .ok_or("artifact sha256 missing")?,
             &archive_path,
         )?;
         let binary_dir = stage.join("bin");
@@ -826,8 +949,15 @@ pub(super) fn install_component(
         let _ = fs::remove_dir_all(&stage);
     }
     result?;
-    let installed = installed_binary(&target, component_id, selected, architecture, &artifact, true)?
-        .ok_or("installed candidate failed its post-install receipt check")?;
+    let installed = installed_binary(
+        &target,
+        component_id,
+        selected,
+        architecture,
+        &artifact,
+        true,
+    )?
+    .ok_or("installed candidate failed its post-install receipt check")?;
     Ok(installed)
 }
 
@@ -853,7 +983,14 @@ pub(super) fn component_health(
         project_components_root(project_root),
         legacy_components_root(),
     ] {
-        if let Some(found) = find_installed(location.as_deref(), component_id, &active, architecture, &artifact, true)? {
+        if let Some(found) = find_installed(
+            location.as_deref(),
+            component_id,
+            &active,
+            architecture,
+            &artifact,
+            true,
+        )? {
             binary = Some(found);
             break;
         }
@@ -910,7 +1047,10 @@ pub(super) fn activate_component(
     let expected_active = prior.as_ref().map(|prior| {
         (
             prior["active_version"].as_str().unwrap_or("").to_string(),
-            prior["active_artifact_sha256"].as_str().unwrap_or("").to_string(),
+            prior["active_artifact_sha256"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
         )
     });
     let evidence_binary = find_installed(
@@ -941,7 +1081,9 @@ pub(super) fn activate_component(
     if health["status"] != "healthy" {
         return Err(format!(
             "component activation refused: health probe failed ({})",
-            health["reason"].as_str().unwrap_or(&health["status"].to_string())
+            health["reason"]
+                .as_str()
+                .unwrap_or(&health["status"].to_string())
         )
         .into());
     }
@@ -956,7 +1098,11 @@ pub(super) fn activate_component(
 }
 
 /// Restore the previous catalogued and healthy component version after confirmation.
-pub(super) fn rollback_component(project_root: &Path, component_id: &str, confirm: bool) -> Result<Value, Failure> {
+pub(super) fn rollback_component(
+    project_root: &Path,
+    component_id: &str,
+    confirm: bool,
+) -> Result<Value, Failure> {
     if !confirm {
         return Err("component rollback requires explicit confirmation".into());
     }
@@ -971,7 +1117,9 @@ pub(super) fn rollback_component(project_root: &Path, component_id: &str, confir
     let architecture = linux_architecture()?;
     let previous_artifact = artifact_for(comp, architecture, Some(&previous_version))?;
     if activation["previous_artifact_sha256"].as_str() != previous_artifact["sha256"].as_str() {
-        return Err("previous component identity does not match the trusted version catalog".into());
+        return Err(
+            "previous component identity does not match the trusted version catalog".into(),
+        );
     }
     let result = activate_component(project_root, component_id, &previous_version, true)?;
     if result["expected_version"].as_str() != Some(previous_version.as_str()) {
@@ -985,14 +1133,17 @@ pub(super) fn bootstrap(project_root: &Path) -> Result<Value, Failure> {
     let mut installed = Vec::new();
     for component_id in BOOTSTRAP_COMPONENTS {
         let binary = install_component(project_root, component_id, None)?;
-        installed.push(json!({ "component": component_id, "binary": binary.display().to_string() }));
+        installed
+            .push(json!({ "component": component_id, "binary": binary.display().to_string() }));
     }
     Ok(json!({ "profile": "developer", "installed": installed }))
 }
 
-
 /// Locate the installed binary for a component without running a probe.
-pub(super) fn component_binary(project_root: &Path, component_id: &str) -> Result<PathBuf, Failure> {
+pub(super) fn component_binary(
+    project_root: &Path,
+    component_id: &str,
+) -> Result<PathBuf, Failure> {
     let manifest = load_manifest(project_root)?;
     let comp = component(&manifest, component_id)?;
     let architecture = linux_architecture()?;
@@ -1003,7 +1154,14 @@ pub(super) fn component_binary(project_root: &Path, component_id: &str) -> Resul
         project_components_root(project_root),
         legacy_components_root(),
     ] {
-        if let Some(found) = find_installed(location.as_deref(), component_id, &active, architecture, &artifact, false)? {
+        if let Some(found) = find_installed(
+            location.as_deref(),
+            component_id,
+            &active,
+            architecture,
+            &artifact,
+            false,
+        )? {
             return Ok(found);
         }
     }

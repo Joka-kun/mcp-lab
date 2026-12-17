@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::fs::{Mode, chown, chmod, stat};
+use rustix::fs::{Mode, chmod, chown, stat};
 use rustix::process::{Gid, Uid, getuid};
 
 use crate::native_process::{self, Output};
@@ -94,8 +94,7 @@ impl Runner for RealRunner {
                     let chars: Vec<char> = detail.chars().collect();
                     let start = chars.len().saturating_sub(1500);
                     let tail: String = chars[start..].iter().collect();
-                    let head: String =
-                        argv.iter().take(5).cloned().collect::<Vec<_>>().join(" ");
+                    let head: String = argv.iter().take(5).cloned().collect::<Vec<_>>().join(" ");
                     return Err(DeployError(format!(
                         "`{head}` failed ({}): {tail}",
                         output.returncode
@@ -121,7 +120,11 @@ pub fn compose_argv(root: &Path, args: &[&str]) -> Vec<String> {
 }
 
 /// Fixed-argv update invocation: ``bash <script> --confirm [flags]``.
-pub fn update_argv(script: &Path, include_broker: bool, expected_head: Option<&str>) -> Vec<String> {
+pub fn update_argv(
+    script: &Path,
+    include_broker: bool,
+    expected_head: Option<&str>,
+) -> Vec<String> {
     let mut argv = vec![
         "bash".to_string(),
         script.to_string_lossy().into_owned(),
@@ -139,10 +142,7 @@ pub fn update_argv(script: &Path, include_broker: bool, expected_head: Option<&s
 
 /// Fixed-argv ``docker compose logs`` invocation (no follow).
 pub fn logs_argv(root: &Path, service: Option<&str>, tail: i64) -> Vec<String> {
-    let mut argv = compose_argv(
-        root,
-        &["logs", "--tail", &tail.to_string()],
-    );
+    let mut argv = compose_argv(root, &["logs", "--tail", &tail.to_string()]);
     if let Some(service) = service {
         argv.push(service.to_string());
     }
@@ -250,7 +250,11 @@ pub fn detect_docker_identity(runner: &dyn Runner) -> (String, String) {
     if let Ok(info) = stat(&socket_path) {
         gid = info.st_gid.to_string();
     } else if let Some(getent) = which("getent") {
-        let argv = vec![getent.to_string_lossy().into_owned(), "group".into(), "docker".into()];
+        let argv = vec![
+            getent.to_string_lossy().into_owned(),
+            "group".into(),
+            "docker".into(),
+        ];
         if let Ok(output) = runner.run(Path::new("."), &argv, Duration::from_secs(10), false)
             && output.returncode == 0
         {
@@ -273,12 +277,19 @@ pub fn git_sha(runner: &dyn Runner, root: &Path) -> String {
 
 /// True when sudo can run without a password or terminal.
 fn sudo_usable(runner: &dyn Runner, root: &Path, sudo: &Path) -> bool {
-    let argv = vec![sudo.to_string_lossy().into_owned(), "-n".into(), "true".into()];
+    let argv = vec![
+        sudo.to_string_lossy().into_owned(),
+        "-n".into(),
+        "true".into(),
+    ];
     matches!(runner.run(root, &argv, Duration::from_secs(30), false), Ok(o) if o.returncode == 0)
 }
 
 /// Create the host state root; return (path, the GID the Broker joins).
-pub fn ensure_state_root(runner: &dyn Runner, root: &Path) -> Result<(PathBuf, String), DeployError> {
+pub fn ensure_state_root(
+    runner: &dyn Runner,
+    root: &Path,
+) -> Result<(PathBuf, String), DeployError> {
     let state_root = PathBuf::from(
         read_env(root)
             .get("MCP_LAB_STATE_ROOT")
@@ -286,7 +297,9 @@ pub fn ensure_state_root(runner: &dyn Runner, root: &Path) -> Result<(PathBuf, S
             .unwrap_or_else(|| DEFAULT_STATE_ROOT.to_string()),
     );
     if !state_root.is_absolute() {
-        return Err(DeployError("MCP_LAB_STATE_ROOT must be an absolute path".into()));
+        return Err(DeployError(
+            "MCP_LAB_STATE_ROOT must be an absolute path".into(),
+        ));
     }
     if !state_root.exists() {
         let sudo = which("sudo");
@@ -313,7 +326,9 @@ pub fn ensure_state_root(runner: &dyn Runner, root: &Path) -> Result<(PathBuf, S
     let uid = Uid::from_raw(CONTAINER_UID);
     let gid = Gid::from_raw(CONTAINER_GID);
     let gid_str;
-    if chown(&state_root, Some(uid), Some(gid)).is_ok() && chmod(&state_root, Mode::from_bits_truncate(0o2710)).is_ok() {
+    if chown(&state_root, Some(uid), Some(gid)).is_ok()
+        && chmod(&state_root, Mode::from_bits_truncate(0o2710)).is_ok()
+    {
         gid_str = CONTAINER_GID.to_string();
     } else if let Some(sudo) = which("sudo")
         && sudo_usable(runner, root, &sudo)
@@ -384,8 +399,14 @@ pub fn require_docker(runner: &dyn Runner, root: &Path) -> Result<(), DeployErro
                 .into(),
         ));
     }
-    let server = vec!["docker".to_string(), "info".into(), "--format".into(), "{{.ServerVersion}}".into()];
-    if !matches!(runner.run(root, &server, Duration::from_secs(30), false), Ok(o) if o.returncode == 0) {
+    let server = vec![
+        "docker".to_string(),
+        "info".into(),
+        "--format".into(),
+        "{{.ServerVersion}}".into(),
+    ];
+    if !matches!(runner.run(root, &server, Duration::from_secs(30), false), Ok(o) if o.returncode == 0)
+    {
         return Err(DeployError(
             "Docker daemon is not reachable. Start Docker (for example `sudo systemctl start docker` \
              or Docker Desktop) and re-run ./mcp-lab install."
@@ -393,7 +414,8 @@ pub fn require_docker(runner: &dyn Runner, root: &Path) -> Result<(), DeployErro
         ));
     }
     let plugin = vec!["docker".to_string(), "compose".into(), "version".into()];
-    if !matches!(runner.run(root, &plugin, Duration::from_secs(30), false), Ok(o) if o.returncode == 0) {
+    if !matches!(runner.run(root, &plugin, Duration::from_secs(30), false), Ok(o) if o.returncode == 0)
+    {
         return Err(DeployError(
             "Docker Compose plugin is missing. Install docker-compose-plugin and re-run ./mcp-lab install."
                 .into(),
@@ -411,14 +433,14 @@ pub fn check_platform() {
              (Linux x86_64/aarch64); continuing under Docker Desktop"
         );
     } else if !matches!(machine.as_str(), "x86_64" | "amd64" | "aarch64" | "arm64") {
-        eprintln!(
-            "mcp-lab: warning: architecture {machine} is not qualified (x86_64/aarch64)"
-        );
+        eprintln!("mcp-lab: warning: architecture {machine} is not qualified (x86_64/aarch64)");
     }
 }
 
 fn build(runner: &dyn Runner, root: &Path) -> Result<(), DeployError> {
-    println!("mcp-lab: building the pinned image (components are checksum-verified during build)...");
+    println!(
+        "mcp-lab: building the pinned image (components are checksum-verified during build)..."
+    );
     runner.compose(root, &["build", "mcp"], BUILD_TIMEOUT, true)?;
     Ok(())
 }
@@ -459,9 +481,21 @@ pub fn wait_ready(runner: &dyn Runner, root: &Path, timeout: Duration) -> Result
             }
         }
         if Instant::now() >= deadline {
-            let logs = runner.compose(root, &["logs", "--tail", "40"], Duration::from_secs(60), false);
+            let logs = runner.compose(
+                root,
+                &["logs", "--tail", "40"],
+                Duration::from_secs(60),
+                false,
+            );
             let tail = logs.map(|l| l.stdout).unwrap_or_default();
-            let tail: String = tail.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+            let tail: String = tail
+                .chars()
+                .rev()
+                .take(2000)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
             return Err(DeployError(format!(
                 "Broker did not become healthy within {:.0}s (last status: {}). \
                  Recent logs:\n{tail}",
@@ -483,9 +517,21 @@ pub fn wait_ready(runner: &dyn Runner, root: &Path, timeout: Duration) -> Result
             return Ok(());
         }
         if Instant::now() >= deadline {
-            let logs = runner.compose(root, &["logs", "--tail", "40"], Duration::from_secs(60), false);
+            let logs = runner.compose(
+                root,
+                &["logs", "--tail", "40"],
+                Duration::from_secs(60),
+                false,
+            );
             let tail = logs.map(|l| l.stdout).unwrap_or_default();
-            let tail: String = tail.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+            let tail: String = tail
+                .chars()
+                .rev()
+                .take(2000)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
             return Err(DeployError(format!(
                 "Core did not report ready within {:.0}s. Recent logs:\n{tail}",
                 timeout.as_secs_f64()
@@ -528,7 +574,11 @@ pub struct InstallReport {
 }
 
 /// Full idempotent installation: checks, .env, state root, build, up, smoke.
-pub fn install(runner: &dyn Runner, root: &Path, skip_build: bool) -> Result<InstallReport, DeployError> {
+pub fn install(
+    runner: &dyn Runner,
+    root: &Path,
+    skip_build: bool,
+) -> Result<InstallReport, DeployError> {
     check_platform();
     require_docker(runner, root)?;
     let (socket_path, docker_gid) = detect_docker_identity(runner);
@@ -590,7 +640,10 @@ pub fn logs(
             .status()
             .map_err(|e| DeployError(format!("`docker compose logs` failed to start: {e}")))?;
         if !status.success() {
-            return Err(DeployError(format!("`docker compose logs` failed ({})", status.code().unwrap_or(-1))));
+            return Err(DeployError(format!(
+                "`docker compose logs` failed ({})",
+                status.code().unwrap_or(-1)
+            )));
         }
         return Ok(());
     }
@@ -730,7 +783,9 @@ fn shellexpand(value: &str) -> String {
 
 /// True when the state directory is owned by the container identity.
 pub fn container_owned_state(root: &Path, state_dir: Option<&Path>) -> bool {
-    let state_root = state_dir.map(PathBuf::from).unwrap_or_else(|| state_root_from_env(root));
+    let state_root = state_dir
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state_root_from_env(root));
     if !state_root.exists() {
         return false;
     }
@@ -823,11 +878,7 @@ pub fn update_default(
 ) -> Result<(), DeployError> {
     update(&RealRunner, root, include_broker, expected_head)
 }
-pub fn uninstall_default(
-    root: &Path,
-    purge: bool,
-    confirmed: bool,
-) -> Result<(), DeployError> {
+pub fn uninstall_default(root: &Path, purge: bool, confirmed: bool) -> Result<(), DeployError> {
     uninstall(&RealRunner, root, purge, confirmed)
 }
 pub fn delegate_state_command_default(
@@ -963,7 +1014,9 @@ mod tests {
             _timeout: Duration,
             _check: bool,
         ) -> Result<Output, DeployError> {
-            self.calls.borrow_mut().push((root.to_path_buf(), argv.to_vec()));
+            self.calls
+                .borrow_mut()
+                .push((root.to_path_buf(), argv.to_vec()));
             if self.fail_script && argv.first().map(String::as_str) == Some("bash") {
                 return Ok(Output {
                     returncode: 1,
@@ -1056,7 +1109,9 @@ mod tests {
             a[1] == "compose" && a.contains(&"up".to_string()) && a.contains(&"-d".to_string())
         }));
         assert!(compose_calls.iter().any(|a| {
-            a[1] == "compose" && a.contains(&"exec".to_string()) && a.contains(&"components".to_string())
+            a[1] == "compose"
+                && a.contains(&"exec".to_string())
+                && a.contains(&"components".to_string())
         }));
         assert_eq!(report.status, "installed");
         assert_eq!(report.components.len(), 4);
@@ -1090,7 +1145,11 @@ mod tests {
     fn update_passes_expected_head_as_literal_argument() {
         let (_dir, root) = temp_root();
         std::fs::create_dir_all(root.join("scripts")).unwrap();
-        std::fs::write(root.join("scripts").join("compose-update.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::write(
+            root.join("scripts").join("compose-update.sh"),
+            "#!/bin/sh\n",
+        )
+        .unwrap();
         let head = "a".repeat(40);
         let runner = RecordingRunner::new();
         update(&runner, &root, false, Some(&head)).unwrap();
@@ -1103,7 +1162,10 @@ mod tests {
             bash_call.1,
             vec![
                 "bash",
-                &root.join("scripts").join("compose-update.sh").to_string_lossy(),
+                &root
+                    .join("scripts")
+                    .join("compose-update.sh")
+                    .to_string_lossy(),
                 "--confirm",
                 "--expected-head",
                 &head
@@ -1115,7 +1177,11 @@ mod tests {
     fn update_failure_carries_the_rollback_receipt() {
         let (_dir, root) = temp_root();
         std::fs::create_dir_all(root.join("scripts")).unwrap();
-        std::fs::write(root.join("scripts").join("compose-update.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::write(
+            root.join("scripts").join("compose-update.sh"),
+            "#!/bin/sh\n",
+        )
+        .unwrap();
         let runner = RecordingRunner {
             calls: RefCell::new(Vec::new()),
             fail_script: true,
@@ -1152,8 +1218,14 @@ mod tests {
         )
         .unwrap();
         let values = read_env(&root);
-        assert_eq!(values.get("MCP_LAB_IMAGE").map(String::as_str), Some("mcp-lab:local"));
-        assert_eq!(values.get("MCP_LAB_DOCKER_GID").map(String::as_str), Some("999"));
+        assert_eq!(
+            values.get("MCP_LAB_IMAGE").map(String::as_str),
+            Some("mcp-lab:local")
+        );
+        assert_eq!(
+            values.get("MCP_LAB_DOCKER_GID").map(String::as_str),
+            Some("999")
+        );
         assert_eq!(values.get("BARE").map(String::as_str), Some("value"));
     }
 
@@ -1169,9 +1241,18 @@ mod tests {
         let second = std::fs::read_to_string(root.join(".env")).unwrap();
         assert_eq!(first, second);
         let values = read_env(&root);
-        assert_eq!(values.get("MCP_LAB_DOCKER_GID").map(String::as_str), Some("999"));
-        assert_eq!(values.get("MCP_LAB_GIT_SHA").map(String::as_str), Some("abc123"));
-        assert_eq!(values.get("MCP_LAB_IMAGE").map(String::as_str), Some("mcp-lab:local"));
+        assert_eq!(
+            values.get("MCP_LAB_DOCKER_GID").map(String::as_str),
+            Some("999")
+        );
+        assert_eq!(
+            values.get("MCP_LAB_GIT_SHA").map(String::as_str),
+            Some("abc123")
+        );
+        assert_eq!(
+            values.get("MCP_LAB_IMAGE").map(String::as_str),
+            Some("mcp-lab:local")
+        );
     }
 
     #[test]
@@ -1180,7 +1261,13 @@ mod tests {
         let runner = RecordingRunner::new();
         // service_running returns false (no container id from empty ps output),
         // so delegate falls back to `run --rm`.
-        let _ = delegate_state_command(&runner, &root, &["status".to_string()], Duration::from_secs(60), "mcp");
+        let _ = delegate_state_command(
+            &runner,
+            &root,
+            &["status".to_string()],
+            Duration::from_secs(60),
+            "mcp",
+        );
         let calls = runner.calls.borrow();
         assert!(calls.iter().any(|(_, argv)| {
             argv.first().map(String::as_str) == Some("docker")

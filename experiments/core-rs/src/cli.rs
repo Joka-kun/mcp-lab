@@ -15,29 +15,34 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    Failure, Payload,
-    artifacts,
-    broker,
-    codebase_docs,
-    extras,
-    infrastructure,
-    inventory,
-    lab,
-    migration_receipt,
-    openspec_native,
-    project_catalog,
-    projects_cli,
-    registry_cli,
-    store_migration,
-    workspace_cli,
-    fixture::Fixture,
+    Failure, Payload, artifacts, broker, codebase_docs, extras, fixture::Fixture, infrastructure,
+    inventory, lab, migration_receipt, openspec_native, project_catalog, projects_cli,
+    registry_cli, store_migration, workspace_cli,
 };
 
 /// Top-level commands the CLI owns. `server run` stays on the main.rs path.
 const COMMANDS: &[&str] = &[
-    "status", "doctor", "infra", "backup", "restore", "components", "bootstrap",
-    "documents", "workspace", "project", "codebase", "openspec", "workflow",
-    "broker", "install", "start", "stop", "restart", "update", "logs", "uninstall",
+    "status",
+    "doctor",
+    "infra",
+    "backup",
+    "restore",
+    "components",
+    "bootstrap",
+    "documents",
+    "workspace",
+    "project",
+    "codebase",
+    "openspec",
+    "workflow",
+    "broker",
+    "install",
+    "start",
+    "stop",
+    "restart",
+    "update",
+    "logs",
+    "uninstall",
     "--version",
 ];
 
@@ -67,7 +72,10 @@ struct Parsed {
 
 impl Parsed {
     fn flag(&self, key: &str) -> Option<&str> {
-        self.flags.get(key).and_then(|v| v.last()).map(String::as_str)
+        self.flags
+            .get(key)
+            .and_then(|v| v.last())
+            .map(String::as_str)
     }
     fn flag_bool(&self, key: &str) -> bool {
         self.flags.contains_key(key)
@@ -94,7 +102,10 @@ fn parse(rest: &[std::ffi::OsString]) -> Parsed {
                 }
                 _ => None,
             };
-            flags.entry(key.to_owned()).or_default().push(value.unwrap_or_default());
+            flags
+                .entry(key.to_owned())
+                .or_default()
+                .push(value.unwrap_or_default());
         } else {
             pos.push(text);
         }
@@ -151,7 +162,11 @@ pub(super) fn resolve_state_dir(rest: &[std::ffi::OsString]) -> PathBuf {
 }
 
 /// Dispatch one parsed CLI invocation against `state_dir`. Returns the exit code.
-pub(super) fn dispatch_to(args: Vec<std::ffi::OsString>, state_dir: &std::path::Path, out: &mut impl Write) -> i32 {
+pub(super) fn dispatch_to(
+    args: Vec<std::ffi::OsString>,
+    state_dir: &std::path::Path,
+    out: &mut impl Write,
+) -> i32 {
     let command = args[0].to_string_lossy().into_owned();
     let rest = &args[1..];
     let parsed = parse(rest);
@@ -220,7 +235,11 @@ fn status(out: &mut impl Write, fixture: &Fixture<'_>) -> i32 {
 fn doctor(out: &mut impl Write, state_dir: &std::path::Path) -> i32 {
     let state = if !state_dir.exists() {
         "missing"
-    } else if state_dir.metadata().map(|m| m.permissions().readonly()).unwrap_or(true) {
+    } else if state_dir
+        .metadata()
+        .map(|m| m.permissions().readonly())
+        .unwrap_or(true)
+    {
         "unavailable"
     } else {
         "available"
@@ -282,7 +301,9 @@ fn infra(out: &mut impl Write, parsed: &Parsed) -> i32 {
             let (Some(target), Some(operation)) = (parsed.pos_at(1), parsed.pos_at(2)) else {
                 return missing(out, "infra policy target_id operation_id");
             };
-            let arguments = parsed.flag("--arguments").and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+            let arguments = parsed
+                .flag("--arguments")
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
             match infrastructure::infrastructure_policy(target, operation, arguments.as_ref()) {
                 Ok(p) => {
                     let allowed = p.structured["allowed"] == true;
@@ -302,8 +323,13 @@ fn infra(out: &mut impl Write, parsed: &Parsed) -> i32 {
             let Some(key) = parsed.flag("--key") else {
                 return missing(out, "infra plan --key");
             };
-            let arguments = parsed.flag("--arguments").and_then(|raw| serde_json::from_str::<Value>(raw).ok());
-            let ttl = parsed.flag("--ttl").and_then(|v| v.parse::<i64>().ok()).unwrap_or(300);
+            let arguments = parsed
+                .flag("--arguments")
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+            let ttl = parsed
+                .flag("--ttl")
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(300);
             let request = req!(
                 out,
                 infrastructure::PlanRequest,
@@ -367,7 +393,10 @@ fn infra(out: &mut impl Write, parsed: &Parsed) -> i32 {
         }
         Some("reconcile") => emit_list(out, infrastructure::infrastructure_reconcile()),
         Some("register") => infra_register(out, parsed),
-        _ => missing(out, "infra <status|docker|targets|register|policy|plan|confirm|recover|execute|reconcile>"),
+        _ => missing(
+            out,
+            "infra <status|docker|targets|register|policy|plan|confirm|recover|execute|reconcile>",
+        ),
     }
 }
 
@@ -386,15 +415,24 @@ fn backup(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed, writable
             let Some(path) = parsed.pos_at(1) else {
                 return missing(out, "backup restore path");
             };
-            emit_obj(out, lab::lab_backup(fixture, writable, "restore", Some(path), true))
+            emit_obj(
+                out,
+                lab::lab_backup(fixture, writable, "restore", Some(path), true),
+            )
         }
         Some("restore-beads") => {
-            let (Some(path), Some(workspace)) = (parsed.pos_at(1), parsed.flag("--workspace-id")) else {
+            let (Some(path), Some(workspace)) = (parsed.pos_at(1), parsed.flag("--workspace-id"))
+            else {
                 return missing(out, "backup restore-beads path --workspace-id");
             };
             emit_obj(
                 out,
-                lab::lab_restore_beads(fixture, workspace, path, parsed.flag_bool("--beads-quiesced")),
+                lab::lab_restore_beads(
+                    fixture,
+                    workspace,
+                    path,
+                    parsed.flag_bool("--beads-quiesced"),
+                ),
             )
         }
         _ => missing(out, "backup <create|list|verify|restore|restore-beads>"),
@@ -416,7 +454,10 @@ fn restore(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed, writabl
     let Some(backup) = parsed.pos_at(0) else {
         return missing(out, "restore backup");
     };
-    emit_obj(out, lab::lab_backup(fixture, writable, "restore", Some(backup), true))
+    emit_obj(
+        out,
+        lab::lab_backup(fixture, writable, "restore", Some(backup), true),
+    )
 }
 
 fn documents(out: &mut impl Write, parsed: &Parsed) -> i32 {
@@ -550,7 +591,10 @@ fn workspace(
                 }
             }
         }
-        _ => missing(out, "workspace <list|add|rename|repair|store-migrate|store-rollback|store-status|remove>"),
+        _ => missing(
+            out,
+            "workspace <list|add|rename|repair|store-migrate|store-rollback|store-status|remove>",
+        ),
     }
 }
 
@@ -612,8 +656,14 @@ fn project(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed) -> i32 
             let (Some(id), Some(section)) = (parsed.pos_at(1), parsed.pos_at(2)) else {
                 return missing(out, "project github project_id section");
             };
-            let limit = parsed.flag("--limit").and_then(|v| v.parse::<u16>().ok()).unwrap_or(20);
-            emit_obj(out, projects_cli::project_github(fixture, id, section, limit))
+            let limit = parsed
+                .flag("--limit")
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(20);
+            emit_obj(
+                out,
+                projects_cli::project_github(fixture, id, section, limit),
+            )
         }
         _ => missing(out, "project <attach|list|show|github|git|import|move>"),
     }
@@ -637,7 +687,10 @@ fn project_git(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed) -> 
             let Some(id) = parsed.pos_at(2) else {
                 return missing(out, "project git history workspace_id");
             };
-            let limit = parsed.flag("--limit").and_then(|v| v.parse::<u16>().ok()).unwrap_or(20);
+            let limit = parsed
+                .flag("--limit")
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(20);
             let path = parsed.flag("--path");
             let mut map = serde_json::Map::new();
             map.insert("limit".into(), json!(limit));
@@ -709,7 +762,10 @@ fn project_git(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed) -> 
                 extras::project_git_merge_apply(fixture, plan_id, parsed.flag_bool("--confirm")),
             )
         }
-        _ => missing(out, "project git <inspect|branches|history|remotes|validate|compare|merge-preview|merge-apply>"),
+        _ => missing(
+            out,
+            "project git <inspect|branches|history|remotes|validate|compare|merge-preview|merge-apply>",
+        ),
     }
 }
 
@@ -724,7 +780,14 @@ fn codebase(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed) -> i32
                 return missing(out, "codebase index --coverage-path");
             }
             let mode = parsed.flag("--mode").unwrap_or("fast");
-            match codebase_docs::codebase_index(fixture, id, "unknown", coverage, mode.into(), false) {
+            match codebase_docs::codebase_index(
+                fixture,
+                id,
+                "unknown",
+                coverage,
+                mode.into(),
+                false,
+            ) {
                 Ok(p) => emit(out, &json!({"status": "indexed", "receipt": p.structured})),
                 Err(e) => {
                     let _ = writeln!(out, "mcp-lab: {e}");
@@ -739,10 +802,21 @@ fn codebase(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed) -> i32
             let coverage = parsed.flag_list("--coverage-path");
             let require_fresh = parsed.flag_bool("--require-fresh");
             if require_fresh && coverage.is_empty() {
-                let _ = writeln!(out, "mcp-lab: --require-fresh needs at least one --coverage-path");
+                let _ = writeln!(
+                    out,
+                    "mcp-lab: --require-fresh needs at least one --coverage-path"
+                );
                 return 2;
             }
-            match codebase_docs::codebase_status(fixture, id, if coverage.is_empty() { None } else { Some(coverage) }) {
+            match codebase_docs::codebase_status(
+                fixture,
+                id,
+                if coverage.is_empty() {
+                    None
+                } else {
+                    Some(coverage)
+                },
+            ) {
                 Ok(p) => {
                     let fresh = p.structured["fresh"] == true;
                     emit(out, &p.structured);
@@ -770,8 +844,14 @@ fn openspec(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed) -> i32
             if parsed.flag_bool("--specs") {
                 args.insert("specs".into(), json!(true));
             }
-            args.insert("sort".into(), json!(parsed.flag("--sort").unwrap_or("recent")));
-            emit_native(out, openspec_native::call(fixture, openspec_native::Tool::List, Value::Object(args)))
+            args.insert(
+                "sort".into(),
+                json!(parsed.flag("--sort").unwrap_or("recent")),
+            );
+            emit_native(
+                out,
+                openspec_native::call(fixture, openspec_native::Tool::List, Value::Object(args)),
+            )
         }
         Some("show") => {
             let Some(item) = parsed.pos_at(1) else {
@@ -783,7 +863,10 @@ fn openspec(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed) -> i32
             if let Some(ty) = parsed.flag("--type") {
                 args.insert("type".into(), json!(ty));
             }
-            emit_native(out, openspec_native::call(fixture, openspec_native::Tool::Show, Value::Object(args)))
+            emit_native(
+                out,
+                openspec_native::call(fixture, openspec_native::Tool::Show, Value::Object(args)),
+            )
         }
         Some("validate") => {
             let Some(item) = parsed.pos_at(1) else {
@@ -792,7 +875,14 @@ fn openspec(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed) -> i32
             let mut args = serde_json::Map::new();
             args.insert("workspace_id".into(), json!(workspace_id));
             args.insert("item".into(), json!(item));
-            emit_native(out, openspec_native::call(fixture, openspec_native::Tool::Validate, Value::Object(args)))
+            emit_native(
+                out,
+                openspec_native::call(
+                    fixture,
+                    openspec_native::Tool::Validate,
+                    Value::Object(args),
+                ),
+            )
         }
         Some("archive") => {
             let Some(change) = parsed.pos_at(1) else {
@@ -843,7 +933,11 @@ fn components(out: &mut impl Write, parsed: &Parsed, project_root: &std::path::P
             };
             match artifacts::install_component(project_root, component, parsed.flag("--version")) {
                 Ok(binary) => {
-                    let _ = writeln!(out, "Installed candidate: {component} -> {}", binary.display());
+                    let _ = writeln!(
+                        out,
+                        "Installed candidate: {component} -> {}",
+                        binary.display()
+                    );
                     let _ = writeln!(
                         out,
                         "The candidate is not activated or qualified by installation alone."
@@ -880,11 +974,15 @@ fn components(out: &mut impl Write, parsed: &Parsed, project_root: &std::path::P
             if healthy { 0 } else { 1 }
         }
         Some("activate") => {
-            let (Some(component), Some(version)) = (parsed.pos_at(1), parsed.flag("--version")) else {
+            let (Some(component), Some(version)) = (parsed.pos_at(1), parsed.flag("--version"))
+            else {
                 return missing(out, "components activate component --version");
             };
             if !parsed.flag_bool("--confirm") {
-                let _ = writeln!(out, "mcp-lab: component activation requires explicit confirmation");
+                let _ = writeln!(
+                    out,
+                    "mcp-lab: component activation requires explicit confirmation"
+                );
                 return 2;
             }
             match artifacts::activate_component(project_root, component, version, true) {
@@ -900,7 +998,10 @@ fn components(out: &mut impl Write, parsed: &Parsed, project_root: &std::path::P
                 return missing(out, "components rollback component");
             };
             if !parsed.flag_bool("--confirm") {
-                let _ = writeln!(out, "mcp-lab: component rollback requires explicit confirmation");
+                let _ = writeln!(
+                    out,
+                    "mcp-lab: component rollback requires explicit confirmation"
+                );
                 return 2;
             }
             match artifacts::rollback_component(project_root, component, true) {
@@ -919,9 +1020,15 @@ fn components(out: &mut impl Write, parsed: &Parsed, project_root: &std::path::P
 fn bootstrap(out: &mut impl Write, project_root: &std::path::Path) -> i32 {
     match artifacts::bootstrap(project_root) {
         Ok(value) => {
-            let _ = writeln!(out, "Superpowers remains agent-side and is not installed as a daemon.");
+            let _ = writeln!(
+                out,
+                "Superpowers remains agent-side and is not installed as a daemon."
+            );
             emit(out, &value);
-            let _ = writeln!(out, "Installation does not imply native qualification or activation.");
+            let _ = writeln!(
+                out,
+                "Installation does not imply native qualification or activation."
+            );
             0
         }
         Err(e) => {
@@ -933,9 +1040,11 @@ fn bootstrap(out: &mut impl Write, project_root: &std::path::Path) -> i32 {
 
 /// `infra register name --provider ... --endpoint ... --operation ...`
 fn infra_register(out: &mut impl Write, parsed: &Parsed) -> i32 {
-    let (Some(name), Some(provider), Some(endpoint)) =
-        (parsed.pos_at(0), parsed.flag("--provider"), parsed.flag("--endpoint"))
-    else {
+    let (Some(name), Some(provider), Some(endpoint)) = (
+        parsed.pos_at(0),
+        parsed.flag("--provider"),
+        parsed.flag("--endpoint"),
+    ) else {
         return missing(out, "infra register name --provider --endpoint");
     };
     let operations = parsed.flag_list("--operation");
@@ -967,9 +1076,9 @@ fn missing(out: &mut impl Write, usage: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use crate::fixture::SCHEMA;
     use rusqlite::Connection;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     fn hermetic_dir() -> PathBuf {
@@ -980,7 +1089,10 @@ mod tests {
     }
 
     fn seed_db(dir: &std::path::Path, workspace: Option<(&str, &str)>) {
-        for name in ["workspace-snapshot.sqlite3", crate::fixture::WRITABLE_DATABASE] {
+        for name in [
+            "workspace-snapshot.sqlite3",
+            crate::fixture::WRITABLE_DATABASE,
+        ] {
             let db = Connection::open(dir.join(name)).unwrap();
             db.pragma_update(None, "user_version", SCHEMA).unwrap();
             db.execute_batch(
@@ -996,9 +1108,14 @@ mod tests {
                 .unwrap();
             }
             drop(db);
-            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o600)).unwrap();
+            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o600))
+                .unwrap();
         }
-        std::fs::set_permissions(dir.join("workspace-snapshot.sqlite3"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(
+            dir.join("workspace-snapshot.sqlite3"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
     }
 
     fn run(args: &[&str], dir: &std::path::Path) -> (i32, String) {
@@ -1038,7 +1155,10 @@ mod tests {
     #[test]
     fn workspace_list_prints_the_bare_array() {
         let dir = hermetic_dir();
-        seed_db(&dir, Some(("a1b2c3d4-0000-4000-8000-000000000001", "alpha")));
+        seed_db(
+            &dir,
+            Some(("a1b2c3d4-0000-4000-8000-000000000001", "alpha")),
+        );
         let (code, text) = run(&["workspace", "list"], &dir);
         assert_eq!(code, 0);
         let value: Value = serde_json::from_str(&text).unwrap();

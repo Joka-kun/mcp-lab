@@ -4,6 +4,7 @@
 //! Unix Domain Socket, speaks newline-delimited JSON frames and admits workers
 //! against aggregate resource budgets while auditing every request.
 
+use std::os::unix::fs::FileTypeExt;
 use std::{
     collections::HashMap,
     io::{Read, Write},
@@ -15,7 +16,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use std::os::unix::fs::FileTypeExt;
 
 use serde_json::{Value, json};
 
@@ -86,10 +86,16 @@ fn validate_image(image: &str, allowlist: &[String]) -> Result<(), Failure> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '/' | '_' | '@' | '-'))
     {
-        return Err(broker_error("invalid", "worker image is not a valid reference"));
+        return Err(broker_error(
+            "invalid",
+            "worker image is not a valid reference",
+        ));
     }
     if !allowlist.is_empty() && !allowlist.iter().any(|a| a == image) {
-        return Err(broker_error("denied", "worker image is not in the allowlist"));
+        return Err(broker_error(
+            "denied",
+            "worker image is not in the allowlist",
+        ));
     }
     Ok(())
 }
@@ -99,15 +105,24 @@ fn validate_argv(argv: &Value) -> Result<Vec<String>, Failure> {
         return Err(broker_error("invalid", "worker argv must be an array"));
     };
     if items.len() > MAX_ARGV {
-        return Err(broker_error("invalid", "worker argv exceeds the argument limit"));
+        return Err(broker_error(
+            "invalid",
+            "worker argv exceeds the argument limit",
+        ));
     }
     let mut out = Vec::new();
     for item in items {
         let Some(text) = item.as_str() else {
-            return Err(broker_error("invalid", "worker argv entries must be strings"));
+            return Err(broker_error(
+                "invalid",
+                "worker argv entries must be strings",
+            ));
         };
         if text.len() > MAX_ARG_LEN {
-            return Err(broker_error("invalid", "worker argv entry exceeds the length limit"));
+            return Err(broker_error(
+                "invalid",
+                "worker argv entry exceeds the length limit",
+            ));
         }
         out.push(text.to_string());
     }
@@ -127,11 +142,17 @@ fn validate_inputs(inputs: &Value, root: &Path) -> Result<Vec<PathBuf>, Failure>
     let mut out = Vec::new();
     for item in items {
         let Some(text) = item.as_str() else {
-            return Err(broker_error("invalid", "worker input entries must be strings"));
+            return Err(broker_error(
+                "invalid",
+                "worker input entries must be strings",
+            ));
         };
         let path = root.join(text);
         if !path.starts_with(root) {
-            return Err(broker_error("denied", "worker input escapes the execution root"));
+            return Err(broker_error(
+                "denied",
+                "worker input escapes the execution root",
+            ));
         }
         out.push(path);
     }
@@ -142,7 +163,11 @@ fn digest(request: &Value) -> String {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
     digest.update(serde_json::to_vec(request).unwrap_or_default());
-    digest.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    digest
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn audit(
@@ -168,7 +193,11 @@ impl Broker {
         let totals = self.current_totals();
         let free_cpu = (self.config.max_total_cpus - totals.cpus).max(0.0);
         let available_workers = if self.config.max_concurrent_workers > 0 {
-            Some(self.config.max_concurrent_workers.saturating_sub(totals.workers))
+            Some(
+                self.config
+                    .max_concurrent_workers
+                    .saturating_sub(totals.workers),
+            )
         } else {
             None
         };
@@ -212,7 +241,8 @@ impl Broker {
         let mut totals = Totals::default();
         if let Ok(workers) = self.workers.lock() {
             for worker in workers.values() {
-                if worker.state != "done" && worker.state != "failed" && worker.state != "cancelled" {
+                if worker.state != "done" && worker.state != "failed" && worker.state != "cancelled"
+                {
                     totals.workers += 1;
                     totals.cpus += RUN_CPUS;
                     totals.memory_bytes += RUN_MEMORY_BYTES;
@@ -256,14 +286,19 @@ impl Broker {
         }
         // Aggregate admission control.
         let totals = self.current_totals();
-        if self.config.max_concurrent_workers > 0 && totals.workers >= self.config.max_concurrent_workers {
+        if self.config.max_concurrent_workers > 0
+            && totals.workers >= self.config.max_concurrent_workers
+        {
             return Err(broker_error("admission", "worker budget exhausted"));
         }
         if totals.cpus + RUN_CPUS > self.config.max_total_cpus {
             return Err(broker_error("resource_impossible", "cpu budget exhausted"));
         }
         if totals.memory_bytes + RUN_MEMORY_BYTES > self.config.max_total_memory_bytes {
-            return Err(broker_error("resource_impossible", "memory budget exhausted"));
+            return Err(broker_error(
+                "resource_impossible",
+                "memory budget exhausted",
+            ));
         }
         if totals.pids + RUN_PIDS_LIMIT > self.config.max_total_pids {
             return Err(broker_error("resource_impossible", "pid budget exhausted"));
@@ -289,7 +324,10 @@ impl Broker {
                 );
                 Ok(json!({ "worker_id": worker_id, "state": "running" }))
             }
-            Err(error) => Err(broker_error("launch", format!("could not start worker: {error}"))),
+            Err(error) => Err(broker_error(
+                "launch",
+                format!("could not start worker: {error}"),
+            )),
         }
     }
 
@@ -360,18 +398,27 @@ impl Broker {
 
     fn git_workspace(&self, _operation: &str, request: &Value) -> Result<Value, Failure> {
         if request.get("confirmed") != Some(&json!(true)) {
-            return Err(broker_error("denied", "git operation requires explicit confirmation"));
+            return Err(broker_error(
+                "denied",
+                "git operation requires explicit confirmation",
+            ));
         }
         let workspace_id = request
             .get("workspace_id")
             .and_then(Value::as_str)
             .ok_or_else(|| broker_error("invalid", "git operation requires a workspace_id"))?;
         let Some(root) = &self.config.workspace_root else {
-            return Err(broker_error("denied", "git publication requires a workspace root"));
+            return Err(broker_error(
+                "denied",
+                "git publication requires a workspace root",
+            ));
         };
         let checkout = root.join(workspace_id);
         if !checkout.is_dir() {
-            return Err(broker_error("not_found", "workspace checkout is not registered"));
+            return Err(broker_error(
+                "not_found",
+                "workspace checkout is not registered",
+            ));
         }
         let branch = request
             .get("branch")
@@ -384,7 +431,10 @@ impl Broker {
         match status {
             Ok(output) if output.status.success() => {
                 if !output.stdout.is_empty() {
-                    return Err(broker_error("denied", "workspace checkout has uncommitted changes"));
+                    return Err(broker_error(
+                        "denied",
+                        "workspace checkout has uncommitted changes",
+                    ));
                 }
             }
             _ => return Err(broker_error("error", "could not read workspace git status")),
@@ -403,12 +453,18 @@ impl Broker {
                 "error",
                 String::from_utf8_lossy(&output.stderr).trim().to_string(),
             )),
-            Err(error) => Err(broker_error("error", format!("could not create branch: {error}"))),
+            Err(error) => Err(broker_error(
+                "error",
+                format!("could not create branch: {error}"),
+            )),
         }
     }
 
     fn handle(&self, request: &Value, peer_uid: Option<u32>) -> Value {
-        let operation = request.get("operation").and_then(Value::as_str).unwrap_or("");
+        let operation = request
+            .get("operation")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let digest = digest(request);
         let workspace_id = request.get("workspace_id").and_then(Value::as_str);
         let image = request.get("image").and_then(Value::as_str);
@@ -425,7 +481,11 @@ impl Broker {
         let response = match result {
             Ok(value) => json!({ "ok": true, "result": value }),
             Err(error) => {
-                outcome = if error.to_string().starts_with("denied") { "denied" } else { "error" };
+                outcome = if error.to_string().starts_with("denied") {
+                    "denied"
+                } else {
+                    "error"
+                };
                 detail = Some(error.to_string());
                 json!({ "ok": false, "error": { "code": outcome, "message": error.to_string() } })
             }
@@ -459,7 +519,10 @@ fn read_frame(stream: &mut UnixStream) -> Result<Vec<u8>, Failure> {
     loop {
         let read = stream.read(&mut chunk)?;
         if read == 0 {
-            return Err(broker_error("protocol", "connection closed before a complete frame"));
+            return Err(broker_error(
+                "protocol",
+                "connection closed before a complete frame",
+            ));
         }
         if let Some(newline) = chunk[..read].iter().position(|b| *b == b'\n') {
             frame.extend_from_slice(&chunk[..newline]);
@@ -506,31 +569,77 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
             "--data-dir" => data_dir = Some(PathBuf::from(next()?)),
             "--docker-endpoint" => docker_endpoint = next()?,
             "--image" => images.push(next()?),
-            "--allow-peer-uid" => peer_uids.push(next()?.parse().map_err(|_| broker_error("invalid", "peer uid must be numeric"))?),
-            "--max-connections" => max_connections = Some(next()?.parse().map_err(|_| broker_error("invalid", "max connections must be numeric"))?),
-            "--max-concurrent-workers" => max_workers = next()?.parse().map_err(|_| broker_error("invalid", "max workers must be numeric"))?,
-            "--max-total-cpus" => max_cpus = next()?.parse().map_err(|_| broker_error("invalid", "max cpus must be numeric"))?,
-            "--max-total-memory-mib" => max_memory_mib = next()?.parse().map_err(|_| broker_error("invalid", "max memory must be numeric"))?,
-            "--max-total-pids" => max_pids = next()?.parse().map_err(|_| broker_error("invalid", "max pids must be numeric"))?,
-            _ => return Err(broker_error("invalid", format!("unknown broker flag {text}"))),
+            "--allow-peer-uid" => peer_uids.push(
+                next()?
+                    .parse()
+                    .map_err(|_| broker_error("invalid", "peer uid must be numeric"))?,
+            ),
+            "--max-connections" => {
+                max_connections = Some(
+                    next()?
+                        .parse()
+                        .map_err(|_| broker_error("invalid", "max connections must be numeric"))?,
+                )
+            }
+            "--max-concurrent-workers" => {
+                max_workers = next()?
+                    .parse()
+                    .map_err(|_| broker_error("invalid", "max workers must be numeric"))?
+            }
+            "--max-total-cpus" => {
+                max_cpus = next()?
+                    .parse()
+                    .map_err(|_| broker_error("invalid", "max cpus must be numeric"))?
+            }
+            "--max-total-memory-mib" => {
+                max_memory_mib = next()?
+                    .parse()
+                    .map_err(|_| broker_error("invalid", "max memory must be numeric"))?
+            }
+            "--max-total-pids" => {
+                max_pids = next()?
+                    .parse()
+                    .map_err(|_| broker_error("invalid", "max pids must be numeric"))?
+            }
+            _ => {
+                return Err(broker_error(
+                    "invalid",
+                    format!("unknown broker flag {text}"),
+                ));
+            }
         }
     }
     let socket = socket.ok_or_else(|| broker_error("invalid", "broker run requires --socket"))?;
-    let execution_root = execution_root.ok_or_else(|| broker_error("invalid", "broker run requires --execution-root"))?;
-    let data_dir = data_dir.ok_or_else(|| broker_error("invalid", "broker run requires --data-dir"))?;
+    let execution_root = execution_root
+        .ok_or_else(|| broker_error("invalid", "broker run requires --execution-root"))?;
+    let data_dir =
+        data_dir.ok_or_else(|| broker_error("invalid", "broker run requires --data-dir"))?;
     if !socket.is_absolute() {
-        return Err(broker_error("invalid", "broker socket path must be absolute"));
+        return Err(broker_error(
+            "invalid",
+            "broker socket path must be absolute",
+        ));
     }
     if max_workers < 0 {
-        return Err(broker_error("invalid", "broker max_concurrent_workers must be nonnegative"));
+        return Err(broker_error(
+            "invalid",
+            "broker max_concurrent_workers must be nonnegative",
+        ));
     }
     if let Some(max) = max_connections {
         if max < 1 {
-            return Err(broker_error("invalid", "broker max_connections must be positive"));
+            return Err(broker_error(
+                "invalid",
+                "broker max_connections must be positive",
+            ));
         }
     }
     let max_total_cpus = if max_cpus > 0.0 { max_cpus } else { 8.0 };
-    let max_total_memory = if max_memory_mib > 0 { max_memory_mib * 1024 * 1024 } else { 8 * 1024 * 1024 * 1024 };
+    let max_total_memory = if max_memory_mib > 0 {
+        max_memory_mib * 1024 * 1024
+    } else {
+        8 * 1024 * 1024 * 1024
+    };
     let max_total_pids = if max_pids > 0 { max_pids } else { 256 };
     Ok(BrokerConfig {
         socket_path: socket,
@@ -585,7 +694,10 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> i32 {
                 let _ = std::fs::remove_file(&config.socket_path);
             }
             Ok(_) => {
-                eprintln!("mcp-lab: broker socket path is not a socket: {}", config.socket_path.display());
+                eprintln!(
+                    "mcp-lab: broker socket path is not a socket: {}",
+                    config.socket_path.display()
+                );
                 return 1;
             }
             Err(error) => {
@@ -604,7 +716,8 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> i32 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&config.socket_path, std::fs::Permissions::from_mode(0o600));
+        let _ =
+            std::fs::set_permissions(&config.socket_path, std::fs::Permissions::from_mode(0o600));
     }
     let broker = Arc::new(Broker {
         config,

@@ -2,10 +2,7 @@
 //!
 //! Ported from `src/mcp_lab/projects.py` (get_project, inspect_github_project).
 
-use std::{
-    process::Command,
-    time::Duration,
-};
+use std::{process::Command, time::Duration};
 
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
@@ -13,24 +10,55 @@ use serde_json::{Value, json};
 use crate::{Failure, Payload, fixture::Fixture, native_process};
 
 const GITHUB_SECTIONS: [&str; 7] = [
-    "repository", "issues", "pulls", "branches", "commits", "actions", "releases",
+    "repository",
+    "issues",
+    "pulls",
+    "branches",
+    "commits",
+    "actions",
+    "releases",
 ];
 
 fn github_fields(section: &str) -> &'static [&'static str] {
     match section {
         "repository" => &[
-            "id", "full_name", "description", "private", "default_branch", "html_url",
-            "archived", "has_issues",
+            "id",
+            "full_name",
+            "description",
+            "private",
+            "default_branch",
+            "html_url",
+            "archived",
+            "has_issues",
         ],
         "issues" => &["number", "title", "state", "html_url", "updated_at"],
-        "pulls" => &["number", "title", "state", "draft", "html_url", "updated_at"],
+        "pulls" => &[
+            "number",
+            "title",
+            "state",
+            "draft",
+            "html_url",
+            "updated_at",
+        ],
         "branches" => &["name", "protected", "commit"],
         "commits" => &["sha", "commit", "html_url"],
         "actions" => &[
-            "id", "name", "status", "conclusion", "head_sha", "html_url", "updated_at",
+            "id",
+            "name",
+            "status",
+            "conclusion",
+            "head_sha",
+            "html_url",
+            "updated_at",
         ],
         "releases" => &[
-            "id", "tag_name", "name", "draft", "prerelease", "html_url", "published_at",
+            "id",
+            "tag_name",
+            "name",
+            "draft",
+            "prerelease",
+            "html_url",
+            "published_at",
         ],
         _ => &[],
     }
@@ -109,14 +137,11 @@ pub(super) fn project_github(
     command.env_clear();
     command.env("PATH", "/usr/bin:/bin");
     command.env("GH_TOKEN", std::env::var("GH_TOKEN").unwrap_or_default());
-    let output = native_process::bounded(&mut command, &[], Duration::from_secs(30), 2 * 1024 * 1024)
-        .map_err(|error| format!("GitHub inspection failed: {error:?}"))?;
+    let output =
+        native_process::bounded(&mut command, &[], Duration::from_secs(30), 2 * 1024 * 1024)
+            .map_err(|error| format!("GitHub inspection failed: {error:?}"))?;
     if output.returncode != 0 {
-        return Err(format!(
-            "GitHub inspection failed: {}",
-            output.stderr.trim()
-        )
-        .into());
+        return Err(format!("GitHub inspection failed: {}", output.stderr.trim()).into());
     }
     let data: Value = serde_json::from_str(&output.stdout)
         .map_err(|_| "unexpected GitHub project response".to_string())?;
@@ -144,7 +169,11 @@ pub(super) fn project_github(
             }
             if matches!(section, "branches" | "commits") {
                 if let Some(commit) = selected.get("commit").and_then(Value::as_object) {
-                    let keep: &[&str] = if section == "branches" { &["sha"] } else { &["message"] };
+                    let keep: &[&str] = if section == "branches" {
+                        &["sha"]
+                    } else {
+                        &["message"]
+                    };
                     let mut sub = serde_json::Map::new();
                     for field in keep {
                         if let Some(value) = commit.get(*field) {

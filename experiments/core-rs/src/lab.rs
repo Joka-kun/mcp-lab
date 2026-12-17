@@ -1503,7 +1503,8 @@ pub(super) fn lab_restore_beads(
 ) -> Result<Payload, Failure> {
     if !quiesced {
         return Err(
-            "stop independent Beads writers and pass --beads-quiesced to confirm replacement".into(),
+            "stop independent Beads writers and pass --beads-quiesced to confirm replacement"
+                .into(),
         );
     }
     let manifest = verify_backup(fixture, bundle)?;
@@ -1518,14 +1519,14 @@ pub(super) fn lab_restore_beads(
     };
     let (source, records): (std::path::PathBuf, Map<String, Value>) =
         if let Some(stores) = manifest.get("beads_stores").and_then(Value::as_object) {
-            let entry = stores
-                .get(workspace_id)
-                .and_then(Value::as_object)
-                .ok_or("Beads restore requires an export captured for the original registered workspace")?;
+            let entry = stores.get(workspace_id).and_then(Value::as_object).ok_or(
+                "Beads restore requires an export captured for the original registered workspace",
+            )?;
             if entry.get("path").and_then(Value::as_str) != Some(workspace_root.as_str()) {
                 return Err(
-                    "Beads restore requires an export captured for the original registered workspace".into(),
-                );
+                "Beads restore requires an export captured for the original registered workspace"
+                    .into(),
+            );
             }
             let prefix = format!("{workspace_id}/");
             let records: Map<String, Value> = manifest
@@ -1542,13 +1543,19 @@ pub(super) fn lab_restore_beads(
             if records.is_empty() {
                 return Err("the bundle does not contain this workspace's Beads backup".into());
             }
-            (std::path::Path::new(bundle).join("beads").join(workspace_id), records)
+            (
+                std::path::Path::new(bundle)
+                    .join("beads")
+                    .join(workspace_id),
+                records,
+            )
         } else {
             let managed = manifest.get("beads_workspace");
             let expected = json!({ "id": workspace_id, "path": workspace_root });
             if managed != Some(&expected) {
                 return Err(
-                    "Beads restore requires a managed backup for the original registered workspace".into(),
+                    "Beads restore requires a managed backup for the original registered workspace"
+                        .into(),
                 );
             }
             let records = manifest

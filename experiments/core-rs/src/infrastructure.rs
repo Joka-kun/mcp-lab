@@ -3724,7 +3724,9 @@ fn validate_endpoint(endpoint: &str) -> Result<(), Failure> {
     let Some(rest) = endpoint.strip_prefix("ssh://") else {
         return Err("SSH target endpoint is invalid".into());
     };
-    let (userinfo, hostport) = rest.split_once('@').ok_or("SSH target endpoint is invalid")?;
+    let (userinfo, hostport) = rest
+        .split_once('@')
+        .ok_or("SSH target endpoint is invalid")?;
     let (host, port) = match hostport.split_once(':') {
         Some((host, port)) => (host, Some(port)),
         None => (hostport, None),
@@ -3738,7 +3740,9 @@ fn validate_endpoint(endpoint: &str) -> Result<(), Failure> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
     {
-        return Err("remote targets require ssh://user@host[:port] without paths or options".into());
+        return Err(
+            "remote targets require ssh://user@host[:port] without paths or options".into(),
+        );
     }
     if let Some(port) = port {
         let Ok(port) = port.parse::<u16>() else {
@@ -3752,7 +3756,10 @@ fn validate_endpoint(endpoint: &str) -> Result<(), Failure> {
 }
 
 fn sha256_valid(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 fn identifier_valid(value: &str) -> bool {
