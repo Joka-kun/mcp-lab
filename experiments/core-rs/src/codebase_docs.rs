@@ -907,6 +907,33 @@ fn dedup_coverage(paths: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+fn hash_component_binary(path: &Path) -> Result<String, Failure> {
+    const LIMIT: u64 = 512 * 1024 * 1024;
+    let unavailable = || fail("Codebase Memory is not installed");
+    let fd = open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| unavailable())?;
+    let before = fstat(&fd).map_err(|_| unavailable())?;
+    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
+        return Err(unavailable());
+    }
+    let size = u64::try_from(before.st_size).map_err(|_| unavailable())?;
+    if size == 0 || size > LIMIT {
+        return Err(unavailable());
+    }
+    let mut reader = std::fs::File::from(fd).take(LIMIT + 1);
+    let digest = crate::lab::hash_reader(&mut reader).map_err(|_| unavailable())?;
+    let count = LIMIT + 1 - reader.limit();
+    let after = fstat(reader.get_ref()).map_err(|_| unavailable())?;
+    if count != size || !crate::fixture::same_file_version(&before, &after) {
+        return Err(unavailable());
+    }
+    Ok(digest)
+}
+
 fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String), Failure> {
     let manifest = product.join("versions").join("components.lock.json");
     let manifest: Value = std::fs::read_to_string(&manifest)
@@ -973,11 +1000,7 @@ fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String),
     if !CBM_SHA256.is_match(binary_sha) {
         return Err(fail("Codebase Memory is not installed"));
     }
-    let binary_data = std::fs::read(&binary)
-        .ok()
-        .filter(|d| !d.is_empty() && d.len() <= 512 * 1024 * 1024)
-        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
-    if crate::lower_hex(&Sha256::digest(&binary_data)) != binary_sha {
+    if hash_component_binary(&binary)? != binary_sha {
         return Err(fail("Codebase Memory is not installed"));
     }
     Ok((
@@ -1744,6 +1767,35 @@ mod tests {
         let result = git_snapshot(&root);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(result.is_err(), "failed Git status is not a clean snapshot");
+    }
+
+    #[test]
+    fn component_hash_streams_regular_files_and_rejects_unsafe_sizes() -> Result<(), Failure> {
+        let root = std::env::temp_dir().join(format!("mcp-lab-cbm-hash-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let binary = root.join("binary");
+        let bytes = vec![42; 200_000];
+        std::fs::write(&binary, &bytes)?;
+        assert_eq!(
+            hash_component_binary(&binary)?,
+            crate::lower_hex(&Sha256::digest(&bytes))
+        );
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&binary, &link)?;
+        assert!(hash_component_binary(&link).is_err());
+        assert!(hash_component_binary(&root).is_err());
+        let file = std::fs::File::create(&binary)?;
+        assert!(hash_component_binary(&binary).is_err());
+        file.set_len(512 * 1024 * 1024 + 1)?;
+        assert!(hash_component_binary(&binary).is_err());
+        Ok(())
     }
 
     #[test]
