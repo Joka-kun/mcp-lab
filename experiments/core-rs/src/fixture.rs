@@ -645,10 +645,7 @@ fn sidecars_present(root: &Directory, base: &str) -> Result<[bool; 3], Failure> 
 }
 
 pub(super) fn check_workspace_id(value: &str) -> Result<(), Failure> {
-    if value
-        .chars()
-        .all(|c| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
-    {
+    if crate::python_text::is_blank(value) {
         return Err("workspace ID must be a non-empty string".into());
     }
     Ok(())

@@ -116,7 +116,10 @@ fn parse(mut args: Map<String, Value>) -> Result<Route, QueueError> {
                 "capacity requires workspace_id and does not support paging",
             ));
         }
-        if workspace_id.as_ref().is_some_and(|id| blank(id)) {
+        if workspace_id
+            .as_ref()
+            .is_some_and(|id| crate::python_text::is_blank(id))
+        {
             return Err(QueueError("a registered workspace ID is required"));
         }
         return Ok(Route::Capacity(capacity::Request {
@@ -135,7 +138,7 @@ fn parse(mut args: Map<String, Value>) -> Result<Route, QueueError> {
         }
     };
     match workspace_id {
-        Some(id) if blank(&id) => Err(QueueError(
+        Some(id) if crate::python_text::is_blank(&id) => Err(QueueError(
             "workspace_id must identify a registered workspace",
         )),
         Some(workspace) => Ok(Route::Scoped {
@@ -150,11 +153,6 @@ fn parse(mut args: Map<String, Value>) -> Result<Route, QueueError> {
         None if cursor.is_none() && limit == 20 => Ok(Route::Global),
         None => Err(QueueError("cursor and limit require workspace_id")),
     }
-}
-
-fn blank(id: &str) -> bool {
-    id.chars()
-        .all(|c| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
 }
 
 fn broker(fixture: &Fixture<'_>) -> Result<Option<Value>, Failure> {

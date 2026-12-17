@@ -151,6 +151,7 @@ jobs:
         run: |
           python check.py --bench > "$RUNNER_TEMP/rust-core-bench.jsonl"
           python check.py --bench-concurrent > "$RUNNER_TEMP/rust-core-bench-concurrent.jsonl"
+          python bench_workspace_list.py > "$RUNNER_TEMP/rust-core-bench-workspaces.jsonl"
           cat > "$RUNNER_TEMP/rust-core-bench-metadata.json" <<'JSON'
           {
             "baseline": "Python Core in the same workflow run",
@@ -172,6 +173,7 @@ jobs:
           path: |
             ${{ runner.temp }}/rust-core-bench.jsonl
             ${{ runner.temp }}/rust-core-bench-concurrent.jsonl
+            ${{ runner.temp }}/rust-core-bench-workspaces.jsonl
             ${{ runner.temp }}/rust-core-bench-metadata.json
           if-no-files-found: warn
           retention-days: 14

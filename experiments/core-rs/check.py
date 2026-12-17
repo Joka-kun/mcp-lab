@@ -461,14 +461,17 @@ class PreviewContract(unittest.TestCase):
             self.assertEqual(inventory(env), before)
 
 
-def benchmark(rounds=20, warm=25, *, name="project_list", make_fixture=fixture, core_command=None):
-    # Keep the small Python control, but also measure the real Core. Its
-    # larger catalog is reported separately rather than hiding that cost.
-    samples = {"core": [], "python": [], "rust": []}
+def benchmark(rounds=20, warm=25, *, name="project_list", make_fixture=fixture,
+              core_command=None, expected_rows=None, variants=("core", "python", "rust")):
+    samples = {kind: [] for kind in variants}
     order = list(samples)
     with make_fixture() as env:
         before = inventory(env)
         expected = sample("core", env, name=name, command=core_command)[0]
+        if expected_rows is not None:
+            rows = expected["structuredContent"]["result"]
+            if not isinstance(rows, list) or len(rows) != expected_rows:
+                raise AssertionError("MCP reply row count differs from the fixture")
         for _ in range(rounds):
             order = order[1:] + order[:1]
             for kind in order:
@@ -483,6 +486,8 @@ def benchmark(rounds=20, warm=25, *, name="project_list", make_fixture=fixture, 
             raise AssertionError("snapshot changed")
     for kind, group in samples.items():
         stats = {"variant": kind, "tools": group[0]["tools"], "operation": name}
+        if expected_rows is not None:
+            stats["rows"] = expected_rows
         for key in ("init_ms", "list_ms", "first_ms", "warm_ms", "rss_kib"):
             values = sorted(x for row in group for x in (row[key] if key == "warm_ms" else [row[key]]))
             stats[key] = {"n": len(values), "p50": round(median(values), 4),

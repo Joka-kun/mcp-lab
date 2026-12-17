@@ -23,6 +23,7 @@ mod openspec_native;
 mod project_catalog;
 mod project_name;
 mod project_remotes;
+mod python_text;
 mod queue_ledger;
 mod registry_cli;
 mod resource_report;

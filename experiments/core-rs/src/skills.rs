@@ -7,6 +7,7 @@ use sha1::{Digest, Sha1};
 use crate::{
     Failure, Payload,
     fixture::{Directory, Fixture},
+    python_text::{is_line_break, is_whitespace},
 };
 
 const MAX_SKILL_BYTES: u64 = 64 * 1024;
@@ -85,17 +86,6 @@ fn read_pinned_skill(dir: &Directory, pin: &SkillPin) -> Result<String, Failure>
     Ok(String::from_utf8(data)?)
 }
 
-fn is_python_whitespace(c: char) -> bool {
-    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
-}
-
-fn is_python_line_break(c: char) -> bool {
-    matches!(
-        c,
-        '\n'..='\r' | '\x1c'..='\x1e' | '\u{0085}' | '\u{2028}' | '\u{2029}'
-    )
-}
-
 fn skill_summary(content: &str) -> String {
     let frontmatter = content
         .strip_prefix("---\n")
@@ -107,7 +97,7 @@ fn skill_summary(content: &str) -> String {
         offset += line.len();
         let value = rest.strip_prefix("description:")?;
         // Python's (?m)^description:\s*(.+)$ may consume leading newlines.
-        let value_trimmed = value.trim_start_matches(is_python_whitespace);
+        let value_trimmed = value.trim_start_matches(is_whitespace);
         if value_trimmed.is_empty() {
             return value.chars().any(|c| c != '\n').then_some("");
         }
@@ -118,18 +108,14 @@ fn skill_summary(content: &str) -> String {
             // Only heading candidates matter: the empty segment from CRLF
             // (or a trailing separator) cannot match the heading prefix.
             content
-                .split(is_python_line_break)
+                .split(is_line_break)
                 .find(|line| line.starts_with("# "))
                 .unwrap_or("")
-                .trim_matches(is_python_whitespace)
+                .trim_matches(is_whitespace)
                 .trim_start_matches(['#', ' '])
-                .trim_matches(is_python_whitespace)
+                .trim_matches(is_whitespace)
         },
-        |value| {
-            value
-                .trim_matches(is_python_whitespace)
-                .trim_matches(['"', '\''])
-        },
+        |value| value.trim_matches(is_whitespace).trim_matches(['"', '\'']),
     );
     text.chars().take(160).collect()
 }

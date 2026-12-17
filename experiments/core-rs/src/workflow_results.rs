@@ -97,12 +97,7 @@ fn first_three<'a>(items: impl Iterator<Item = &'a str>) -> ([&'a str; 3], usize
 
 fn unit_failure(code: i64, tail: &str) -> Option<String> {
     // Match Python splitlines for the exact discovery-sentinel lines.
-    for line in tail.split(|c| {
-        matches!(
-            c,
-            '\r' | '\n' | '\x0b' | '\x0c' | '\x1c'..='\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}'
-        )
-    }) {
+    for line in tail.split(crate::python_text::is_line_break) {
         let reason = match line {
             "MCP_LAB_CHECK_DISCOVERY_FAILED" => {
                 "test discovery failed; select a matching operator-approved profile"

@@ -202,6 +202,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 .venv/bin/python experiments/core-rs/check_dev_read_file.py -v
 .venv/bin/python experiments/core-rs/check.py --bench
 .venv/bin/python experiments/core-rs/check.py --bench-concurrent
+.venv/bin/python experiments/core-rs/bench_workspace_list.py
 .venv/bin/python experiments/core-rs/check_skills.py --bench
 ```
 
@@ -543,6 +544,13 @@ HTTP и tunnel, Compose cutover и восстановление реестра �
   stdio-соединению, проверяет каждый ответ против Python Core и неизменность
   фикстуры. Выводит requests/s и p50/p95/p99 времени от начала пачки до
   получения ответа. Это не число одновременных Docker Workers и не production.
+- `bench_workspace_list.py` сравнивает реальный MCP-вызов `workspace_list`
+  через stdio на 3, 100 и 1000 синтетических строках, отдельно от `project_list`.
+  Каждый вариант получает одинаковое содержимое SQLite; порядок вариантов
+  меняется между 12 запусками, по 16 прогретых чтений на запуск. Сравниваются
+  полные ответы, число строк и неизменность Rust-снимка. Метрики JSONL
+  включают `rows`; CI сохраняет их в `rust-core-bench-workspaces.jsonl`.
+  Измерение включает транспорт и разбор ответа, а не только SQL или Rust.
 - Все варианты читают одну и ту же фикстуру. Python Core служит эталоном
   ответа; в skill-тесте его неизменённый читатель направлен на временную копию.
   Брокер, фоновые исполнители и живое состояние не тестируются, цифры не

@@ -269,8 +269,7 @@ fn approved(item: &RawValue) -> Result<Budget, &'static str> {
     let image: String = serde_json::from_str(item["worker_image"].get())
         .map_err(|_| "has an invalid worker image")?;
     if !bounded_profile_text(&image, 255)
-        || image.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
-            != image
+        || image.trim_matches(crate::python_text::is_whitespace) != image
     {
         return Err("has an invalid worker image");
     }
