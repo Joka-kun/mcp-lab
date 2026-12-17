@@ -34,3 +34,21 @@ fn whitespace_and_line_breaks_remain_distinct() {
         assert!(!is_whitespace(c) && !is_line_break(c), "{c:?}");
     }
 }
+
+#[test]
+fn unicode_text_matches_python_character_tables() {
+    // Python 3.12 str.isspace()/splitlines() reference tables. Explicit
+    // scalar ranges make this independent of Rust's Unicode predicates.
+    for c in (0..=0x10ffff).filter_map(char::from_u32) {
+        let cp = u32::from(c);
+        let whitespace = matches!(
+            cp,
+            0x09..=0x0d | 0x1c..=0x20 | 0x85 | 0xa0 | 0x1680
+                | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f
+                | 0x205f | 0x3000
+        );
+        let line_break = matches!(cp, 0x0a..=0x0d | 0x1c..=0x1e | 0x85 | 0x2028 | 0x2029);
+        assert_eq!(is_whitespace(c), whitespace, "whitespace {c:?}");
+        assert_eq!(is_line_break(c), line_break, "line break {c:?}");
+    }
+}
