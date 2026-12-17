@@ -451,3 +451,27 @@ fn scoped_reads_refuse_untrusted_inputs() {
     symlink(saved, alpha).unwrap();
     rejected(&mut s, args);
 }
+
+#[test]
+fn scoped_reads_refuse_replaced_source_root() {
+    let lab = Lab::new();
+    let mut s = lab.scoped();
+    let args = json!({"workspace_id":ID});
+    assert_eq!(
+        s.call(EXTRA[2], args.clone())["result"]["structuredContent"]["path_available"],
+        true
+    );
+    let sources = lab._home.path().join("sources");
+    let saved = lab._home.path().join("saved-sources");
+    fs::rename(&sources, &saved).unwrap();
+    private(&sources);
+    private(&sources.join("alpha"));
+    rejected(&mut s, args.clone());
+    fs::remove_dir(sources.join("alpha")).unwrap();
+    fs::remove_dir(&sources).unwrap();
+    fs::rename(saved, sources).unwrap();
+    assert_eq!(
+        s.call(EXTRA[2], args)["result"]["structuredContent"]["path_available"],
+        true
+    );
+}

@@ -193,19 +193,24 @@ impl Observer {
             return Err("invalid workspace".into());
         }
         self.registry.read(|db, root| {
-            let known = crate::openspec::registered_in(db, id, |path| {
+            let resolve = |path: &Path| -> Result<Option<Directory>, Failure> {
+                let current = operator_directory(base, false)?;
+                if !sources.same_directory(&current)? {
+                    return Err("workspace root changed".into());
+                }
                 let relative = path.strip_prefix(base)?;
                 let fd = openat2(
-                    sources.fd(),
+                    current.fd(),
                     relative,
                     OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
                     Mode::empty(),
                     ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
                 )?;
                 Ok(Some(Directory::from_fd(fd)))
-            })
-            .map_err(|_| "unavailable registered workspace")?;
-            match name {
+            };
+            let known = crate::openspec::registered_in(db, id, resolve)
+                .map_err(|_| "unavailable registered workspace")?;
+            let result = match name {
                 "workspace_metadata_status" => {
                     crate::workspace_metadata::status_for(root, &self.registry.path, id, &known)
                 }
@@ -220,7 +225,12 @@ impl Observer {
                     inventory::unregister_preview_in(db, id, |p| Ok(p == known.workspace))
                 }
                 _ => Err("unsupported observation".into()),
+            }?;
+            let current = resolve(&known.workspace)?.ok_or("unavailable registered workspace")?;
+            if !known.source.same_directory(&current)? {
+                return Err("registered workspace changed during read".into());
             }
+            Ok(result)
         })
     }
 
