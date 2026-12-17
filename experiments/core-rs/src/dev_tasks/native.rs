@@ -354,7 +354,11 @@ fn select_search_page(
     brief: bool,
 ) -> Result<Vec<Value>, Failure> {
     let mut result = Vec::new();
-    for (i, row) in rows.into_iter().filter(|r| r["title"].is_string()).enumerate() {
+    for (i, row) in rows
+        .into_iter()
+        .filter(|r| r["title"].is_string())
+        .enumerate()
+    {
         if i < offset as usize {
             if !brief {
                 project_with_mode(&row, false, false, true)?;
@@ -421,25 +425,17 @@ mod tests {
         ] {
             merged.insert(row["id"].as_str().unwrap().to_owned(), row);
         }
-        let page = select_search_page(
-            merged.into_iter().map(|(_, row)| row),
-            2,
-            1,
-            true,
-        )
-        .unwrap();
+        let all =
+            select_search_page(merged.clone().into_iter().map(|(_, row)| row), 0, 0, true).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0]["id"], "test-z");
+        assert_eq!(all[0]["title"], "updated");
+        assert_eq!(all[1]["id"], "test-a");
+        assert_eq!(all[2]["id"], "test-b");
+        let page = select_search_page(merged.into_iter().map(|(_, row)| row), 2, 1, true).unwrap();
+        assert_eq!(page.len(), 2);
         assert_eq!(page[0]["id"], "test-a");
         assert_eq!(page[1]["id"], "test-b");
-        assert_eq!(
-            select_search_page(
-                [json!({"id": "test-z", "title": "updated"})],
-                0,
-                0,
-                true,
-            )
-            .unwrap()[0]["title"],
-            "updated"
-        );
     }
 
     #[test]
