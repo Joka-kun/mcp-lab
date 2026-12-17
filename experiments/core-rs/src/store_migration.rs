@@ -418,6 +418,12 @@ fn rename_pinned_child(
     {
         return Err("migration rename source is not an owned directory".into());
     }
+    let same_parent = source_parent.same_directory(target_parent)?;
+    let current = pin(source_parent.fd(), Path::new(source_name))?;
+    let current = fstat(&current)?;
+    if (before.st_dev, before.st_ino) != (current.st_dev, current.st_ino) {
+        return Err("migration source entry changed before rename".into());
+    }
     renameat_with(
         source_parent.fd(),
         source_name,
@@ -436,7 +442,9 @@ fn rename_pinned_child(
                 RenameFlags::NOREPLACE,
             );
             let _ = fsync(source_parent.fd());
-            let _ = fsync(target_parent.fd());
+            if !same_parent {
+                let _ = fsync(target_parent.fd());
+            }
             return Err(error.into());
         }
     };
@@ -450,11 +458,15 @@ fn rename_pinned_child(
             RenameFlags::NOREPLACE,
         );
         let _ = fsync(source_parent.fd());
-        let _ = fsync(target_parent.fd());
+        if !same_parent {
+            let _ = fsync(target_parent.fd());
+        }
         return Err("migration source entry changed during rename".into());
     }
     fsync(source_parent.fd())?;
-    fsync(target_parent.fd())?;
+    if !same_parent {
+        fsync(target_parent.fd())?;
+    }
     Ok(())
 }
 
@@ -1120,9 +1132,13 @@ mod tests {
             let pinned = pin(source_parent.fd(), Path::new("source"))?;
             std::fs::rename(&source_path, &original_path)?;
             symlink(&outside, &source_path)?;
-            assert!(
+            // A replacement detected before rename must not be moved at all.
+            let error =
                 rename_pinned_child(&source_parent, "source", &pinned, &target_parent, "moved")
-                    .is_err()
+                    .unwrap_err();
+            assert!(
+                error.to_string().contains("changed before rename"),
+                "{error}"
             );
             assert!(
                 std::fs::symlink_metadata(&source_path)?
@@ -1131,6 +1147,14 @@ mod tests {
             );
             assert!(original_path.is_dir());
             assert!(!target_path.join("moved").exists());
+            rename_child(
+                &source_parent,
+                "source-original",
+                &source_parent,
+                "restored",
+            )?;
+            assert!(workspace.join("restored").is_dir());
+            assert!(!original_path.exists());
             Ok(())
         })();
         let _ = std::fs::remove_dir_all(&root);
