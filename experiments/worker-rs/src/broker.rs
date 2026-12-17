@@ -619,17 +619,22 @@ fn parse_worker_id(object: &Map<String, Value>) -> Result<WorkerId, BrokerError>
         .get("worker_id")
         .and_then(Value::as_str)
         .ok_or_else(|| BrokerError::protocol("worker response omitted worker_id"))?;
-    if raw.len() != 32
-        || !raw
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    {
-        return Err(BrokerError::protocol(
-            "worker_id must be 32 lowercase hexadecimal characters",
-        ));
+    const INVALID_ID: &str = "worker_id must be 32 lowercase hexadecimal characters";
+    if raw.len() != 32 {
+        return Err(BrokerError::protocol(INVALID_ID));
     }
-    // Length and lowercase ASCII hex validation already imply canonical form.
-    u128::from_str_radix(raw, 16).map_err(|_| BrokerError::protocol("worker_id is invalid"))
+    // Exactly 32 nibbles fit in u128. Validate and decode in one pass,
+    // without an additional radix parser or accepting uppercase/signs.
+    let mut id = 0u128;
+    for byte in raw.bytes() {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            _ => return Err(BrokerError::protocol(INVALID_ID)),
+        };
+        id = (id << 4) | u128::from(digit);
+    }
+    Ok(id)
 }
 
 fn parse_state(
@@ -682,6 +687,41 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
+
+    #[test]
+    fn worker_id_decodes_canonical_hex_and_refuses_every_invalid_byte() {
+        for id in [0, 1, 15, 16, 1u128 << 127, u128::MAX] {
+            let receipt = json!({"worker_id": format!("{id:032x}")});
+            assert_eq!(parse_worker_id(receipt.as_object().unwrap()).unwrap(), id);
+        }
+        let base = "0123456789abcdef".repeat(2);
+        for position in 0..32 {
+            for byte in 0u8..=127 {
+                let mut raw = base.as_bytes().to_vec();
+                raw[position] = byte;
+                let raw = String::from_utf8(raw).unwrap();
+                let expected = raw
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+                let receipt = json!({"worker_id": raw});
+                let actual = parse_worker_id(receipt.as_object().unwrap());
+                assert_eq!(actual.is_ok(), expected, "position {position}, byte {byte}");
+                if expected {
+                    assert_eq!(actual.unwrap(), u128::from_str_radix(&raw, 16).unwrap());
+                }
+            }
+        }
+        for raw in [
+            "",
+            "é",
+            "０",
+            "0123456789abcdef0123456789abcde",
+            "0123456789abcdef0123456789abcdef0",
+        ] {
+            let receipt = json!({"worker_id": raw});
+            assert!(parse_worker_id(receipt.as_object().unwrap()).is_err());
+        }
+    }
 
     #[test]
     fn short_response_uses_small_frame_and_large_response_stays_bounded() {
