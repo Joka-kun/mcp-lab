@@ -1520,7 +1520,6 @@ pub(super) fn project_git_merge_apply(
     )
 }
 
-
 struct CatalogTarget {
     path: PathBuf,
     parent: Directory,
