@@ -190,6 +190,8 @@ fn latest_ids(db: &Connection, limit: u8) -> Result<(Vec<String>, i32), Error> {
             ids.clear();
         }
         let mut query = db.prepare_cached(sql)?;
+        // Cached statements retain their counters across executions.
+        query.reset_status(StatementStatus::VmStep);
         let mut rows = if phase == 1 {
             query.query([limit])?
         } else {
@@ -213,6 +215,7 @@ fn latest_ids(db: &Connection, limit: u8) -> Result<(Vec<String>, i32), Error> {
                         let mut probe = db.prepare_cached(
                             "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE rowid>=?1)",
                         )?;
+                        probe.reset_status(StatementStatus::VmStep);
                         let extend = probe
                             .query_row([EXTENDED_SCAN_ROWID_HINT], |row| row.get::<_, bool>(0))?;
                         steps += probe.get_status(StatementStatus::VmStep);
@@ -283,6 +286,32 @@ fn recent_metadata(db: &Connection, ids: &[String]) -> Result<Vec<Value>, Error>
             Ok(Value::Object(item))
         })?
         .collect()
+}
+
+#[test]
+fn repeated_queries_measure_only_the_current_sqlite_work() {
+    for rowid in [1, EXTENDED_SCAN_ROWID_HINT] {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL);
+             CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence);
+             CREATE TABLE workflow_runs(id TEXT PRIMARY KEY);
+             INSERT INTO workflow_events(run_id) VALUES ('old'), ('new');
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<24000)
+             INSERT INTO workflow_events(run_id) SELECT 'new' FROM n;",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO workflow_runs(rowid, id) VALUES (?1, 'fallback')",
+            [rowid],
+        )
+        .unwrap();
+        let first = latest_ids(&db, RECENT_RUNS).unwrap();
+        assert_eq!(first.0, ["new", "old", "fallback"]);
+        for _ in 0..3 {
+            assert_eq!(latest_ids(&db, RECENT_RUNS).unwrap(), first);
+        }
+    }
 }
 
 #[test]
