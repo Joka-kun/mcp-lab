@@ -1265,6 +1265,32 @@ fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, 
     serde_json::from_str(&text).map_err(|_| "merge plan is unreadable or malformed".into())
 }
 
+fn parse_merge_tree(returncode: i32, stdout: &str) -> Result<(String, Vec<String>), Failure> {
+    let Some(records) = stdout.strip_suffix('\0') else {
+        return Err("Git merge-tree failed or returned incomplete output".into());
+    };
+    if !matches!(returncode, 0 | 1) {
+        return Err("Git merge-tree failed or returned incomplete output".into());
+    }
+    let mut records = records.split('\0');
+    let tree = sha(records
+        .next()
+        .ok_or("Git merge-tree did not return an object ID")?)?;
+    let conflicts = records
+        .map(|path| {
+            if path.is_empty() {
+                Err("Git merge-tree returned an empty conflict path".into())
+            } else {
+                Ok(path.to_owned())
+            }
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    if conflicts.is_empty() != (returncode == 0) {
+        return Err("Git merge-tree returned inconsistent conflict evidence".into());
+    }
+    Ok((tree, conflicts))
+}
+
 pub(super) fn project_git_merge_preview(
     fixture: &Fixture<'_>,
     request: &MergePreviewRequest,
@@ -1352,19 +1378,7 @@ pub(super) fn project_git_merge_preview(
     }
     arguments.extend([target_ref.as_str(), merge_ref.as_str()]);
     let result = scratch_run(&scratch.path, &scratch.gitdir, &arguments)?;
-    if !matches!(result.returncode, 0 | 1) || !result.stdout.ends_with('\0') {
-        return Err("Git merge-tree failed or returned incomplete output".into());
-    }
-    let parts: Vec<&[u8]> = result.stdout.as_bytes().splitn(3, |b| *b == 0).collect();
-    let tree = sha(&String::from_utf8_lossy(parts[0]))?;
-    let conflicts: Vec<String> = String::from_utf8_lossy(parts.get(1).copied().unwrap_or(b""))
-        .split('\0')
-        .filter(|p| !p.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if conflicts.is_empty() != (result.returncode == 1) {
-        return Err("Git merge-tree returned inconsistent conflict evidence".into());
-    }
+    let (tree, conflicts) = parse_merge_tree(result.returncode, &result.stdout)?;
     let mut resolved = Vec::new();
     if !conflicts.is_empty() && matches!(request.strategy.as_str(), "target" | "source") {
         let side = if request.strategy == "target" {
@@ -2729,6 +2743,45 @@ mod tests {
         })();
         let _ = fs::remove_dir_all(&root);
         result
+    }
+
+    #[test]
+    fn merge_tree_parses_clean_and_all_conflicting_paths() {
+        let oid = "0123456789012345678901234567890123456789";
+        assert_eq!(
+            parse_merge_tree(0, &format!("{oid}\0")).unwrap(),
+            (oid.to_owned(), Vec::new())
+        );
+        assert_eq!(
+            parse_merge_tree(1, &format!("{oid}\0a\0dir/b\0line\nname\0")).unwrap(),
+            (
+                oid.to_owned(),
+                vec!["a".to_owned(), "dir/b".to_owned(), "line\nname".to_owned()]
+            )
+        );
+        let oid256 = "0123456789abcdef".repeat(4);
+        assert_eq!(
+            parse_merge_tree(0, &format!("{oid256}\0")).unwrap().0,
+            oid256
+        );
+    }
+
+    #[test]
+    fn merge_tree_rejects_incomplete_or_inconsistent_evidence() {
+        let oid = "0123456789012345678901234567890123456789";
+        for (code, output) in [
+            (0, oid.to_owned()),
+            (0, format!("{oid}\0a\0")),
+            (1, format!("{oid}\0")),
+            (1, format!("{oid}\0a\0\0")),
+            (2, format!("{oid}\0")),
+            (0, "invalid\0".to_owned()),
+        ] {
+            assert!(
+                parse_merge_tree(code, &output).is_err(),
+                "{code}: {output:?}"
+            );
+        }
     }
 
     #[test]
