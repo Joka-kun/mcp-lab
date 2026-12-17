@@ -1,8 +1,8 @@
 use super::*;
 use rusqlite::{Connection, params};
 use std::{collections::BTreeMap, os::unix::fs::MetadataExt, path::PathBuf};
-const WRITE: &str = "workspace-fixture-write.sqlite3";
-const PROFILES: [(&str, &[&str]); 3] = [
+pub(super) const WRITE: &str = "workspace-fixture-write.sqlite3";
+pub(super) const PROFILES: [(&str, &[&str]); 3] = [
     ("full", &[]),
     ("read_only", &["--read-only"]),
     ("project_management", &["--project-management"]),
@@ -28,7 +28,7 @@ fn git(dir: &Path, args: &[&str]) {
             .success()
     );
 }
-fn seed(root: &Path) -> Value {
+pub(super) fn seed(root: &Path) -> Value {
     private(root);
     let mut workspaces = vec![];
     let mut projects = vec![];

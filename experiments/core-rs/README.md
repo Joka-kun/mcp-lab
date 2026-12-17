@@ -27,7 +27,7 @@ SQLite v12 с журналом отката и отсутствия маркер
 Broker возвращает `broker_capacity: null`. Операции с задачами и воркерами
 в этом режиме недоступны. Квалификация компонентов остаётся `not_checked`.
 Для проверки на временных данных запустите
-`.venv/bin/python experiments/core-rs/check_live_observer.py` после сборки.
+`cargo test --locked --manifest-path experiments/core-rs/Cargo.toml --test qualification live::` после сборки.
 
 ### Операторский CLI без Python
 

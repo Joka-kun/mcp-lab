@@ -40,3 +40,15 @@ deployment. The temporary Python oracle uses the same src/mcp_lab as main
 a19cb6ed8098c94f644a9287c7f5fedbdb6bbafb3d09387eff55bf218be3563a.
 Run check_registry_cli.py and check_live_observer.py against the exact
 candidate. Broker health requires an environment permitting local Unix sockets.
+
+## 3. Rust observer regression suite
+
+Base 043612981. Port the five observer scenarios to Rust, verify a real
+interrupted SQLite transaction, and exercise the selected release binary
+in shared CI. Registry CLI differential testing remains a separate gate.
+
+All six live tests passed locally via cargo test --locked --test qualification
+live::. The interrupted writer flushed dirty pages and exited before commit.
+The observer preserved both files byte for byte. A writable connection
+recovered the original workspace and the same observer resumed reading.
+The shared cargo test step runs these tests against MCP_LAB_STDIO_COMMAND.

@@ -13,6 +13,8 @@ use std::{
 
 #[path = "qualification/beads.rs"]
 mod beads;
+#[path = "qualification/live.rs"]
+mod live;
 #[path = "qualification/matrix.rs"]
 mod matrix;
 
@@ -31,13 +33,18 @@ struct Session {
     id: u32,
 }
 impl Session {
-    fn start(root: &Path, flags: &[&str], owner: bool) -> Self {
+    fn command() -> Command {
         let program = std::env::var_os("MCP_LAB_STDIO_COMMAND")
             .unwrap_or_else(|| env!("CARGO_BIN_EXE_mcp-lab-core-spike").into());
         let mut cmd = Command::new(program);
         cmd.env_clear()
             .env("PATH", "/usr/bin:/bin")
-            .env("HOME", root.parent().unwrap())
+            .env("LANG", "C");
+        cmd
+    }
+    fn start(root: &Path, flags: &[&str], owner: bool) -> Self {
+        let mut cmd = Self::command();
+        cmd.env("HOME", root.parent().unwrap())
             .env("MCP_LAB_SPIKE_DIR", root)
             .env("MCP_LAB_SPIKE_WRITABLE", "1");
         if owner {
@@ -47,6 +54,9 @@ impl Session {
             cmd.env("MCP_LAB_SPIKE_QUEUE", "1")
                 .env("MCP_LAB_SPIKE_WORKTREE_STATUS", "1");
         }
+        Self::connect(cmd, flags, owner)
+    }
+    fn connect(mut cmd: Command, flags: &[&str], initialized: bool) -> Self {
         let mut child = cmd
             .args(flags)
             .stdin(Stdio::piped())
@@ -74,7 +84,7 @@ impl Session {
         let mut session = Self { child, rx, id: 0 };
         session.send("initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"qualification","version":"1"}}));
         assert_eq!(session.receive()["result"]["protocolVersion"], "2025-11-25");
-        if owner {
+        if initialized {
             writeln!(
                 session.child.stdin.as_mut().unwrap(),
                 "{}",
