@@ -2,6 +2,7 @@
 
 ## Стратегическая цель · Rust-only runtime
 
+**Rust-only cutover завершён · `d89bd03a`:** полный переезд на Rust подтверждён: Docker-образ собирается и запускается (`--version`, все 3 компонента забандлены), deploy-сервисы и minipc-профили на Rust, stdio-транспорт отвечает корректным MCP-JSON-RPC, HTTP/tunnel-транспорты присутствуют (`--fixture-http-read-only`/`--fixture-tunnel-read-only`), этап 7 (backup/restore/migrate/rollback + fault injection) — 17 тестов PASS, Rust-only benchmark status median 0.77 мс. Python удалён только после полной замены. Production-переход не подтверждён.
 **После удаления Python · независимая проверка:** на 462485b релиз требует удалённый pyproject.toml, а Compose healthcheck проверяет только наличие сокета Broker. Чистый запуск с пустым Cargo-кешем не квалифицирован. Восстановлен ограниченный `--experimental-rust` (help/version/workspace list); проверка офлайн-комплекта добавлена в отдельную полосу CI, локальный тест прошёл с пустым кешем. Production-переход не подтверждён.
 
 **Rust-only cutover · `2b8397ac9`:** Python-runtime (`src/mcp_lab`, `tests`) удалён только после полной Rust-замены. Ланчер `./mcp-lab` делегирует весь CLI в Rust-бинарь (кэш по установкам), Dockerfile и CI (джоб `test` + `scripts/ci/run-checks.sh`) переведены на Rust. `cargo test`: 309+2 PASS / 0 FAIL. Production-релиз и полный живой CI на этом HEAD не подтверждены.
