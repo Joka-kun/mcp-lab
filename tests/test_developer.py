@@ -1365,6 +1365,31 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in view["recent_runs"]], [prior])
         self.assertEqual(run_store.recent_runs(1)[0]["id"], other["id"])
 
+    def test_scoped_queue_rejects_duplicate_cursor_fields(self):
+        import base64
+
+        head = self.git("rev-parse", "HEAD")
+        for index in (1, 2):
+            run_store.save({
+                "id": f"{index:032x}", "workspace_id": self.workspace,
+                "status": "verified", "base_commit": head,
+                "beads_task": f"test-{index}",
+                "attempts": [{"verified_tree": f"{index:040x}"}],
+            })
+        for view in ("candidates", "unfinished"):
+            page = developer.queue_view(self.workspace, view=view, limit=1)
+            token = page["next_cursor"]
+            self.assertIsNotNone(token)
+            raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
+            self.assertIsNotNone(developer.queue_view(self.workspace, token, view=view))
+            for duplicate in ('"workspace_id":"other"', '"head_sha":"other"',
+                              '"sequence":999999', '"off\\u0073et":0'):
+                with self.subTest(view=view, duplicate=duplicate):
+                    ambiguous = ("{" + duplicate + "," + raw[1:]).encode()
+                    encoded = base64.urlsafe_b64encode(ambiguous).decode().rstrip("=")
+                    with self.assertRaisesRegex(ValueError, "queue cursor does not match"):
+                        developer.queue_view(self.workspace, encoded, view=view)
+
     def test_scoped_queue_rechecks_head_before_accepting_cursor(self):
         head = self.git("rev-parse", "HEAD")
         for index in (1, 2, 3, 4):
