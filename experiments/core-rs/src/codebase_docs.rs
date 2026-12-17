@@ -950,12 +950,34 @@ fn coverage_path(workspace: &Path, value: &str) -> Result<String, Failure> {
     Ok(relative.to_string_lossy().into_owned().to_owned())
 }
 
-fn dedup_coverage(paths: Vec<String>) -> Vec<String> {
-    let mut seen = BTreeSet::new();
+fn dedup_coverage(mut paths: Vec<String>) -> Vec<String> {
+    if paths.len() < 2 {
+        return paths;
+    }
+    // Borrow the existing strings; only record duplicate positions. The
+    // original vector and its first-occurrence order are preserved.
+    let duplicates = {
+        let mut seen = BTreeSet::new();
+        paths
+            .iter()
+            .enumerate()
+            .filter_map(|(index, path)| (!seen.insert(path.as_str())).then_some(index))
+            .collect::<Vec<_>>()
+    };
+    if duplicates.is_empty() {
+        return paths;
+    }
+    let mut duplicates = duplicates.into_iter().peekable();
+    let mut index = 0;
+    paths.retain(|_| {
+        let keep = duplicates.peek() != Some(&index);
+        if !keep {
+            duplicates.next();
+        }
+        index += 1;
+        keep
+    });
     paths
-        .into_iter()
-        .filter(|p| seen.insert(p.clone()))
-        .collect()
 }
 
 fn hash_component_binary(path: &Path) -> Result<String, Failure> {
@@ -1794,6 +1816,38 @@ pub(super) fn codebase_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coverage_dedup_preserves_first_occurrences_and_allocation() {
+        for input in [
+            vec![],
+            vec!["src"],
+            vec!["src", "tests", "src", "docs", "tests", "src"],
+            vec!["", "", "é", "e\u{301}", "é", "SRC", "src"],
+        ] {
+            let paths: Vec<String> = input.into_iter().map(str::to_owned).collect();
+            let allocation = paths.as_ptr();
+            let mut seen = BTreeSet::new();
+            let expected: Vec<_> = paths
+                .iter()
+                .filter(|path| seen.insert(*path))
+                .cloned()
+                .collect();
+            let result = dedup_coverage(paths);
+            assert_eq!(result, expected);
+            assert_eq!(result.as_ptr(), allocation);
+        }
+        let paths: Vec<_> = (0..4096)
+            .map(|i| format!("dir/{}/file.rs", i % 127))
+            .collect();
+        let result = dedup_coverage(paths);
+        assert_eq!(
+            result,
+            (0..127)
+                .map(|i| format!("dir/{i}/file.rs"))
+                .collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn document_read_rejects_changed_file_version() -> Result<(), Failure> {
