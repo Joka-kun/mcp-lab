@@ -745,9 +745,10 @@ pub(super) fn edge(
 #[cfg(test)]
 mod tests {
     use super::{
-        PREVIEW_CHARS, READY, fields, preview_text, project, project_with_mode, ready_row,
-        search_count, select_search_page,
+        PREVIEW_CHARS, READY, decode_native_dependencies, decode_native_rows, fields, preview_text,
+        project, project_with_mode, ready_row, search_count, select_search_page,
     };
+    use crate::Failure;
     use serde_json::{Value, json};
 
     #[test]
