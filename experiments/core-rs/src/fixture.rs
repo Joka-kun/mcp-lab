@@ -505,7 +505,11 @@ impl Directory {
     }
 
     pub(super) fn entries(&self) -> Result<rustix::fs::Dir, Failure> {
-        Ok(rustix::fs::Dir::read_from(&self.0)?)
+        // Metadata probes intentionally retain O_PATH descriptors. Dir::read_from
+        // preserves the original open flags, so getdents on those FDs fails.
+        // Reopen "." relative to the pinned inode, never the registered path.
+        let fd = openat(&self.0, ".", READ_DIRECTORY, Mode::empty())?;
+        Ok(rustix::fs::Dir::new(fd)?)
     }
 
     pub(super) fn lexists(&self, name: &str) -> Result<bool, Failure> {
@@ -798,6 +802,40 @@ mod tests {
         let path = std::env::temp_dir().join(format!("mcp-lab-fixture-{}", uuid::Uuid::new_v4()));
         private_directory(&path);
         path
+    }
+
+    #[test]
+    fn path_only_directory_entries_remain_bound_to_the_original_inode() -> Result<(), Failure> {
+        let parent = temporary_parent();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(parent.clone());
+        let workspace = parent.join("workspace");
+        private_directory(&workspace);
+        std::fs::write(workspace.join("original"), [])?;
+        let fixture = Fixture::open(&parent, false)?;
+        let dir = fixture.workspace_directory(&workspace)?.unwrap();
+        std::fs::rename(&workspace, parent.join("old"))?;
+        private_directory(&workspace);
+        std::fs::write(workspace.join("replacement"), [])?;
+        for _ in 0..2 {
+            let entries = dir.entries()?.collect::<Result<Vec<_>, _>>()?;
+            assert!(
+                entries
+                    .iter()
+                    .any(|entry| entry.file_name().to_bytes() == b"original")
+            );
+            assert!(
+                !entries
+                    .iter()
+                    .any(|entry| entry.file_name().to_bytes() == b"replacement")
+            );
+        }
+        Ok(())
     }
 
     #[test]
