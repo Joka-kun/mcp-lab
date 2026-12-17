@@ -1,7 +1,7 @@
 """Canonical MCP Lab server. Keep the public tool surface intentionally small."""
 
 import inspect
-from functools import wraps
+from functools import lru_cache, wraps
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -15,6 +15,21 @@ from mcp_lab.status import current_project_root, lab_status_snapshot as _lab_sta
 
 if TYPE_CHECKING:
     from mcp_lab.state import Workspace
+
+@lru_cache(maxsize=16)
+def _parse_delivery_destinations(raw: str) -> dict[str, Any]:
+    import json
+
+    if len(raw) > 32768:
+        raise ValueError("MCP_LAB_DELIVERY_DESTINATIONS exceeds its configuration limit")
+    try:
+        destinations = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError("MCP_LAB_DELIVERY_DESTINATIONS is not valid JSON") from exc
+    if not isinstance(destinations, dict):
+        raise ValueError("MCP_LAB_DELIVERY_DESTINATIONS must be a JSON object")
+    return destinations
+
 
 def _structured_errors(fn):
     """Convert expected domain failures into actionable MCP tool errors.
@@ -1339,19 +1354,15 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         if params and params.get("name") == "dev_claim":
             if any(key not in claim_fields for key in params.get("arguments") or {}):
                 raise ValueError("unexpected dev_claim arguments; use only its listed input fields")
-        import json
         import os
 
         from mcp_lab import developer
 
         with developer.session_scope(session_token):
             profile = developer.resolve_claim_profile(task_id, workspace_id, profile_id)
-            try:
-                destinations = json.loads(os.environ.get("MCP_LAB_DELIVERY_DESTINATIONS", "{}"))
-            except ValueError as exc:
-                raise ValueError("MCP_LAB_DELIVERY_DESTINATIONS is not valid JSON") from exc
-            if not isinstance(destinations, dict):
-                raise ValueError("MCP_LAB_DELIVERY_DESTINATIONS must be a JSON object")
+            destinations = _parse_delivery_destinations(
+                os.environ.get("MCP_LAB_DELIVERY_DESTINATIONS", "{}")
+            )
             destination = destinations.get(workspace_id)
             extra = {"mcp_workflow": {"destination": destination}} if destination is not None else {}
             if "cpus" in profile:
