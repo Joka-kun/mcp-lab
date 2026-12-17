@@ -105,10 +105,13 @@ impl BrokerClient {
                 "broker request must be a JSON object",
             ));
         }
-        self.call_encoded(encode_request(request)?)
+        self.call_encoded::<false>(encode_request(request)?)
     }
 
-    fn call_encoded(&self, encoded: Vec<u8>) -> Result<Value, BrokerError> {
+    fn call_encoded<const RECEIPT_ONLY: bool>(
+        &self,
+        encoded: Vec<u8>,
+    ) -> Result<Value, BrokerError> {
         // One budget for connect, partial writes and partial reads.
         let started = Instant::now();
         let mut stream = connect_broker(&self.socket_path, started, self.timeout)?;
@@ -118,7 +121,7 @@ impl BrokerClient {
         drop(encoded);
         let mut object = {
             let frame = read_frame(&mut stream, started, self.timeout)?;
-            serde_json::from_slice::<UniqueObject<true>>(&frame)
+            serde_json::from_slice::<UniqueObject<true, RECEIPT_ONLY>>(&frame)
                 .map_err(|_| BrokerError::protocol("broker sent invalid or ambiguous JSON"))?
                 .0
         };
@@ -162,7 +165,7 @@ impl BrokerClient {
         start_fields: Option<&Value>,
     ) -> Result<Reply, BrokerError> {
         let encoded = encode_ticket(ticket, start_fields)?;
-        let result = match self.call_encoded(encoded) {
+        let result = match self.call_encoded::<true>(encoded) {
             Ok(result) => result,
             Err(error) if ticket.operation() == Operation::Start => {
                 let refusal = match error.code() {
@@ -183,17 +186,45 @@ impl BrokerClient {
     }
 }
 
+// Validate the full log string without retaining a second owned copy.
+// serde_json can borrow unescaped text directly from the wire buffer.
+struct DiscardLog;
+
+impl<'de> Deserialize<'de> for DiscardLog {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct LogVisitor;
+
+        impl Visitor<'_> for LogVisitor {
+            type Value = DiscardLog;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a valid UTF-8 broker log string")
+            }
+
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(DiscardLog)
+            }
+        }
+
+        deserializer.deserialize_str(LogVisitor)
+    }
+}
+
 // serde_json::Value normally keeps the last value of a repeated key.
 // Reject duplicates at the envelope and immediate result/error boundaries,
 // where operation, identity and lifecycle evidence are interpreted.
-struct UniqueObject<const ENVELOPE: bool>(Map<String, Value>);
+struct UniqueObject<const ENVELOPE: bool, const RECEIPT_ONLY: bool>(Map<String, Value>);
 
-impl<'de, const ENVELOPE: bool> Deserialize<'de> for UniqueObject<ENVELOPE> {
+impl<'de, const ENVELOPE: bool, const RECEIPT_ONLY: bool> Deserialize<'de>
+    for UniqueObject<ENVELOPE, RECEIPT_ONLY>
+{
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ObjectVisitor<const ENVELOPE: bool>;
+        struct ObjectVisitor<const ENVELOPE: bool, const RECEIPT_ONLY: bool>;
 
-        impl<'de, const ENVELOPE: bool> Visitor<'de> for ObjectVisitor<ENVELOPE> {
-            type Value = UniqueObject<ENVELOPE>;
+        impl<'de, const ENVELOPE: bool, const RECEIPT_ONLY: bool> Visitor<'de>
+            for ObjectVisitor<ENVELOPE, RECEIPT_ONLY>
+        {
+            type Value = UniqueObject<ENVELOPE, RECEIPT_ONLY>;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 formatter.write_str("a JSON object without duplicate keys")
@@ -203,11 +234,17 @@ impl<'de, const ENVELOPE: bool> Deserialize<'de> for UniqueObject<ENVELOPE> {
                 let mut fields = Map::new();
                 while let Some(key) = input.next_key::<String>()? {
                     let nested = ENVELOPE && matches!(key.as_str(), "result" | "error");
+                    let discard_log =
+                        RECEIPT_ONLY && !ENVELOPE && matches!(key.as_str(), "stdout" | "stderr");
                     let serde_json::map::Entry::Vacant(entry) = fields.entry(key) else {
                         return Err(de::Error::custom("duplicate broker response field"));
                     };
                     let value = if nested {
-                        Value::Object(input.next_value::<UniqueObject<false>>()?.0)
+                        Value::Object(input.next_value::<UniqueObject<false, RECEIPT_ONLY>>()?.0)
+                    } else if discard_log {
+                        // Validate but do not retain the potentially large log.
+                        input.next_value::<DiscardLog>()?;
+                        Value::Null
                     } else {
                         input.next_value::<Value>()?
                     };
@@ -217,7 +254,7 @@ impl<'de, const ENVELOPE: bool> Deserialize<'de> for UniqueObject<ENVELOPE> {
             }
         }
 
-        deserializer.deserialize_map(ObjectVisitor::<ENVELOPE>)
+        deserializer.deserialize_map(ObjectVisitor::<ENVELOPE, RECEIPT_ONLY>)
     }
 }
 
@@ -759,10 +796,12 @@ mod tests {
             r#"{"ok":false,"error":{"code":"denied","code":"admission"}}"#,
             r#"{"ok":true,"result":null}"#,
         ] {
-            assert!(serde_json::from_str::<UniqueObject<true>>(raw).is_err());
+            assert!(serde_json::from_str::<UniqueObject<true, false>>(raw).is_err());
         }
         let raw = r#"{"ok":true,"result":{"state":"done","exit_code":0,"metadata":{"n":1,"n":2}}}"#;
-        let actual = serde_json::from_str::<UniqueObject<true>>(raw).unwrap().0;
+        let actual = serde_json::from_str::<UniqueObject<true, false>>(raw)
+            .unwrap()
+            .0;
         assert_eq!(
             Value::Object(actual),
             serde_json::from_str::<Value>(raw).unwrap()
@@ -1130,6 +1169,81 @@ mod tests {
         let result = client.call(&request).unwrap();
         assert_eq!(result["payload"], request["payload"]);
         assert_eq!(server.join().unwrap(), request);
+    }
+
+    #[test]
+    fn lifecycle_exchange_and_generic_call_keep_their_contracts() {
+        let wire = br#"{"ok":true,"result":{"worker_id":"0000000000000000000000000000000a","state":"done","exit_code":0,"stdout":"example","stderr":"diagnostic"}}
+"#.to_vec();
+        let directory = SocketDir::new();
+        let server = serve_once(&directory, wire.clone());
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(2)).unwrap();
+        let result = client.call(&json!({"operation":"worker.result"})).unwrap();
+        assert_eq!(result["stdout"], "example");
+        assert_eq!(result["stderr"], "diagnostic");
+        server.join().unwrap();
+
+        let directory = SocketDir::new();
+        let server = serve_once(&directory, wire);
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(2)).unwrap();
+        let (_supervisor, _check, ticket) = start_ticket();
+        assert_eq!(
+            client.exchange(&ticket, Some(&start_fields())).unwrap(),
+            Reply::Report(10, WorkerState::Done)
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn lifecycle_receipt_does_not_materialize_unused_logs() {
+        let wire = format!(
+            r#"{{"ok":true,"result":{{"worker_id":"0000000000000000000000000000000a","state":"done","exit_code":0,"stdout":"{}","stderr":"{}"}}}}"#,
+            "x".repeat(2 << 20),
+            "y".repeat(1 << 20)
+        );
+        let complete = serde_json::from_str::<UniqueObject<true, false>>(&wire)
+            .unwrap()
+            .0;
+        let receipt = serde_json::from_str::<UniqueObject<true, true>>(&wire)
+            .unwrap()
+            .0;
+        assert_eq!(
+            complete["result"]["stdout"].as_str().unwrap().len(),
+            2 << 20
+        );
+        assert_eq!(
+            complete["result"]["stderr"].as_str().unwrap().len(),
+            1 << 20
+        );
+        assert!(receipt["result"]["stdout"].is_null());
+        assert!(receipt["result"]["stderr"].is_null());
+        assert_eq!(
+            parse_reply(Operation::Result, &receipt["result"]).unwrap(),
+            Reply::Report(10, WorkerState::Done)
+        );
+        let escaped = r#"{"ok":true,"result":{"stdout":"\uD83D\uDE00\n","stderr":""}}"#;
+        assert!(serde_json::from_str::<UniqueObject<true, true>>(escaped).is_ok());
+        let bad_utf8 = b"{\"ok\":true,\"result\":{\"stdout\":\"\xff\"}}";
+        assert!(serde_json::from_slice::<UniqueObject<true, true>>(bad_utf8).is_err());
+        assert!(serde_json::from_slice::<UniqueObject<true, false>>(bad_utf8).is_err());
+        for malformed in [
+            r#"{"ok":true,"result":{"stdout":"\uD800"}}"#,
+            r#"{"ok":true,"result":{"stdout":"\uDC00"}}"#,
+        ] {
+            assert!(serde_json::from_str::<UniqueObject<true, true>>(malformed).is_err());
+            assert!(serde_json::from_str::<UniqueObject<true, false>>(malformed).is_err());
+        }
+        let wrong_type = r#"{"ok":true,"result":{"stdout":null}}"#;
+        assert!(serde_json::from_str::<UniqueObject<true, true>>(wrong_type).is_err());
+        assert!(serde_json::from_str::<UniqueObject<true, false>>(wrong_type).is_ok());
+        for wire in [
+            r#"{"ok":true,"result":{"stdout":"a","stdout":"b"}}"#,
+            r#"{"ok":true,"result":{"stderr": ["bad",]}}"#,
+            r#"{"ok":true,"result":{"state":"done","state":"running"}}"#,
+        ] {
+            assert!(serde_json::from_str::<UniqueObject<true, true>>(wire).is_err());
+            assert!(serde_json::from_str::<UniqueObject<true, false>>(wire).is_err());
+        }
     }
 
     #[test]
