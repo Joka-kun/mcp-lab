@@ -50,12 +50,11 @@ struct BrokerConfig {
     max_total_memory_bytes: u64,
     max_total_pids: u64,
     max_connections: usize,
-    #[allow(dead_code)]
     docker_endpoint: Option<String>,
     #[allow(dead_code)]
     staging_gid: Option<u32>,
-    #[allow(dead_code)]
     rootless_worker_user: Option<String>,
+    #[cfg(test)]
     worker_bin: String,
     allowed_peer_uids: Vec<u32>,
 }
@@ -279,6 +278,42 @@ impl Broker {
         Ok(())
     }
 
+    fn worker_command(&self, image: &str, argv: &[String]) -> Command {
+        // Host execution is available only in the unit-test binary.
+        #[cfg(test)]
+        if self.config.worker_bin != "docker" {
+            let mut command = Command::new(&self.config.worker_bin);
+            command.args(argv);
+            return command;
+        }
+        let mut command = Command::new("docker");
+        if let Some(endpoint) = &self.config.docker_endpoint {
+            command.arg("--host").arg(endpoint);
+        }
+        command.args([
+            "run",
+            "--rm",
+            "--pull=never",
+            "--network=none",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+        ]);
+        command
+            .arg(format!("--cpus={RUN_CPUS}"))
+            .arg(format!("--memory={RUN_MEMORY_BYTES}"))
+            .arg(format!("--pids-limit={RUN_PIDS_LIMIT}"))
+            .arg(format!(
+                "--user={}",
+                self.config
+                    .rootless_worker_user
+                    .as_deref()
+                    .unwrap_or("65532:65532")
+            ))
+            .arg(image)
+            .args(argv);
+        command
+    }
+
     fn start_worker(&self, request: &Value, request_digest: &str) -> Result<Value, Failure> {
         let image = request
             .get("image")
@@ -367,11 +402,7 @@ impl Broker {
             return Err(broker_error("admission", "connection budget exhausted"));
         }
         let worker_id = uuid::Uuid::new_v4().to_string().replace('-', "");
-        let mut command = Command::new(&self.config.worker_bin);
-        if self.config.worker_bin == "docker" {
-            command.arg("run").arg("--rm").arg(image);
-        }
-        command.args(&argv);
+        let mut command = self.worker_command(image, &argv);
         command.current_dir(&self.config.execution_root);
         command.stdout(std::process::Stdio::piped());
         command.stderr(std::process::Stdio::piped());
@@ -751,6 +782,7 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
         docker_endpoint,
         staging_gid,
         rootless_worker_user,
+        #[cfg(test)]
         worker_bin: "docker".to_string(),
         allowed_peer_uids: peer_uids,
     })

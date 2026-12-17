@@ -29,6 +29,10 @@ struct BrokerFixture {
 
 impl BrokerFixture {
     fn spawn(max_concurrent_workers: &str) -> Self {
+        Self::spawn_with_backend(max_concurrent_workers, false)
+    }
+
+    fn spawn_with_backend(max_concurrent_workers: &str, real_docker: bool) -> Self {
         let tmp = tempfile::Builder::new()
             .prefix("mcp-lab-broker-e2e-")
             .tempdir()
@@ -43,11 +47,24 @@ impl BrokerFixture {
         std::fs::create_dir_all(&exec).unwrap();
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
-        // Fake `docker run --rm <image> <argv...>`: strip the three fixed
-        // tokens and exec the worker argv directly, hermetically.
+        // Test double enforces the launch contract before executing the fixture.
         let docker = bin.join("docker");
-        std::fs::write(&docker, "#!/bin/sh\nshift 3\nexec \"$@\"\n").unwrap();
+        std::fs::write(
+            &docker,
+            "#!/bin/sh\nfor expected in run --rm --pull=never --network=none --cap-drop=ALL --security-opt=no-new-privileges --cpus=1 --memory=2147483648 --pids-limit=64 --user=65532:65532 mcp-lab:local; do\n  [ \"$1\" = \"$expected\" ] || exit 78\n  shift\ndone\nexec \"$@\"\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let image = if real_docker {
+            "alpine:3.20"
+        } else {
+            "mcp-lab:local"
+        };
+        let path = if real_docker {
+            "/usr/bin:/bin".to_string()
+        } else {
+            format!("{}:/usr/bin:/bin", bin.display())
+        };
         let child = Command::new(env!("CARGO_BIN_EXE_mcp-lab-core-spike"))
             .args([
                 "broker",
@@ -60,10 +77,12 @@ impl BrokerFixture {
                 data_dir.to_str().unwrap(),
                 "--max-concurrent-workers",
                 max_concurrent_workers,
+                "--image",
+                image,
             ])
             .env("MCP_LAB_EXECUTION_MODE", "broker")
             .env("MCP_LAB_ROOT", root.display().to_string())
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", path)
             .spawn()
             .unwrap();
         let fixture = Self {
@@ -174,6 +193,44 @@ fn dispatch_admits_spawns_and_audits_terminal_outcome() {
         rows.contains(&("worker.start".to_string(), "ok".to_string(), None)),
         "audit missing worker.start ok row: {rows:?}"
     );
+}
+
+// Run explicitly on a Docker host with a locally available Alpine image and cgroup v2.
+#[test]
+#[ignore = "requires local Docker, Alpine 3.20 and cgroup v2"]
+fn real_docker_worker_enforces_resource_and_network_policy() {
+    let fixture = BrokerFixture::spawn_with_backend("1", true);
+    let mut request = start_request(
+        "e2e-real-isolation",
+        &[
+            "sh",
+            "-ec",
+            "cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max; id -u; grep '^CapEff:' /proc/self/status; grep '^NoNewPrivs:' /proc/self/status; ls /sys/class/net",
+        ],
+    );
+    request["image"] = json!("alpine:3.20");
+    let started = fixture.call(&request);
+    assert_eq!(started["ok"], json!(true), "{started}");
+    let id = started["result"]["worker_id"].as_str().unwrap();
+    let done = wait_for_state(&fixture, id, "done");
+    assert_eq!(done["result"]["exit_code"], json!(0));
+    let result = fixture.call(&json!({"operation":"worker.result","worker_id":id}));
+    let lines: Vec<_> = result["result"]["stdout"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .collect();
+    let cpu: Vec<u64> = lines[0]
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(cpu.len(), 2);
+    assert!(cpu[0] > 0);
+    assert_eq!(cpu[0], cpu[1], "expected one CPU");
+    assert_eq!(&lines[1..4], &["2147483648", "64", "65532"]);
+    assert_eq!(lines[4].split_whitespace().last(), Some("0000000000000000"));
+    assert_eq!(lines[5].split_whitespace().last(), Some("1"));
+    assert_eq!(&lines[6..], &["lo"]);
 }
 
 #[test]
