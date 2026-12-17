@@ -30,6 +30,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 pub(super) fn seed(root: &Path) -> Value {
     private(root);
+    private(&root.join("beads"));
     let mut workspaces = vec![];
     let mut projects = vec![];
     let db = Connection::open(root.join(WRITE)).unwrap();
@@ -73,9 +74,17 @@ pub(super) fn seed(root: &Path) -> Value {
         let beads = root.join("beads").join(&id);
         private(&beads);
         file(&beads.join("config.yaml"), "issue-prefix: mcp\n");
+        let tasks: Vec<_> = ["mcp-1", "mcp-2"]
+            .into_iter()
+            .map(|id| {
+                json!({"id":id,"title":"seed","status":"open","priority":2,
+                "issue_type":"task","assignee":"","description":"","notes":"",
+                "dependencies":[],"dependents":[]})
+            })
+            .collect();
         file(
             &beads.join("issues.json"),
-            r#"[{"id":"mcp-1","title":"seed","status":"open","assignee":null}]"#,
+            serde_json::to_vec(&tasks).unwrap(),
         );
         let change = path.join("openspec/changes/seed-change");
         private(&change);
@@ -151,6 +160,60 @@ fn snapshot(root: &Path) -> Snapshot {
     }
     files
 }
+fn beads_mutation(name: &str, before: &Snapshot, after: &Snapshot, reply: &Value) {
+    use sha2::{Digest, Sha256};
+    let store = Path::new("beads/00000000-0000-4000-8000-000000000000");
+    let issues = store.join("issues.json");
+    assert!(
+        before.keys().eq(after.keys()),
+        "unexpected path change: {name}"
+    );
+    for (path, entry) in before {
+        let current = &after[path];
+        if path == store || path == &issues {
+            // Atomic replacement may change directory metadata and file size/mtime.
+            assert_eq!(entry.mode, current.mode);
+            assert_eq!(entry.links, current.links);
+        } else {
+            assert!(entry == current, "unexpected change: {name}/{path:?}");
+        }
+    }
+    let mut expected: Vec<Value> = serde_json::from_slice(&before[&issues].data).unwrap();
+    let actual: Vec<Value> = serde_json::from_slice(&after[&issues].data).unwrap();
+    let receipt = &reply["result"]["structuredContent"];
+    match name {
+        "dev_task_create" => {
+            let hash: String = Sha256::digest(b"matrix-create-1")[..8]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let id = format!("mcp-{hash}");
+            assert_eq!(receipt["created"], true);
+            assert_eq!(receipt["task"]["id"], id);
+            expected.push(json!({"id":id,"title":"t","status":"open","priority":2,
+                "issue_type":"task","assignee":"","description":"d","notes":"",
+                "dependencies":[],"dependents":[]}));
+        }
+        "dev_task_update" => {
+            assert_eq!(receipt["changed"], true);
+            expected[0]["title"] = json!("updated");
+        }
+        "dev_task_complete" => {
+            assert_eq!(receipt["changed"], true);
+            expected[0]["status"] = json!("closed");
+            expected[0]["notes"] = json!("r");
+        }
+        "dev_task_dependency" => {
+            assert_eq!(receipt["changed"], true);
+            expected[0]["dependencies"] = json!([{"id":"mcp-2","dependency_type":"blocks"}]);
+            expected[1]["dependents"] = json!([{"id":"mcp-1","dependency_type":"blocks"}]);
+        }
+        _ => unreachable!(),
+    }
+    assert_ne!(before[&issues].data, after[&issues].data);
+    assert_eq!(actual, expected, "incorrect Beads state: {name}");
+}
+
 fn validates(v: &Value, s: &Value, root: &Value) -> bool {
     if let Some(key) = s["$ref"].as_str() {
         let schema = root
@@ -292,7 +355,7 @@ fn rejected_task_dependency_leaves_fixture_unchanged() {
         "task_id":"mcp-1", "depends_on":"mcp-2"
     });
     for args in [
-        valid.clone(),
+        json!({"workspace_id":valid["workspace_id"],"task_id":"mcp-1","depends_on":"mcp-missing"}),
         json!({"workspace_id":valid["workspace_id"],"task_id":"mcp-1","depends_on":"mcp-1"}),
         json!({"workspace_id":valid["workspace_id"],"task_id":"mcp-1","depends_on":"mcp-2","operation":"invalid"}),
     ] {
@@ -341,7 +404,21 @@ fn parity_matrix() {
                 &descriptor["outputSchema"],
             );
             let success = reply["result"].is_object() && reply["result"]["isError"] != true;
-            let side = if profile == "full" && success && case["mutator"] == true {
+            let side = if profile == "full"
+                && matches!(
+                    name.as_str(),
+                    "dev_task_create"
+                        | "dev_task_update"
+                        | "dev_task_complete"
+                        | "dev_task_dependency"
+                ) {
+                assert!(
+                    success,
+                    "{name}: expected successful fixture mutation: {reply}"
+                );
+                beads_mutation(name, &before, &after, &reply);
+                "Beads fixture changed exactly"
+            } else if profile == "full" && success && case["mutator"] == true {
                 assert!(before.get(Path::new(WRITE)) != after.get(Path::new(WRITE)));
                 "writable DB changed"
             } else if profile == "full" && success && name == "project_git_merge_preview" {
