@@ -99,7 +99,7 @@ fn receipt(root: &Fixture<'_>, bundle: &Directory) -> Result<Value, Failure> {
     let raw = bundle
         .optional_private_file(MANIFEST, LIMIT)?
         .ok_or("missing manifest")?;
-    let data: Value = serde_json::from_slice(&raw)?;
+    let data = crate::parse_unique_json(&raw).map_err(|_| err("invalid backup manifest JSON"))?;
     if data["schema"] != 1
         || data["owner_version"] != 1
         || data["state_dir"] != json!(root.path().join(ACTIVE))
@@ -564,6 +564,46 @@ fn commit(
 mod tests {
     use super::*;
     use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt};
+
+    #[test]
+    fn backup_receipt_rejects_duplicate_keys_without_modifying_bundle() -> Result<(), Failure> {
+        let temp = tempfile::tempdir_in("/tmp")?;
+        let root = Fixture::open(temp.path(), false)?;
+        let parent = mkdir(root.root(), BACKUPS)?;
+        let id = "backup-1234567890123456-0123456789abcdef0123456789abcdef";
+        let bundle = mkdir(&parent, id)?;
+        let state_dir = serde_json::to_string(&root.path().join(ACTIVE))?;
+        let valid = format!(
+            r#"{{"schema":1,"owner_version":1,"state_dir":{state_dir},"created_at":"2026-01-01","files":{{}}}}"#
+        );
+        write(&bundle, MANIFEST, valid.as_bytes())?;
+        assert_eq!(receipt(&root, &bundle)?["schema"], 1);
+        assert_eq!(list(&root)?.len(), 1);
+        for raw in [
+            valid.replacen(r#""schema":1"#, r#""schema":2,"schema":1"#, 1),
+            valid.replacen(
+                r#""owner_version":1"#,
+                r#""owner_version":9,"owner_version":1"#,
+                1,
+            ),
+            valid.replacen(
+                r#""files":{}"#,
+                r#""files":{"state.sqlite3":"wrong"},"files":{}"#,
+                1,
+            ),
+            valid.replacen(
+                r#""files":{}"#,
+                r#""files":{"state.sqlite3":{"sha256":"wrong","sha256":"right"}}"#,
+                1,
+            ),
+        ] {
+            std::fs::write(temp.path().join(BACKUPS).join(id).join(MANIFEST), &raw)?;
+            assert!(receipt(&root, &bundle).is_err(), "{raw}");
+            assert!(list(&root)?.is_empty(), "{raw}");
+            assert_eq!(bundle.read_file(MANIFEST, LIMIT)?, raw.as_bytes());
+        }
+        Ok(())
+    }
 
     #[test]
     fn streaming_task_digest_preserves_existing_backup_hash() -> Result<(), Failure> {
