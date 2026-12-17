@@ -2990,6 +2990,67 @@ fn verify_published_migration(
     Ok(digest)
 }
 
+fn prepare_migration_receipt(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<Directory, Failure> {
+    check_workspace_id(workspace_id)?;
+    let mut parent = fixture.root().closed_subdir(Path::new("."))?;
+    for name in ["state", "migrated", workspace_id] {
+        let created = match mkdirat(parent.fd(), name, Mode::from_raw_mode(0o700)) {
+            Ok(()) => true,
+            Err(Errno::EXIST) => false,
+            Err(error) => return Err(error.into()),
+        };
+        let child = parent.closed_subdir(Path::new(name))?;
+        let info = fstat(child.fd())?;
+        if info.st_uid != rustix::process::getuid().as_raw() || info.st_mode & 0o077 != 0 {
+            return Err("migration receipt directory is unsafe".into());
+        }
+        if created {
+            fsync(parent.fd())?;
+        }
+        parent = child;
+    }
+    if parent.lexists("receipt.json")? {
+        return Err("this workspace already has a recorded migration".into());
+    }
+    Ok(parent)
+}
+
+fn publish_migration_receipt(
+    parent: &Directory,
+    receipt: &serde_json::Value,
+) -> Result<(), Failure> {
+    let bytes = crate::json_bytes_bounded(
+        receipt,
+        crate::migration_receipt::MAX_RECEIPT as usize,
+        false,
+    )
+    .map_err(|_| "migration receipt exceeds the size limit")?;
+    let temporary = format!(".receipt-{}.tmp", Uuid::new_v4().simple());
+    let fd = openat(
+        parent.fd(),
+        &temporary,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let result = (|| -> Result<(), Failure> {
+        let mut file = fs::File::from(fd);
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        rename_noreplace(parent, &temporary, parent, "receipt.json")?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = unlinkat(parent.fd(), &temporary, AtFlags::empty());
+    }
+    result?;
+    fsync(parent.fd())?;
+    Ok(())
+}
+
 pub(super) fn workspace_store_migrate(
     fixture: &Fixture<'_>,
     request: &StoreMigrateRequest,
@@ -3019,9 +3080,7 @@ pub(super) fn workspace_store_migrate(
         .join("state")
         .join("migrated")
         .join(&request.workspace_id);
-    if receipt_dir.join("receipt.json").exists() {
-        return Err("this workspace already has a recorded migration".into());
-    }
+    let receipt_parent = prepare_migration_receipt(fixture, &request.workspace_id)?;
     let state = fixture.path().join("state");
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3088,7 +3147,6 @@ pub(super) fn workspace_store_migrate(
             }),
         );
     }
-    fs::create_dir_all(&receipt_dir)?;
     let receipt = serde_json::json!({
         "schema": 1,
         "workspace_id": request.workspace_id,
@@ -3100,7 +3158,13 @@ pub(super) fn workspace_store_migrate(
         "binding": {"exists": false, "private_specs": 0, "git_anchor": null},
         "marker_added": false,
     });
-    fs::write(receipt_dir.join("receipt.json"), receipt.to_string())?;
+    let current = fixture
+        .root()
+        .closed_subdir(&Path::new("state/migrated").join(&request.workspace_id))?;
+    if !current.same_directory(&receipt_parent)? {
+        return Err("migration receipt directory changed; reconcile the relocated stores".into());
+    }
+    publish_migration_receipt(&receipt_parent, &receipt)?;
     if receipt_kinds.contains_key("specs") {
         fixture.write(|tx| {
             tx.execute(
@@ -4099,6 +4163,51 @@ mod tests {
             assert!(target.join("invalid").is_symlink());
             assert_eq!(fs::read(source.join("data"))?, b"original");
             assert_eq!(fs::read(quarantine.join("data"))?, b"retained");
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn migration_receipt_publication_is_bounded_and_never_replaces_existing_entry()
+    -> Result<(), Failure> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&root, true)?;
+            let id = Uuid::new_v4().to_string();
+            let parent = prepare_migration_receipt(&fixture, &id)?;
+            let directory = root.join("state/migrated").join(&id);
+            let path = directory.join("receipt.json");
+            let oversized = serde_json::json!({"data": "\n".repeat(128 * 1024)});
+            assert!(publish_migration_receipt(&parent, &oversized).is_err());
+            assert_eq!(fs::read_dir(&directory)?.count(), 0);
+            let unrelated = root.join("unrelated");
+            fs::write(&unrelated, b"preserve")?;
+            std::os::unix::fs::symlink(&unrelated, &path)?;
+            assert!(prepare_migration_receipt(&fixture, &id).is_err());
+            let receipt = serde_json::json!({"schema": 1, "workspace_id": id});
+            assert!(publish_migration_receipt(&parent, &receipt).is_err());
+            assert_eq!(fs::read(&unrelated)?, b"preserve");
+            assert!(path.is_symlink());
+            assert_eq!(fs::read_dir(&directory)?.count(), 1);
+            fs::remove_file(&path)?;
+            publish_migration_receipt(&parent, &receipt)?;
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&fs::read(&path)?)?,
+                receipt
+            );
+            assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+            assert!(publish_migration_receipt(&parent, &serde_json::json!({"schema": 2})).is_err());
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&fs::read(&path)?)?,
+                receipt
+            );
+            assert_eq!(fs::read_dir(&directory)?.count(), 1);
+            let other = Uuid::new_v4().to_string();
+            std::os::unix::fs::symlink(&directory, root.join("state/migrated").join(&other))?;
+            assert!(prepare_migration_receipt(&fixture, &other).is_err());
             Ok(())
         })();
         let _ = fs::remove_dir_all(&root);
