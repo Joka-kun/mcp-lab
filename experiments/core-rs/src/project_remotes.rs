@@ -281,7 +281,12 @@ pub(super) fn project(
                             .chain(urls.push)
                             .any(|url| prefixes.iter().any(|prefix| url.starts_with(prefix))) =>
                 {
-                    (redact(fetch), redact(urls.push.unwrap_or(fetch)))
+                    let fetch_url = redact(fetch);
+                    let push_url = match urls.push {
+                        Some(push) if push != fetch => redact(push),
+                        _ => fetch_url.clone(),
+                    };
+                    (fetch_url, push_url)
                 }
                 _ => (effective(name, false), effective(name, true)),
             };
@@ -297,6 +302,37 @@ pub(super) fn project(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_fetch_and_push_keep_redaction() {
+        for (url, expected) in [
+            (
+                "https://user:secret@public.invalid/repo?token=hidden",
+                "https://public.invalid/repo",
+            ),
+            ("https://public.invalid/repo", "https://public.invalid/repo"),
+            ("bad\\url", REDACTED),
+        ] {
+            for push in ["", url] {
+                let mut config = format!("remote.origin.url\n{url}\0");
+                if !push.is_empty() {
+                    config.push_str(&format!("remote.origin.pushurl\n{push}\0"));
+                }
+                let rows = project(|words, _| {
+                    assert_eq!(words, CONFIG);
+                    Ok(Output {
+                        returncode: 0,
+                        stdout: std::mem::take(&mut config),
+                        stderr: String::new(),
+                    })
+                })
+                .unwrap();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].fetch_url, expected);
+                assert_eq!(rows[0].push_url, expected);
+            }
+        }
+    }
 
     #[test]
     fn no_rewrite_uses_one_config_read() {
