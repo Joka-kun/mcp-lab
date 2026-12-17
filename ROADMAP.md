@@ -8,6 +8,9 @@
 
 ### Текущая проверка
 
+**Rust Beads fixture · `f5595ec7`:** запрещены переходы в `in_progress` без claim и выход из назначенного `in_progress` в обход handoff; writable guard до создания lock; исключены полное клонирование задач при CAS и сохранение при idempotent no-op create/update/dependency. Mini-PC, isolated checkout: 145 tests passed, 9 ignored, Clippy/fmt/diff check PASS. Это fixture hardening, не native owner/lease qualification; performance gain not benchmarked.
+
+
 **Rust workflow stub cleanup:** 14 незавершённых обработчиков больше не материализуют повторный JSON с токенами и patch contents; строковая валидация заимствует исходные данные, проверка массивов не копирует элементы. Fail-closed ошибки и все 14 блокеров release gate сохранены. На точном кандидате поверх `d2ce4ce6`: 143 Rust unit PASS, 9 ignored, fmt и Clippy --all-targets -D warnings PASS; отдельно проверен статический список блокеров. Новые непересекающиеся изменения после локальной проверки не входят в этот прогон; итоговый CI обязателен. Полноценный workflow lifecycle ещё не портирован, production не изменён. Worker slots не равнозначны запущенным агентам.
 
 **Rust native process I/O · `38116d9d`:** ожидание завершения лидера через Linux pidfd в существующем poll loop, вместо пробуждений каждые 20 мс при простое. Таймаут, общий лимит stdout/stderr и остановка process group сохранены; при недоступном pidfd остаётся bounded polling. Без новых зависимостей/файлов. На mini-PC: 9/9 targeted Rust tests, cargo fmt и Clippy --all-targets -D warnings PASS; опубликованный blob идентичен проверенному. Полный CI и измерение CPU/latency на актуальном HEAD не подтверждены. Сборка потребовала отдельного TMPDIR из-за квоты /tmp; production не изменён.
