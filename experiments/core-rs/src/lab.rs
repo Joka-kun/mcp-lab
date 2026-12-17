@@ -318,6 +318,27 @@ fn hash_reader_with_buffer(
     Ok(crate::lower_hex(&digest.finalize()))
 }
 
+fn hash_backup_file(
+    file: File,
+    before: &rustix::fs::Stat,
+    buffer: &mut [u8; HASH_BUFFER_SIZE],
+) -> Result<String, Failure> {
+    let size = u64::try_from(before.st_size)?;
+    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile || before.st_nlink != 1 {
+        return Err(LabError("backup entry is not a single-link regular file").into());
+    }
+    let limit = size
+        .checked_add(1)
+        .ok_or(LabError("backup file is too large"))?;
+    let mut bounded = file.take(limit);
+    let digest = hash_reader_with_buffer(&mut bounded, buffer)?;
+    let after = rustix::fs::fstat(bounded.get_ref())?;
+    if limit - bounded.limit() != size || !crate::fixture::same_file_version(before, &after) {
+        return Err(LabError("backup file changed while being hashed").into());
+    }
+    Ok(digest)
+}
+
 fn inventory(dir: &Directory) -> Result<Map<String, Value>, Failure> {
     // Reuse the read buffer throughout this walk. Only bytes from the current
     // read are hashed, and each file gets a fresh digest.
@@ -340,7 +361,9 @@ fn inventory_with_buffer(
                 records.insert(format!("{name}/{key}"), value);
             }
         } else {
-            let digest = hash_reader_with_buffer(dir.open_file(name, u64::MAX)?, buffer)?;
+            let file = dir.open_file(name, u64::MAX)?;
+            let before = rustix::fs::fstat(&file)?;
+            let digest = hash_backup_file(file, &before, buffer)?;
             records.insert(name.to_owned(), json!(digest));
         }
     }
@@ -825,6 +848,47 @@ mod bounded_io_tests {
         );
         served?;
         assert_eq!(response.unwrap_err().to_string(), CHANNEL_UNAVAILABLE);
+        Ok(())
+    }
+
+    #[test]
+    fn backup_hash_rejects_changed_file_version() -> Result<(), Failure> {
+        let root = std::env::temp_dir().join(format!("mcp-lab-backup-hash-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let path = root.join("payload");
+        let mut buffer = [0; HASH_BUFFER_SIZE];
+        std::fs::write(&path, b"original")?;
+        let file = File::open(&path)?;
+        let before = rustix::fs::fstat(&file)?;
+        assert_eq!(
+            hash_backup_file(file, &before, &mut buffer)?,
+            hash_reader(b"original".as_slice())?
+        );
+        let file = File::open(&path)?;
+        let before = rustix::fs::fstat(&file)?;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)?
+            .write_all(b" appended")?;
+        assert!(hash_backup_file(file, &before, &mut buffer).is_err());
+        let file = File::open(&path)?;
+        let before = rustix::fs::fstat(&file)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)?
+            .set_len(1)?;
+        assert!(hash_backup_file(file, &before, &mut buffer).is_err());
+        let file = File::open(&path)?;
+        let before = rustix::fs::fstat(&file)?;
+        std::fs::hard_link(&path, root.join("alias"))?;
+        assert!(hash_backup_file(file, &before, &mut buffer).is_err());
         Ok(())
     }
 
