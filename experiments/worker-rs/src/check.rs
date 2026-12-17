@@ -1,7 +1,7 @@
 //! Decision engine for a single already-authorized CI check. No launcher,
 //! socket, credentials, command arguments, output logs or storage live here.
 use crate::{Outcome, Reservation, ReserveError, RunId, Supervisor};
-use std::{num::NonZeroI32, sync::Arc};
+use std::{fmt::Write as _, num::NonZeroI32, sync::Arc};
 
 pub type AttemptId = u128; // verification evidence, NOT the owner's bearer token
 pub type WorkerId = u128;
@@ -206,10 +206,18 @@ impl Check {
         let sequence = self.sequence.checked_add(1)?;
         let target = match self.worker {
             Some(id) => Target::Worker(id),
-            None => Target::Key(format!(
-                "{:032x}:{:032x}:check",
-                self.reservation.run_id, self.attempt
-            )),
+            None => {
+                // Both u128s are exactly 32 hex digits; reserve the full
+                // key before formatting so the buffer never needs to grow.
+                let mut key = String::with_capacity(2 * 32 + ":".len() + ":check".len());
+                write!(
+                    key,
+                    "{:032x}:{:032x}:check",
+                    self.reservation.run_id, self.attempt
+                )
+                .expect("formatting into String cannot fail");
+                Target::Key(key)
+            }
         };
         // Reuse the admission identity rather than allocating an Arc for
         // every status/result round trip. The sequence distinguishes tickets.
@@ -326,6 +334,24 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unresolved_ticket_keys_keep_exact_format_after_lost_start() {
+        let mut supervisor = Supervisor::new(1.try_into().unwrap());
+        let mut check = supervisor.reserve_check(1, u128::MAX).unwrap();
+        let start = check.take_request().unwrap();
+        let Target::Key(key) = start.target() else {
+            panic!("start must use its key");
+        };
+        assert_eq!(
+            key,
+            "00000000000000000000000000000001:ffffffffffffffffffffffffffffffff:check"
+        );
+        check.receive(&start, Reply::Uncertain).unwrap();
+        let status = check.take_request().unwrap();
+        assert_eq!(status.operation(), Operation::Status);
+        assert_eq!(status.target(), start.target());
+    }
 
     #[test]
     fn ticket_sequence_reuses_admission_identity_without_accepting_stale_replies() {
