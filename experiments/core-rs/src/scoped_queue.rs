@@ -203,7 +203,14 @@ const CANDIDATE_ACTIVITY: &str = "AND (r.status='verified' OR EXISTS (
 // View-specific SQL is built once per process via LazyLock; watermark_sql and
 // page_sql return &'static str so the prepared-statement cache stays stable and
 // no per-request format! allocation occurs.
-static WATERMARK_CANDIDATES: LazyLock<String> = LazyLock::new(|| {
+static WATERMARK_CANDIDATES: LazyLock<String> =
+    LazyLock::new(|| scoped_watermark(CANDIDATE_ACTIVITY));
+static WATERMARK_UNFINISHED: LazyLock<String> = LazyLock::new(|| scoped_watermark(""));
+
+fn scoped_watermark(activity: &str) -> String {
+    // A match in the newest window is newer than every event outside it.
+    // The fallback still accounts for every run in the selected workspace,
+    // including hidden or terminal runs in the unfinished view.
     format!(
         "WITH recent AS (
              SELECT run_id, MAX(sequence) AS sequence
@@ -216,20 +223,15 @@ static WATERMARK_CANDIDATES: LazyLock<String> = LazyLock::new(|| {
              WHERE EXISTS (
                  SELECT 1 FROM workflow_runs r
                  WHERE r.id=e.run_id AND json_extract(r.payload, '$.workspace_id')=?1
-                   {CANDIDATE_ACTIVITY}
+                   {activity}
              )
          ), (
              SELECT MAX(({LAST_EVENT}))
              FROM workflow_runs AS r INDEXED BY workflow_runs_workspace
-             WHERE json_extract(r.payload, '$.workspace_id')=?1 {CANDIDATE_ACTIVITY}
+             WHERE json_extract(r.payload, '$.workspace_id')=?1 {activity}
          ), 0)"
     )
-});
-static WATERMARK_UNFINISHED: LazyLock<String> = LazyLock::new(|| {
-    format!(
-        "SELECT COALESCE(MAX(({LAST_EVENT})), 0)\n         FROM workflow_runs AS r INDEXED BY workflow_runs_workspace\n         WHERE json_extract(r.payload, '$.workspace_id')=?1 "
-    )
-});
+}
 static PAGE_UNFINISHED: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT r.id, r.status, json_extract(r.payload,'$.base_commit'),\n                    json_extract(r.payload,'$.beads_task'),\n                    json_extract(r.payload,'$.checkpoint.revision'),\n                    json_extract(r.payload,'$.checkpoint.saved_at'),\n                    json_extract(r.payload,'$.checkpoint.sha256') IS NOT NULL\n             FROM workflow_runs r INDEXED BY workflow_runs_workspace\n             JOIN workflow_events e ON e.sequence=({LAST_EVENT})\n             WHERE json_extract(r.payload,'$.workspace_id')=?1\n               AND json_type(r.payload,'$.beads_task')='text'\n               AND json_extract(r.payload,'$.beads_outcome') IS NULL\n               AND r.status IN ('awaiting_candidate','queued','running','interrupted','failed','verified')\n             ORDER BY e.sequence DESC LIMIT ?2 OFFSET ?3"
@@ -551,6 +553,49 @@ mod view_tests {
                 .any(|d| d.contains("SEARCH v ") && d.contains("workflow_events_verified_run")),
             "{details:?}"
         );
+    }
+
+    #[test]
+    fn unfinished_watermark_includes_hidden_runs_and_exact_fallback() -> Result<(), Failure> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE workflow_runs(id TEXT PRIMARY KEY, status TEXT, payload TEXT);
+             CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT, status TEXT);
+             CREATE INDEX workflow_runs_workspace
+                 ON workflow_runs(json_extract(payload, '$.workspace_id'))
+                 WHERE json_extract(payload, '$.workspace_id') IS NOT NULL;
+             CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence);
+             INSERT INTO workflow_runs VALUES
+                 ('visible', 'running', '{\"workspace_id\":\"w\",\"beads_task\":\"task\"}'),
+                 ('hidden', 'completed', '{\"workspace_id\":\"w\"}'),
+                 ('foreign', 'running', '{\"workspace_id\":\"other\"}');
+             INSERT INTO workflow_events VALUES
+                 (1, 'visible', 'running'), (2, 'hidden', 'completed');
+             WITH RECURSIVE n(i) AS (SELECT 3 UNION ALL SELECT i+1 FROM n WHERE i<140)
+             INSERT INTO workflow_events SELECT i, 'foreign', 'running' FROM n;",
+        )?;
+        let sql = watermark_sql(View::Unfinished);
+        let watermark = || db.query_row(sql, ["w"], |row| row.get::<_, i64>(0));
+        assert_eq!(watermark()?, 2);
+        db.execute_batch(
+            "INSERT INTO workflow_events VALUES
+                 (141, 'hidden', 'completed'), (142, 'orphan', 'running');",
+        )?;
+        assert_eq!(watermark()?, 141);
+        let absent: i64 = db.query_row(sql, ["absent"], |row| row.get(0))?;
+        assert_eq!(absent, 0);
+        let empty = Connection::open_in_memory()?;
+        empty.execute_batch(
+            "CREATE TABLE workflow_runs(id TEXT PRIMARY KEY, status TEXT, payload TEXT);
+             CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT, status TEXT);
+             CREATE INDEX workflow_runs_workspace
+                 ON workflow_runs(json_extract(payload, '$.workspace_id'))
+                 WHERE json_extract(payload, '$.workspace_id') IS NOT NULL;
+             CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence);",
+        )?;
+        let watermark: i64 = empty.query_row(sql, ["w"], |row| row.get(0))?;
+        assert_eq!(watermark, 0);
+        Ok(())
     }
 
     #[test]
