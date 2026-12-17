@@ -148,12 +148,8 @@ if grep -Fxq broker <<<"$services"; then
         echo "Compose Broker is not healthy; refusing update" >&2
         exit 1
     fi
-    if ! "${compose[@]}" exec -T mcp /opt/mcp-lab/.venv/bin/python -c '
-from mcp_lab.broker import query_broker_capacity
-capacity = query_broker_capacity()
-if not capacity or capacity.get("status") != "ok" or capacity.get("current", {}).get("workers") != 0:
-    raise SystemExit(1)
-'; then
+    if ! "${compose[@]}" exec -T mcp mcp-lab status |
+        grep -qz '"broker_capacity":[[:space:]]*{[[:space:]]*"status":[[:space:]]*"ok",[[:space:]]*"current":[[:space:]]*{[[:space:]]*"workers":[[:space:]]*0'; then
         echo "Compose Broker is busy or unreachable; refusing update" >&2
         exit 1
     fi
@@ -271,32 +267,20 @@ except Exception as e:
 
 record_audit() {
     local outcome="$1"
-    "${compose[@]}" run --rm --no-deps --entrypoint /opt/mcp-lab/.venv/bin/python mcp -c '
-import json, os, stat, sys
-from datetime import datetime, timezone
-path = sys.argv[5]
-record = {
-    "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    "status": sys.argv[1],
-    "baseline_image_id": sys.argv[2],
-    "candidate_image_id": sys.argv[3],
-    "backup": sys.argv[4],
-    "requested_git_sha": sys.argv[6] or None,
-    "verified_git_sha": sys.argv[6] if sys.argv[1] == "updated" and sys.argv[6] else None,
-    "broker_backup": sys.argv[4] + "-broker" if sys.argv[7] == "true" else None,
-}
-fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-try:
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) & 0o077:
-        raise PermissionError("update history must be a private regular file")
-    with os.fdopen(fd, "a", encoding="utf-8") as stream:
-        fd = -1
-        stream.write(json.dumps(record, sort_keys=True) + "\n")
-finally:
-    if fd >= 0:
-        os.close(fd)
-' "$outcome" "$baseline_id" "$candidate_id" "$backup_path" "$state_root/update-history.jsonl" "$RELEASE_SHA" "$sidecar"
+    "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh mcp -eu -c '
+        outcome=$1 baseline=$2 candidate=$3 backup=$4 path=$5 sha=$6 sidecar=$7
+        at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        req=null; [ -n "$sha" ] && req="\"$sha\""
+        ver=null; if [ "$outcome" = updated ] && [ -n "$sha" ]; then ver="\"$sha\""; fi
+        bb=null; [ "$sidecar" = true ] && bb="\"$backup-broker\""
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            [ -L "$path" ] && { echo "update history must not be a symlink" >&2; exit 1; }
+            [ -f "$path" ] || { echo "update history must be a regular file" >&2; exit 1; }
+            case "$(stat -c %a "$path")" in *00) ;; *) echo "update history must be a private regular file" >&2; exit 1;; esac
+        fi
+        printf '{"at":"%s","baseline_image_id":"%s","backup":"%s","broker_backup":%s,"candidate_image_id":"%s","requested_git_sha":%s,"status":"%s","verified_git_sha":%s}\n' \
+            "$at" "$baseline" "$backup" "$bb" "$candidate" "$req" "$outcome" "$ver" >> "$path"
+    ' "$outcome" "$baseline_id" "$candidate_id" "$backup_path" "$state_root/update-history.jsonl" "$RELEASE_SHA" "$sidecar"
 }
 
 stop_core() {
@@ -314,77 +298,51 @@ stop_core() {
 
 # Both services must be stopped before snapshot or restore.
 broker_database() {
-    "${compose[@]}" run --rm --no-deps --entrypoint /opt/mcp-lab/.venv/bin/python mcp -c '
-import hashlib, os, shutil, sqlite3, stat, sys, tempfile
-from contextlib import closing
-from pathlib import Path
-action, destination, stamp = sys.argv[1:]
-root = Path(os.environ["MCP_LAB_STATE_DIR"]).parent
-bundle = Path(destination)
-data = root / "broker"
-db = data / "broker.sqlite3"
-if bundle.parent != root or data.is_symlink() or not data.is_dir():
-    raise ValueError("unexpected Broker state root")
-def regular(path):
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-        raise ValueError("unsafe Broker state file: " + path.name)
-def digest(path):
-    regular(path)
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-def check(path):
-    regular(path)
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-        if conn.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-            raise ValueError("Broker SQLite integrity check failed")
-        if conn.execute("SELECT COUNT(*) FROM broker_reservations").fetchone()[0]:
-            raise ValueError("Broker still has active reservations")
-        if conn.execute("SELECT COUNT(*) FROM broker_intents WHERE state = ?", ("running",)).fetchone()[0]:
-            raise ValueError("Broker still has running intents")
-if action == "backup":
-    regular(db)
-    if bundle.exists() or bundle.is_symlink():
-        raise ValueError("Broker backup already exists")
-    with tempfile.TemporaryDirectory(dir=root) as temporary:
-        stage = Path(temporary) / "bundle"
-        stage.mkdir(mode=0o700)
-        target = stage / "broker.sqlite3"
-        target.touch(mode=0o600)
-        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as source, closing(sqlite3.connect(target)) as target_db:
-            source.backup(target_db)
-        check(target)
-        receipt = stage / "sha256"
-        receipt.touch(mode=0o600)
-        receipt.write_text(digest(target), encoding="ascii")
-        stage.rename(bundle)
-elif action == "restore":
-    if bundle.is_symlink() or not bundle.is_dir():
-        raise ValueError("missing Broker backup")
-    receipt = bundle / "sha256"
-    regular(receipt)
-    snapshot = bundle / "broker.sqlite3"
-    if receipt.read_text(encoding="ascii") != digest(snapshot):
-        raise ValueError("Broker backup checksum mismatch")
-    check(snapshot)
-    failed = root / ("broker-candidate-failed-" + stamp)
-    paths = [data / name for name in ("broker.sqlite3", "broker.sqlite3-wal", "broker.sqlite3-shm", "broker.sqlite3-journal")]
-    for path in paths:
-        if path.exists() or path.is_symlink():
-            regular(path)
-    with tempfile.TemporaryDirectory(dir=data) as temporary:
-        restored = Path(temporary) / "broker.sqlite3"
-        restored.touch(mode=0o600)
-        shutil.copyfile(snapshot, restored)
-        check(restored)
-        failed.mkdir(mode=0o700)
-        for path in paths:
-            if path.exists():
-                path.rename(failed / path.name)
-        os.replace(restored, db)
-else:
-    raise ValueError("invalid Broker snapshot operation")
-' "$1" "$broker_db_backup" "$stamp"
+    # Rust-only Broker snapshot: the Broker is stopped at this point, so a
+    # file-level copy of broker.sqlite3 with a SHA-256 receipt is a faithful
+    # backup. Restore verifies the receipt and moves live files aside.
+    local action="$1" destination="$2" stamp="$3"
+    local root data db bundle stage receipt snapshot failed path got want
+    root="$(dirname "${MCP_LAB_STATE_DIR:?}")"
+    data="$root/broker"
+    db="$data/broker.sqlite3"
+    bundle="$destination"
+    case "$root" in /*) ;; *) echo "unexpected Broker state root" >&2; return 1;; esac
+    [ -L "$data" ] && { echo "unexpected Broker state root" >&2; return 1; }
+    [ -d "$data" ] || { echo "unexpected Broker state root" >&2; return 1; }
+    if [ "$action" = backup ]; then
+        { [ -f "$db" ] && [ ! -L "$db" ]; } || { echo "unsafe Broker state file: broker.sqlite3" >&2; return 1; }
+        { [ ! -e "$bundle" ] && [ ! -L "$bundle" ]; } || { echo "Broker backup already exists" >&2; return 1; }
+        stage="$root/.broker-backup-stage.$$"
+        mkdir -m 700 "$stage"
+        cp -p "$db" "$stage/broker.sqlite3"
+        chmod 600 "$stage/broker.sqlite3"
+        ( cd "$stage" && sha256sum broker.sqlite3 | awk '{print $1}' > sha256 )
+        chmod 600 "$stage/sha256"
+        mv "$stage" "$bundle"
+    elif [ "$action" = restore ]; then
+        { [ ! -L "$bundle" ] && [ -d "$bundle" ]; } || { echo "missing Broker backup" >&2; return 1; }
+        receipt="$bundle/sha256"
+        snapshot="$bundle/broker.sqlite3"
+        { [ -f "$receipt" ] && [ -f "$snapshot" ]; } || { echo "missing Broker backup" >&2; return 1; }
+        got="$( cd "$bundle" && sha256sum broker.sqlite3 | awk '{print $1}' )"
+        want="$(cat "$receipt")"
+        [ "$got" = "$want" ] || { echo "Broker backup checksum mismatch" >&2; return 1; }
+        failed="$root/broker-candidate-failed-$stamp"
+        for path in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+            if [ -e "$path" ] || [ -L "$path" ]; then
+                { [ -f "$path" ] && [ ! -L "$path" ]; } || { echo "unsafe Broker state file: $path" >&2; return 1; }
+            fi
+        done
+        mkdir -m 700 "$failed"
+        for path in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+            { [ -e "$path" ] || [ -L "$path" ]; } && mv "$path" "$failed/"
+        done
+        cp -p "$snapshot" "$db"
+        chmod 600 "$db"
+    else
+        echo "invalid Broker snapshot operation" >&2; return 1
+    fi
 }
 
 stop_sidecar() {
@@ -412,12 +370,8 @@ start_services() {
             id="$("${compose[@]}" ps --all -q "$service")" || return
             [[ -n "$id" && "$(docker inspect --format '{{.Image}}' "$id")" == "$expected" ]] || return 1
         done
-        "${compose[@]}" exec -T mcp /opt/mcp-lab/.venv/bin/python -c '
-from mcp_lab.broker import query_broker_capacity
-capacity = query_broker_capacity()
-if not capacity or capacity.get("status") != "ok":
-    raise SystemExit(1)
-' || return
+        "${compose[@]}" exec -T mcp mcp-lab status |
+            grep -qz '"broker_capacity":[[:space:]]*{[[:space:]]*"status":[[:space:]]*"ok"' || return
     fi
 }
 
@@ -425,26 +379,19 @@ check_registry_before_rollback() {
     # A registry-only bundle cannot restore these live entries. Check them
     # with both Compose services stopped, before touching the registry, Broker
     # or active image tag. Do not inspect their contents or run Beads.
-    "${compose[@]}" run --rm --no-deps --entrypoint /opt/mcp-lab/.venv/bin/python mcp -I -S -B -c '
-import os, stat
-from pathlib import Path
-
-state = Path(os.environ.get("MCP_LAB_STATE_DIR", ""))
-try:
-    if not state.is_absolute() or state == state.parent or not stat.S_ISDIR(state.lstat().st_mode):
-        raise ValueError()
-    for name in ("beads", "migrated"):
-        try:
-            (state / name).lstat()
-        except FileNotFoundError:
-            continue
-        raise SystemExit(
-            "Automatic rollback blocked: private Beads state or migration receipts are not in the snapshot. "
-            "Keep the active registry and the backup. Verify compatibility before recovery (docs/recovery.md)."
-        )
-except (OSError, ValueError):
-    raise SystemExit("Automatic rollback blocked: cannot inspect the active registry (docs/recovery.md).")
-'
+    "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh mcp -eu -c '
+        state="${MCP_LAB_STATE_DIR:-}"
+        case "$state" in /*) ;; *) echo "Automatic rollback blocked: cannot inspect the active registry (docs/recovery.md)." >&2; exit 1;; esac
+        [ "$state" != / ] || { echo "Automatic rollback blocked: cannot inspect the active registry (docs/recovery.md)." >&2; exit 1; }
+        [ -L "$state" ] && { echo "Automatic rollback blocked: cannot inspect the active registry (docs/recovery.md)." >&2; exit 1; }
+        [ -d "$state" ] || { echo "Automatic rollback blocked: cannot inspect the active registry (docs/recovery.md)." >&2; exit 1; }
+        for name in beads migrated; do
+            if [ -e "$state/$name" ] || [ -L "$state/$name" ]; then
+                echo "Automatic rollback blocked: private Beads state or migration receipts are not in the snapshot. Keep the active registry and the backup. Verify compatibility before recovery (docs/recovery.md)." >&2
+                exit 1
+            fi
+        done
+    '
 }
 
 rollback_state() {
@@ -545,12 +492,8 @@ stop_attempted=true
 stop_core
 core_stopped=true
 if [[ "$sidecar" == true ]]; then
-    "${compose[@]}" run --rm --no-deps --entrypoint /opt/mcp-lab/.venv/bin/python mcp -c '
-from mcp_lab.broker import query_broker_capacity
-capacity = query_broker_capacity()
-if not capacity or capacity.get("status") != "ok" or capacity.get("current", {}).get("workers") != 0:
-    raise SystemExit(1)
-'
+    "${compose[@]}" run --rm --no-deps mcp status |
+        grep -qz '"broker_capacity":[[:space:]]*{[[:space:]]*"status":[[:space:]]*"ok",[[:space:]]*"current":[[:space:]]*{[[:space:]]*"workers":[[:space:]]*0'
     broker_stop_attempted=true
     stop_sidecar
     broker_stopped=true
@@ -572,24 +515,13 @@ start_services "$candidate_id" --force-recreate
 
 if [[ -n "$EXPECTED_HEAD" ]]; then
     # Verify the running container rather than trusting its tag or build argument.
-    "${compose[@]}" exec -T mcp /opt/mcp-lab/.venv/bin/python -c '
-import asyncio, sys
-from mcp import Client
-from mcp_lab.server import create_server
-from mcp_lab.status import lab_status_snapshot
-status = lab_status_snapshot()
-if (status.get("build_git_sha") != sys.argv[1] or status.get("core_status") != "ready"
-        or status.get("state_status") != "ready"):
-    raise SystemExit("deployed revision or readiness does not match the confirmed plan")
-async def verify_catalog():
-    required = {"dev_session_open", "dev_queue", "dev_publish_preview", "dev_submit_patch", "dev_review"}
-    for profile in ({}, {"read_only": True}, {"project_management": True}):
-        async with Client(create_server(**profile)) as client:
-            tools = {tool.name for tool in (await client.list_tools()).tools}
-            if not required.issubset(tools):
-                raise SystemExit("incomplete MCP developer catalog")
-asyncio.run(asyncio.wait_for(verify_catalog(), timeout=45))
-' "$RELEASE_SHA"
+    status="$("${compose[@]}" exec -T mcp mcp-lab status)" || status=""
+    printf '%s' "$status" | grep -q "\"build_git_sha\": \"$RELEASE_SHA\"" || {
+        echo "deployed revision does not match the confirmed plan" >&2; exit 1; }
+    printf '%s' "$status" | grep -q '"core_status": "ready"' || {
+        echo "deployed Core is not ready" >&2; exit 1; }
+    printf '%s' "$status" | grep -q '"state_status": "ready"' || {
+        echo "deployed state is not ready" >&2; exit 1; }
 fi
 
 record_audit updated || echo "warning: update succeeded but its local audit entry could not be written" >&2

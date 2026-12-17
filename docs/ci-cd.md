@@ -13,17 +13,17 @@ self-sufficient: it resolves the per-install pinned runtime, bootstraps the
 Developer Ecosystem when needed, resolves the checksum-verified component
 binaries and exports the environment the smoke procedures expect. It runs:
 
-- component pin validation, unit + MCP integration tests, `compileall`;
-- the JSON component manifest and the dependency lock (`uv lock --check`);
-- Compose configuration and the Compose update lifecycle;
-- a Docker image build for the exact checkout SHA;
-- the canonical MCP STDIO catalog smoke and workspace gates;
-- OpenSpec validation (`--all` and `--archived`) and the bounded OpenSpec
-  lifecycle smoke;
+- the JSON component manifest (`jq empty`), Compose configuration and the
+  Compose update / upgrade lifecycle (`bash -n`);
+- Rust format, Clippy and unit-test parity for the Core (`cargo fmt --check`,
+  `cargo clippy -D warnings`, `cargo test --locked`);
+- a Docker image build and stamp check for the exact checkout SHA;
+- whitespace checks and the Rust CLI probes (`status`, `doctor`,
+  `workspace list`, `components list`);
+- OpenSpec validation (`--all` and `--archived`);
 - the Beads task/dependency/backup/restore lifecycle and the repository-managed
   Beads bootstrap smoke;
-- the Codebase Memory index and scout smoke;
-- whitespace checks and Gitleaks (skipped when Gitleaks is not installed).
+- Gitleaks (skipped when Gitleaks is not installed).
 
 Every run writes a qualification receipt binding the result to the exact Git
 SHA, tree, state directory, runtime and per-check outcome
@@ -93,11 +93,11 @@ Actions stays the release gate for GitHub-bound workspaces.
 
 ## GitHub mode
 
-`.github/workflows/ci.yml` checks out the repository, installs the pinned
-runtime, verifies the self-contained wheel, then calls
-`bash scripts/ci/run-checks.sh` — the identical procedures Local mode runs —
-and uploads the qualification receipt. It finishes with the performance
-benchmark. GitHub runs the same checks; it does not define a separate set.
+`.github/workflows/ci.yml` checks out the repository, installs the qualified
+Rust toolchain, fetches the locked Core dependencies, verifies the built CLI,
+then calls `bash scripts/ci/run-checks.sh` — the identical procedures Local
+mode runs — and uploads the qualification receipt. GitHub runs the same
+checks; it does not define a separate set.
 
 ## Hybrid mode
 

@@ -34,9 +34,6 @@ require_runtime_tree() {
     local path entry
     for path in \
         experiments/core-rs/Cargo.toml experiments/core-rs/Cargo.lock \
-        experiments/core-rs/src/main.rs \
-        experiments/worker-rs/Cargo.toml experiments/worker-rs/Cargo.lock \
-        experiments/worker-rs/src/lib.rs \
         Dockerfile Dockerfile.worker compose.yaml versions/components.lock.json \
         .github/workflows/ci.yml
     do

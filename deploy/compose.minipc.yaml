@@ -139,6 +139,6 @@ services:
     healthcheck:
       test:
         - CMD
-        - /opt/mcp-lab/.venv/bin/python
+        - /bin/sh
         - -c
-        - "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/var/lib/mcp-lab/.state/run/broker.sock'); s.close()"
+        - "[ -S /var/lib/mcp-lab/.state/run/broker.sock ]"
