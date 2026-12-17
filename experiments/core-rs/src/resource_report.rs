@@ -158,10 +158,12 @@ fn group_path(group: &str) -> Option<&str> {
     }
     let relative = group.trim_matches('/');
     if !relative.is_empty()
-        && (relative.split('/').count() > 64
-            || relative.split('/').any(|p| {
-                p.is_empty() || matches!(p, "." | "..") || p.bytes().any(|b| b.is_ascii_control())
-            }))
+        && relative.split('/').enumerate().any(|(index, part)| {
+            index >= 64
+                || part.is_empty()
+                || matches!(part, "." | "..")
+                || part.bytes().any(|b| b.is_ascii_control())
+        })
     {
         return None;
     }
@@ -169,14 +171,21 @@ fn group_path(group: &str) -> Option<&str> {
 }
 
 fn cpulist(text: &str) -> Option<u32> {
+    // Parse strict decimal CPU indices once; reject signs and overflow.
+    let index = |s: &str| {
+        if s.is_empty() {
+            return None;
+        }
+        s.bytes().try_fold(0u32, |value, byte| {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))
+        })
+    };
     let mut count = 0u32;
     let mut last_end = None;
     for range in text.trim().split(',') {
-        let index = |s: &str| {
-            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| s.parse::<u32>().ok())
-                .flatten()
-        };
         let (lo, hi) = if let Some((lo, hi)) = range.split_once('-') {
             (index(lo)?, index(hi)?)
         } else {
@@ -208,10 +217,27 @@ fn cpulist_counts_disjoint_ranges_and_refuses_invalid_capacity() {
         ("9-1", None),
         ("0-4294967295", None),
         ("0,", None),
+        ("+1", None),
+        ("1-+2", None),
+        ("4294967296", None),
+        ("000000000000000000000000000000000000001", Some(1)),
+        ("０", None),
         ("", None),
     ] {
         assert_eq!(cpulist(input), expected, "{input:?}");
     }
+}
+
+#[test]
+fn group_path_enforces_component_budget() {
+    let valid = format!("/{}", vec!["x"; 64].join("/"));
+    let invalid = format!("{valid}/x");
+    assert_eq!(group_path(&valid), Some(&valid[1..]));
+    assert_eq!(group_path(&invalid), None);
+    assert_eq!(group_path("/x//y"), None);
+    assert_eq!(group_path("/x/../y"), None);
+    assert_eq!(group_path("/x/\x7f"), None);
+    assert_eq!(group_path("/"), Some(""));
 }
 
 fn quota_fraction(quota: i128, period: i128) -> Option<f64> {
