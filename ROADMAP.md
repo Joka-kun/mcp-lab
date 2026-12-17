@@ -8,6 +8,8 @@
 
 ### Текущая проверка
 
+**Rust Worker Broker I/O:** один общий elapsed budget для частичных write/read вместо сбрасываемых socket timeouts; успешный JSON result извлекается из envelope без deep clone. Добавлены проверки trickle-response и истёкшего бюджета на готовом сокете. Connect пока отдельный blocking шаг; request serialization и production Broker/Worker E2E остаются отдельными задачами. Изменения опубликованы для проверки CI; локальная компиляция и benchmark не подтверждены.
+
 **Rust backup · `6cbfa3ab`:** `copy_tree` отклоняет не-UTF-8 имена вместо lossy-конвертации, исключая подмену соседним файлом с U+FFFD и аллокацию имени. Regression test с двумя конфликтующими Linux filenames: на исходном коде FAIL, на исправленном PASS в изолированном Rust crate (mini-PC, реальные rustix filesystem calls); `rustfmt --check` полного `lab.rs` PASS. Полный CI/parity не подтверждён; транзакционность backup/restore и crash recovery остаются отдельными P0. В проверенном live status доступны 8 worker slots, 0 running/queued; PR281 Integration, worker hub и Workers_20261217 по-прежнему не имеют writable Beads/OpenSpec. Production не изменён.
 
 **Rust Beads fixture · `f5595ec7`:** запрещены переходы в `in_progress` без claim и выход из назначенного `in_progress` в обход handoff; writable guard до создания lock; исключены полное клонирование задач при CAS и сохранение при idempotent no-op create/update/dependency. Mini-PC, isolated checkout: 145 tests passed, 9 ignored, Clippy/fmt/diff check PASS. Это fixture hardening, не native owner/lease qualification; performance gain not benchmarked.

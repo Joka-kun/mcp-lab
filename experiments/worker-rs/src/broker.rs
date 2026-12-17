@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::num::NonZeroI32;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_LINE_BYTES: usize = 4 << 20;
 
@@ -100,28 +100,22 @@ impl BrokerClient {
 
         let mut stream = UnixStream::connect(&self.socket_path)
             .map_err(|error| BrokerError::io("connect", error))?;
-        stream
-            .set_read_timeout(Some(self.timeout))
-            .map_err(|error| BrokerError::io("read deadline setup", error))?;
-        stream
-            .set_write_timeout(Some(self.timeout))
-            .map_err(|error| BrokerError::io("write deadline setup", error))?;
-        stream
-            .write_all(&encoded)
-            .map_err(|error| BrokerError::io("request write", error))?;
-
-        let frame = read_frame(&mut stream)?;
-        let payload: Value = serde_json::from_slice(&frame)
+        // A socket timeout alone applies to each syscall. Share one elapsed
+        // budget across partial writes and reads so a trickling peer cannot
+        // indefinitely retain a worker slot. Connect remains a separate step.
+        let started = Instant::now();
+        write_frame(&mut stream, &encoded, started, self.timeout)?;
+        let frame = read_frame(&mut stream, started, self.timeout)?;
+        let mut payload: Value = serde_json::from_slice(&frame)
             .map_err(|_| BrokerError::protocol("broker sent invalid JSON"))?;
         let object = payload
-            .as_object()
+            .as_object_mut()
             .ok_or_else(|| BrokerError::protocol("broker response must be a JSON object"))?;
         match object.get("ok").and_then(Value::as_bool) {
             Some(true) => {
                 let result = object
-                    .get("result")
+                    .remove("result")
                     .filter(|value| !value.is_null())
-                    .cloned()
                     .unwrap_or_else(|| Value::Object(Map::new()));
                 if !result.is_object() {
                     return Err(BrokerError::protocol("broker result must be a JSON object"));
@@ -228,10 +222,50 @@ fn operation_name(operation: Operation) -> &'static str {
     }
 }
 
-fn read_frame(stream: &mut UnixStream) -> Result<Vec<u8>, BrokerError> {
+fn remaining_timeout(started: Instant, timeout: Duration) -> Result<Duration, BrokerError> {
+    let remaining = timeout.saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        return Err(BrokerError::new("timeout", "broker I/O deadline exceeded"));
+    }
+    Ok(remaining)
+}
+
+fn write_frame(
+    stream: &mut UnixStream,
+    mut frame: &[u8],
+    started: Instant,
+    timeout: Duration,
+) -> Result<(), BrokerError> {
+    while !frame.is_empty() {
+        stream
+            .set_write_timeout(Some(remaining_timeout(started, timeout)?))
+            .map_err(|error| BrokerError::io("write deadline setup", error))?;
+        match stream.write(frame) {
+            Ok(0) => {
+                return Err(BrokerError::io(
+                    "request write",
+                    io::ErrorKind::WriteZero.into(),
+                ));
+            }
+            Ok(written) => frame = &frame[written..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(BrokerError::io("request write", error)),
+        }
+    }
+    Ok(())
+}
+
+fn read_frame(
+    stream: &mut UnixStream,
+    started: Instant,
+    timeout: Duration,
+) -> Result<Vec<u8>, BrokerError> {
     let mut frame = Vec::with_capacity(4096);
     let mut chunk = [0_u8; 8192];
     loop {
+        stream
+            .set_read_timeout(Some(remaining_timeout(started, timeout)?))
+            .map_err(|error| BrokerError::io("read deadline setup", error))?;
         let read = match stream.read(&mut chunk) {
             Ok(0) => {
                 return Err(BrokerError::protocol(
@@ -242,6 +276,7 @@ fn read_frame(stream: &mut UnixStream) -> Result<Vec<u8>, BrokerError> {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(BrokerError::io("response read", error)),
         };
+        remaining_timeout(started, timeout)?;
         if let Some(newline) = chunk[..read].iter().position(|byte| *byte == b'\n') {
             if frame.len() + newline + 1 > MAX_LINE_BYTES {
                 return Err(BrokerError::protocol("broker response too large"));
@@ -552,6 +587,45 @@ mod tests {
             assert_eq!(error.code(), "protocol");
             let _ = server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn partial_response_does_not_extend_io_budget() {
+        let (mut client, mut peer) = UnixStream::pair().unwrap();
+        let server = thread::spawn(move || {
+            for _ in 0..40 {
+                if peer.write_all(b" ").is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+            let _ = peer.write_all(b"\n");
+        });
+        let error = read_frame(&mut client, Instant::now(), Duration::from_millis(150))
+            .unwrap_err();
+        assert_eq!(error.code(), "timeout");
+        drop(client);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn expired_budget_refuses_io_even_when_socket_is_ready() {
+        let (mut client, mut peer) = UnixStream::pair().unwrap();
+        peer.write_all(b"{}\n").unwrap();
+        let started = Instant::now() - Duration::from_secs(2);
+        let timeout = Duration::from_secs(1);
+        assert_eq!(
+            read_frame(&mut client, started, timeout)
+                .unwrap_err()
+                .code(),
+            "timeout"
+        );
+        assert_eq!(
+            write_frame(&mut client, b"{}\n", started, timeout)
+                .unwrap_err()
+                .code(),
+            "timeout"
+        );
     }
 
     #[test]
