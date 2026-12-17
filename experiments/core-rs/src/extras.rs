@@ -54,7 +54,7 @@ use crate::{
     Failure, Payload,
     fixture::{Directory, Fixture, check_workspace_id, checked_path},
     inventory::{workspace_by_id_or_name, workspace_for_attachment},
-    native_process::{Output, bounded},
+    native_process::{Output, bounded, bounded_utf8},
     openspec::{is_item, select},
     openspec_native::{ReadError, SandboxRoot, disposable_root, run as native_run},
     project_catalog::{fixture_git_command, git_oid, python_git_lines},
@@ -228,6 +228,17 @@ fn scratch_run(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<Ou
     command.args(arguments);
     bounded(&mut command, &[gitdir.fd()], GIT_TIMEOUT, GIT_OUTPUT)
         .map_err(|_| "bounded scratch Git operation failed".into())
+}
+
+fn scratch_run_utf8(
+    path: &Path,
+    gitdir: &Directory,
+    arguments: &[&str],
+) -> Result<Output, Failure> {
+    let mut command = scratch_command(path, gitdir)?;
+    command.args(arguments);
+    bounded_utf8(&mut command, &[gitdir.fd()], GIT_TIMEOUT, GIT_OUTPUT)
+        .map_err(|_| "bounded scratch Git operation failed or returned invalid UTF-8".into())
 }
 
 fn git_checked(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<String, Failure> {
@@ -1456,6 +1467,22 @@ fn parse_merge_tree(returncode: i32, stdout: &str) -> Result<(String, Vec<String
     Ok((tree, conflicts))
 }
 
+fn resolve_conflict_paths(
+    tree: &str,
+    conflicts: &[String],
+    side: &str,
+    mut checked: impl FnMut(&[&str]) -> Result<String, Failure>,
+) -> Result<String, Failure> {
+    checked(&["read-tree", tree])?;
+    let source = format!("--source={side}");
+    // The bounded runner closes stdin. Pass exact paths as literal argv,
+    // after "--", and fail on any restore error rather than claiming success.
+    let mut args = vec!["--literal-pathspecs", "restore", "--staged", &source, "--"];
+    args.extend(conflicts.iter().map(String::as_str));
+    checked(&args)?;
+    sha(&checked(&["write-tree"])?)
+}
+
 pub(super) fn project_git_merge_preview(
     fixture: &Fixture<'_>,
     request: &MergePreviewRequest,
@@ -1543,8 +1570,8 @@ pub(super) fn project_git_merge_preview(
         arguments.push("--allow-unrelated-histories");
     }
     arguments.extend([target_ref.as_str(), merge_ref.as_str()]);
-    let result = scratch_run(&scratch.path, &scratch.gitdir, &arguments)?;
-    let (tree, conflicts) = parse_merge_tree(result.returncode, &result.stdout)?;
+    let result = scratch_run_utf8(&scratch.path, &scratch.gitdir, &arguments)?;
+    let (mut tree, mut conflicts) = parse_merge_tree(result.returncode, &result.stdout)?;
     let mut resolved = Vec::new();
     if !conflicts.is_empty() && matches!(request.strategy.as_str(), "target" | "source") {
         let side = if request.strategy == "target" {
@@ -1552,22 +1579,24 @@ pub(super) fn project_git_merge_preview(
         } else {
             merge_ref.as_str()
         };
-        scratch_checked(&scratch.path, &scratch.gitdir, &["read-tree", &tree])?;
-        scratch_run(
-            &scratch.path,
-            &scratch.gitdir,
-            &[
-                "--literal-pathspecs",
-                "restore",
-                "--staged",
-                format!("--source={side}").as_str(),
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-            ],
-        )?;
-        scratch_checked(&scratch.path, &scratch.gitdir, &["write-tree"])?;
-        resolved = conflicts.clone();
+        tree = resolve_conflict_paths(&tree, &conflicts, side, |args| {
+            scratch_checked(&scratch.path, &scratch.gitdir, args)
+        })?;
+        resolved = std::mem::take(&mut conflicts);
     }
+    let changed = scratch_run_utf8(
+        &scratch.path,
+        &scratch.gitdir,
+        &["diff", "--name-only", "-z", &target_ref, &tree],
+    )?;
+    if changed.returncode != 0 || (!changed.stdout.is_empty() && !changed.stdout.ends_with('\0')) {
+        return Err("Git merge diff failed or returned incomplete output".into());
+    }
+    let changed_files: Vec<&str> = changed
+        .stdout
+        .split_terminator('\0')
+        .take(MAX_PATHS)
+        .collect();
     let plan_id = Uuid::new_v4().simple().to_string();
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1590,7 +1619,7 @@ pub(super) fn project_git_merge_preview(
         "merge_base": merge_base,
         "conflicts": conflicts,
         "resolved": resolved,
-        "changed_files": Vec::<String>::new(),
+        "changed_files": changed_files,
         "status": "previewed",
         "created_at": created,
         "expires_at": created + PLAN_TTL_SECONDS,
@@ -2933,6 +2962,57 @@ mod tests {
         })();
         let _ = fs::remove_dir_all(&root);
         result
+    }
+
+    #[test]
+    fn conflict_resolution_uses_literal_paths_and_returns_the_new_tree() {
+        let old = "0123456789012345678901234567890123456789";
+        let new = "abcdef0123456789abcdef0123456789abcdef01";
+        let paths = vec![
+            "-leading".to_owned(),
+            "line\nname".to_owned(),
+            "a[1]".to_owned(),
+        ];
+        let mut calls = Vec::new();
+        let tree = resolve_conflict_paths(old, &paths, "HEAD", |args| {
+            calls.push(args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+            Ok(if args == ["write-tree"] {
+                format!("{new}\n")
+            } else {
+                String::new()
+            })
+        })
+        .unwrap();
+        assert_eq!(tree, new);
+        assert_eq!(calls[0], ["read-tree", old]);
+        assert_eq!(
+            calls[1],
+            [
+                "--literal-pathspecs",
+                "restore",
+                "--staged",
+                "--source=HEAD",
+                "--",
+                "-leading",
+                "line\nname",
+                "a[1]"
+            ]
+        );
+        assert_eq!(calls[2], ["write-tree"]);
+
+        let mut count = 0;
+        assert!(
+            resolve_conflict_paths(old, &paths, "HEAD", |_| {
+                count += 1;
+                if count == 2 {
+                    Err("restore failed".into())
+                } else {
+                    Ok(String::new())
+                }
+            })
+            .is_err()
+        );
+        assert_eq!(count, 2, "must never publish a tree after restore fails");
     }
 
     #[test]
