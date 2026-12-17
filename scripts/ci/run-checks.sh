@@ -111,6 +111,20 @@ maybe() {
     check "$name" "$@"
 }
 
+# The EXIT trap also reports missing prerequisites, so it cannot depend on jq.
+# Preserve UTF-8 bytes; Bash strings cannot contain NUL.
+json_string() {
+    local LC_ALL=C text=$1 control escaped
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    while [[ $text =~ [[:cntrl:]] ]]; do
+        control=${BASH_REMATCH[0]}
+        printf -v escaped '\\u%04x' "'$control"
+        text=${text//"$control"/"$escaped"}
+    done
+    printf '"%s"' "$text"
+}
+
 # Write the qualification receipt as JSON without depending on Python.
 write_receipt() {
     local status=$?
@@ -129,8 +143,8 @@ write_receipt() {
         printf '  "git_sha": "%s",\n' "$sha"
         printf '  "git_tree": "%s",\n' "$tree"
         printf '  "checked_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        printf '  "state_dir": "%s",\n' "$state"
-        printf '  "runtime": "%s",\n' "$rust_bin"
+        printf '  "state_dir": %s,\n' "$(json_string "$state")"
+        printf '  "runtime": %s,\n' "$(json_string "$rust_bin")"
         printf '  "passed": %s,\n' "$pass"
         printf '  "failed": %s,\n' "$fail"
         printf '  "skipped": %s,\n' "$skip"
@@ -142,11 +156,11 @@ write_receipt() {
             if (( first )); then first=0; else printf ','; fi
             printf '"%s": "%s"' "$name" "$status"
         done
-        printf '}\n'
+        printf '}'
         if [[ -n "$worker_image" ]]; then
-            printf '  "image_id": "%s"\n' "$worker_image"
+            printf ',\n  "image_id": "%s"' "$worker_image"
         fi
-        printf '}\n'
+        printf '\n}\n'
     } > "$pending"
     mv -f -- "$pending" "$receipt"
     echo "== qualification receipt: $receipt =="
