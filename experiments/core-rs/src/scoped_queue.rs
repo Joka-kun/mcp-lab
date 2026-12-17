@@ -161,8 +161,10 @@ fn decode_cursor(token: &str, scope: Scope<'_>) -> Result<Cursor, &'static str> 
 
 const LAST_EVENT: &str = "SELECT MAX(sequence) FROM workflow_events
     INDEXED BY workflow_events_run WHERE run_id=r.id";
+// Let SQLite select the partial verified-event index when present (v11/v12).
+// Older snapshots can still use the general run/sequence index.
 const CANDIDATE_ACTIVITY: &str = "AND (r.status='verified' OR EXISTS (
-    SELECT 1 FROM workflow_events v INDEXED BY workflow_events_run
+    SELECT 1 FROM workflow_events v
     WHERE v.run_id=r.id AND v.status='verified'
 ))";
 // View-specific SQL is built once per process via LazyLock; watermark_sql and
@@ -398,6 +400,52 @@ fn rejects_unscoped_or_unbounded_cursors() {
 #[cfg(test)]
 mod view_tests {
     use super::*;
+
+    #[test]
+    fn candidate_watermark_uses_partial_index_when_available() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE workflow_runs(id TEXT PRIMARY KEY, status TEXT, payload TEXT);
+             CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT, status TEXT);
+             CREATE INDEX workflow_runs_workspace
+                 ON workflow_runs(json_extract(payload, '$.workspace_id'))
+                 WHERE json_extract(payload, '$.workspace_id') IS NOT NULL;
+             CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence);
+             INSERT INTO workflow_runs VALUES
+                 ('candidate', 'failed', '{\"workspace_id\":\"w\"}'),
+                 ('unverified', 'failed', '{\"workspace_id\":\"w\"}'),
+                 ('foreign', 'verified', '{\"workspace_id\":\"other\"}');
+             INSERT INTO workflow_events VALUES
+                 (1, 'candidate', 'verified'),
+                 (2, 'candidate', 'failed'),
+                 (3, 'unverified', 'failed'),
+                 (4, 'foreign', 'verified');",
+        )
+        .unwrap();
+        let sql = watermark_sql(View::Candidates);
+        let watermark = || {
+            db.query_row(sql, ["w"], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        assert_eq!(watermark(), 2);
+        db.execute_batch(
+            "CREATE INDEX workflow_events_verified_run
+             ON workflow_events(run_id) WHERE status='verified';",
+        )
+        .unwrap();
+        assert_eq!(watermark(), 2);
+        let mut explain = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let details = explain
+            .query_map(["w"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            details.iter().any(|d| d.contains("SEARCH v ")
+                && d.contains("workflow_events_verified_run")),
+            "{details:?}"
+        );
+    }
 
     #[test]
     fn unfinished_checkpoint_preserves_native_and_legacy_timestamps() {
