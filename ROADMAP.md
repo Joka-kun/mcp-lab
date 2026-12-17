@@ -2,6 +2,8 @@
 
 ## Стратегическая цель · Rust-only runtime
 
+**Rust Worker · короткие запросы:** запроса без дополнительных полей резервируют 128 вместо 256 байт. Три прогона по 10 000 сериализаций для каждой формы идентификатора на `bf1a5d3`: суммарная ёмкость 2 560 000 → 1 280 000 байт, wire побайтно совпадает. 23 целевых Rust-теста, форматирование и Clippy прошли. Start и общий лимит кадров не изменены; production Broker и задержка не проверялись.
+
 **Единственный интеграционный PR: #281.** Не открывать параллельные PR для Core, Broker, Worker, Docker или отдельных оптимизаций. Полезные изменения сначала переносить в этот PR; остальные PR закрывать как superseded после проверки их содержимого.
 
 **Независимая квалификация `18c876f0`:** CI `17850fa9` прошёл 249 Core / 58 Worker, затем упал на access oracle. Локальный централизованный вариант role-denial и 64-hex plan probe не публиковался: параллельный repair сохраняет канонические generic/structured envelopes. Повторно обнаружены unsafe workflow mutations и отсутствующие workflow_runs::update_run/create_run; локальный защитный откат и удаление неподключённого dispatch прошли 6 targeted tests и Clippy. CAS остановил публикацию, потому что параллельный repair уже вернул 14 fail-closed handlers и удалил дублирующий Core Broker/Worker. На чистом exact `18c876f0` в отдельном mini-PC worktree: debug build PASS, 263 Core PASS / 11 ignored, весь access oracle 9/9 PASS (точные debug/test binaries, без подмены assertions). Это независимая квалификация, не новый runtime patch или production release. Full CI/parity, durable journal и Docker E2E открыты; CPU/RSS не измерены. Production не изменён.

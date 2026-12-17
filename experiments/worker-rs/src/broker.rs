@@ -333,12 +333,19 @@ fn encode_ticket(ticket: &Ticket, start_fields: Option<&Value>) -> Result<Vec<u8
             )
         }
     };
-    encode_request(&TicketRequest {
-        operation: operation_name(ticket.operation()),
-        lookup_name,
-        lookup,
-        fields,
-    })
+    // Field-free tickets have only a fixed-size operation and canonical
+    // ASCII identity. Even the longer idempotency key fits within 128 bytes.
+    // Keep the generic starting capacity for start requests with payloads.
+    let capacity = if fields.is_none() { 128 } else { 256 };
+    encode_request_with_capacity(
+        &TicketRequest {
+            operation: operation_name(ticket.operation()),
+            lookup_name,
+            lookup,
+            fields,
+        },
+        capacity,
+    )
 }
 
 // Share the allocation ceiling across both wire directions. Irregular read
@@ -385,7 +392,14 @@ impl Write for RequestFrame {
 }
 
 fn encode_request(request: &(impl Serialize + ?Sized)) -> Result<Vec<u8>, BrokerError> {
-    let mut frame = RequestFrame(Vec::with_capacity(256));
+    encode_request_with_capacity(request, 256)
+}
+
+fn encode_request_with_capacity(
+    request: &(impl Serialize + ?Sized),
+    capacity: usize,
+) -> Result<Vec<u8>, BrokerError> {
+    let mut frame = RequestFrame(Vec::with_capacity(capacity));
     serde_json::to_writer(&mut frame, request)
         .map_err(|error| BrokerError::new("invalid", error.to_string()))?;
     frame.0.push(b'\n');
@@ -1340,6 +1354,29 @@ mod tests {
             assert!(serde_json::from_str::<UniqueObject<true, true>>(wire).is_err());
             assert!(serde_json::from_str::<UniqueObject<true, false>>(wire).is_err());
         }
+    }
+
+    #[test]
+    fn short_ticket_frames_fit_smaller_capacity_without_wire_changes() {
+        let (_supervisor, mut check, start) = start_ticket();
+        check.receive(&start, Reply::Uncertain).unwrap();
+        let status = check.take_request().unwrap();
+        let Target::Key(key) = status.target() else {
+            panic!("lost start requires lookup by key");
+        };
+        let expected =
+            format!("{{\"operation\":\"worker.status\",\"idempotency_key\":\"{key}\"}}\n");
+        let frame = encode_ticket(&status, None).unwrap();
+        assert_eq!(frame, expected.as_bytes());
+        assert_eq!(frame.capacity(), 128);
+
+        check
+            .receive(&status, Reply::Report(u128::MAX, WorkerState::Running))
+            .unwrap();
+        let status = check.take_request().unwrap();
+        let frame = encode_ticket(&status, None).unwrap();
+        assert_eq!(frame, b"{\"operation\":\"worker.status\",\"worker_id\":\"ffffffffffffffffffffffffffffffff\"}\n");
+        assert_eq!(frame.capacity(), 128);
     }
 
     #[test]
