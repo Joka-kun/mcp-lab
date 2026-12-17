@@ -139,7 +139,11 @@ fn git_libraries() -> Result<(PathBuf, Vec<PathBuf>), Failure> {
 }
 
 // Scratch repositories need a writable .git mount; reader commands stay read-only.
-fn scratch_command(path: &Path, gitdir: &Directory) -> Result<Command, Failure> {
+fn scratch_command(
+    path: &Path,
+    gitdir: &Directory,
+    read_source: Option<&Directory>,
+) -> Result<Command, Failure> {
     let (loader, libs) = git_libraries()?;
     let fd = gitdir.fd();
     let bind_fd = fd.as_raw_fd().to_string();
@@ -174,6 +178,25 @@ fn scratch_command(path: &Path, gitdir: &Directory) -> Result<Command, Failure> 
         "--chdir",
         path.display().to_string().as_str(),
     ]);
+    if let Some(source) = read_source {
+        // Git's local transport invokes upload-pack through a shell. Only
+        // fixed executables and the pinned read-only Git directory are exposed.
+        command
+            .arg("--ro-bind-fd")
+            .arg(source.fd().as_raw_fd().to_string())
+            .arg("/mcp-source.git")
+            .args([
+                "--ro-bind",
+                "/bin/sh",
+                "/bin/sh",
+                "--symlink",
+                "/usr/bin/git",
+                "/usr/bin/git-upload-pack",
+                "--setenv",
+                "GIT_EXEC_PATH",
+                "/usr/bin",
+            ]);
+    }
     for source in &libs {
         let name = source
             .file_name()
@@ -224,7 +247,7 @@ fn git_run(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<Output
 }
 
 fn scratch_run(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<Output, Failure> {
-    let mut command = scratch_command(path, gitdir)?;
+    let mut command = scratch_command(path, gitdir, None)?;
     command.args(arguments);
     bounded(&mut command, &[gitdir.fd()], GIT_TIMEOUT, GIT_OUTPUT)
         .map_err(|_| "bounded scratch Git operation failed".into())
@@ -235,7 +258,7 @@ fn scratch_run_utf8(
     gitdir: &Directory,
     arguments: &[&str],
 ) -> Result<Output, Failure> {
-    let mut command = scratch_command(path, gitdir)?;
+    let mut command = scratch_command(path, gitdir, None)?;
     command.args(arguments);
     bounded_utf8(&mut command, &[gitdir.fd()], GIT_TIMEOUT, GIT_OUTPUT)
         .map_err(|_| "bounded scratch Git operation failed or returned invalid UTF-8".into())
@@ -639,19 +662,39 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn new(fixture: &Fixture<'_>) -> Result<Self, Failure> {
+    fn new(fixture: &Fixture<'_>, object_format: &str) -> Result<Self, Failure> {
         let path = fixture
             .path()
             .join(format!("git-lifecycle-{}", Uuid::new_v4().simple()));
         fs::create_dir(&path)?;
-        fs::create_dir(path.join(".git"))?;
-        let gitdir = Directory::from_fd(rustix::fs::open(
-            path.join(".git"),
-            OFlags::RDONLY | OFlags::DIRECTORY,
-            Mode::empty(),
-        )?);
-        scratch_checked(&path, &gitdir, &["init", "-q", "-b", "result"])?;
-        Ok(Self { path, gitdir })
+        let gitdir = match (|| -> Result<Directory, Failure> {
+            fs::create_dir(path.join(".git"))?;
+            Ok(Directory::from_fd(rustix::fs::open(
+                path.join(".git"),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )?))
+        })() {
+            Ok(directory) => directory,
+            Err(error) => {
+                fs::remove_dir_all(&path)?;
+                return Err(error);
+            }
+        };
+        // Establish the cleanup owner before running init, including failure.
+        let scratch = Self { path, gitdir };
+        scratch_checked(
+            &scratch.path,
+            &scratch.gitdir,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "result",
+                &format!("--object-format={object_format}"),
+            ],
+        )?;
+        Ok(scratch)
     }
 }
 
@@ -661,6 +704,56 @@ impl Drop for Scratch {
     }
 }
 
+fn object_format(target: &Repo, source: &Repo) -> Result<String, Failure> {
+    let target_format = git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", "--show-object-format"],
+    )?;
+    let source_format = git_checked(
+        &source.root,
+        &source.gitdir,
+        &["rev-parse", "--show-object-format"],
+    )?;
+    let format = target_format.trim();
+    if format != source_format.trim() || !matches!(format, "sha1" | "sha256") {
+        return Err("Git repositories use different or unknown object formats".into());
+    }
+    Ok(format.to_owned())
+}
+
+fn fetch_repo(
+    scratch: &Scratch,
+    repo: &Repo,
+    branch: &str,
+    namespace: &str,
+) -> Result<(), Failure> {
+    let mut command = scratch_command(&scratch.path, &scratch.gitdir, Some(&repo.gitdir))?;
+    let refspec = format!("{}:refs/remotes/{namespace}/{branch}", branch_ref(branch));
+    command.args([
+        "fetch",
+        "-q",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        "--no-auto-maintenance",
+        "--upload-pack=/usr/bin/git-upload-pack",
+        "/mcp-source.git",
+        &refspec,
+    ]);
+    let result = bounded(
+        &mut command,
+        &[scratch.gitdir.fd(), repo.gitdir.fd()],
+        GIT_TIMEOUT,
+        GIT_OUTPUT,
+    )
+    .map_err(|_| "bounded scratch Git fetch failed")?;
+    if result.returncode != 0 {
+        return Err("scratch Git fetch failed".into());
+    }
+    Ok(())
+}
+
 fn fetch_pair(
     scratch: &Scratch,
     target: &Repo,
@@ -668,54 +761,8 @@ fn fetch_pair(
     source: &Repo,
     source_branch: &str,
 ) -> Result<(), Failure> {
-    let formats = [
-        git_checked(
-            &target.root,
-            &target.gitdir,
-            &["rev-parse", "--show-object-format"],
-        )?,
-        git_checked(
-            &source.root,
-            &source.gitdir,
-            &["rev-parse", "--show-object-format"],
-        )?,
-    ];
-    if formats[0] != formats[1] || !matches!(formats[0].trim(), "sha1" | "sha256") {
-        return Err("Git repositories use different or unknown object formats".into());
-    }
-    scratch_checked(
-        &scratch.path,
-        &scratch.gitdir,
-        &[
-            "fetch",
-            "-q",
-            "--no-tags",
-            "--no-write-fetch-head",
-            target.root.to_str().unwrap(),
-            format!(
-                "{}:refs/remotes/target/{target_branch}",
-                branch_ref(target_branch)
-            )
-            .as_str(),
-        ],
-    )?;
-    scratch_checked(
-        &scratch.path,
-        &scratch.gitdir,
-        &[
-            "fetch",
-            "-q",
-            "--no-tags",
-            "--no-write-fetch-head",
-            source.root.to_str().unwrap(),
-            format!(
-                "{}:refs/remotes/source/{source_branch}",
-                branch_ref(source_branch)
-            )
-            .as_str(),
-        ],
-    )?;
-    Ok(())
+    fetch_repo(scratch, target, target_branch, "target")?;
+    fetch_repo(scratch, source, source_branch, "source")
 }
 
 fn merge_base(
@@ -1187,7 +1234,7 @@ pub(super) fn project_git_compare(
     if request.source_branch != "HEAD" {
         branch_name(&request.source_branch, "source branch")?;
     }
-    let scratch = Scratch::new(fixture)?;
+    let scratch = Scratch::new(fixture, &object_format(&target, &source)?)?;
     fetch_pair(
         &scratch,
         &target,
@@ -1521,7 +1568,7 @@ pub(super) fn project_git_merge_preview(
         &source.gitdir,
         &["rev-parse", &branch_ref(&request.source_branch)],
     )?)?;
-    let scratch = Scratch::new(fixture)?;
+    let scratch = Scratch::new(fixture, &object_format(&target, &source)?)?;
     fetch_pair(
         &scratch,
         &target,
@@ -3082,6 +3129,71 @@ mod tests {
             .is_err()
         );
         assert_eq!(count, 2, "must never publish a tree after restore fails");
+    }
+
+    #[test]
+    #[ignore = "requires working bubblewrap user namespaces and the fixture Git runtime"]
+    fn scratch_fetch_matches_both_object_formats_and_cleans_failed_init() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open_disposable(&root, false)?;
+            for format in ["sha1", "sha256"] {
+                let source = Scratch::new(&fixture, format)?;
+                scratch_checked(
+                    &source.path,
+                    &source.gitdir,
+                    &[
+                        "-c",
+                        "user.name=Fixture",
+                        "-c",
+                        "user.email=fixture@example.invalid",
+                        "commit",
+                        "-q",
+                        "--allow-empty",
+                        "-m",
+                        "source",
+                    ],
+                )?;
+                let expected = sha(&scratch_checked(
+                    &source.path,
+                    &source.gitdir,
+                    &["rev-parse", "HEAD"],
+                )?)?;
+                let repo = Repo {
+                    id: String::new(),
+                    root: source.path.clone(),
+                    gitdir: Directory::from_fd(source.gitdir.fd().try_clone_to_owned()?),
+                };
+                assert_eq!(object_format(&repo, &repo)?, format);
+                let destination = Scratch::new(&fixture, format)?;
+                fetch_repo(&destination, &repo, "HEAD", "source")?;
+                let actual = sha(&scratch_checked(
+                    &destination.path,
+                    &destination.gitdir,
+                    &["rev-parse", "refs/remotes/source/HEAD"],
+                )?)?;
+                assert_eq!(actual, expected);
+                assert_eq!(expected.len(), if format == "sha1" { 40 } else { 64 });
+                assert_eq!(
+                    sha(&scratch_checked(
+                        &source.path,
+                        &source.gitdir,
+                        &["rev-parse", "HEAD"],
+                    )?)?,
+                    expected
+                );
+                assert!(fetch_repo(&destination, &repo, "missing-branch", "source").is_err());
+                let path = destination.path.clone();
+                drop(destination);
+                assert!(!path.exists());
+            }
+            let before = fs::read_dir(&root)?.count();
+            assert!(Scratch::new(&fixture, "invalid-format").is_err());
+            assert_eq!(fs::read_dir(&root)?.count(), before);
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
     }
 
     #[test]
