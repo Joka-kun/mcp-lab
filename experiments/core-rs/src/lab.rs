@@ -225,19 +225,14 @@ fn new_backup_id() -> Result<String, Failure> {
     ))
 }
 
-fn backups_dir(fixture: &Fixture<'_>) -> Result<OwnedFd, Failure> {
-    let root = fixture.root().fd();
-    match mkdirat(root, BACKUP_DIR, Mode::from_raw_mode(0o700)) {
+fn backups_dir(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
+    let root = fixture.root();
+    match mkdirat(root.fd(), BACKUP_DIR, Mode::from_raw_mode(0o700)) {
         Ok(()) | Err(rustix::io::Errno::EXIST) => {}
         Err(error) => return Err(error.into()),
     }
-    rustix::fs::openat(
-        root,
-        BACKUP_DIR,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(Into::into)
+    root.optional_private_subdir(BACKUP_DIR)?
+        .ok_or_else(|| LabError("backup directory is unavailable").into())
 }
 
 fn resolve_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Directory, Failure> {
@@ -560,7 +555,7 @@ fn write_backup_manifest(dest: &impl rustix::fd::AsFd, manifest: &Value) -> Resu
 }
 
 fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
-    let dir = Directory::from_fd(backups_dir(fixture)?);
+    let dir = backups_dir(fixture)?;
     let id = new_backup_id()?;
     match mkdirat(dir.fd(), &id, Mode::from_raw_mode(0o700)) {
         Ok(()) => {}
@@ -1252,6 +1247,39 @@ mod backup_tests {
         assert_eq!(std::fs::read(&outside)?, b"keep");
         assert!(std::fs::symlink_metadata(root.join(MANIFEST))?.is_symlink());
         assert_eq!(std::fs::read_dir(&root)?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn backup_create_requires_private_destination() -> Result<(), Failure> {
+        use std::os::unix::fs::DirBuilderExt;
+
+        let root = std::env::temp_dir().join(format!("mcp-lab-backup-private-{}", Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let db_path = root.join(STATE_DATABASE);
+        let db = rusqlite::Connection::open(&db_path)?;
+        db.pragma_update(None, "user_version", SCHEMA)?;
+        db.execute_batch("CREATE TABLE sample(value INTEGER);")?;
+        drop(db);
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
+
+        let backup_root = root.join(BACKUP_DIR);
+        std::fs::create_dir(&backup_root)?;
+        std::fs::set_permissions(&backup_root, std::fs::Permissions::from_mode(0o755))?;
+        let fixture = Fixture::open(&root, false)?;
+        assert!(create_backup(&fixture).is_err());
+        assert_eq!(std::fs::read_dir(&backup_root)?.count(), 0);
+        assert_eq!(std::fs::metadata(&backup_root)?.mode() & 0o777, 0o755);
+        std::fs::set_permissions(&backup_root, std::fs::Permissions::from_mode(0o700))?;
+        let backup = create_backup(&fixture)?;
+        verify_backup(&fixture, &backup.id)?;
         Ok(())
     }
 
