@@ -2957,6 +2957,38 @@ fn migration_publication_failure(
     }
 }
 
+fn quarantine_verified_stage(
+    fixture: &Fixture<'_>,
+    source: &Path,
+    quarantine: &Path,
+    staged: &Path,
+    kind_name: &str,
+    snapshot: &str,
+) -> Result<(), Failure> {
+    let beads = kind_name == "beads";
+    let preserve = |error: Failure| -> Failure {
+        format!("{error}; migration trees preserved for reconciliation").into()
+    };
+    let staged_digest =
+        crate::store_migration::tree_digest_path(fixture, staged, beads).map_err(preserve)?;
+    if staged_digest != snapshot {
+        return Err(preserve(
+            format!("{kind_name} changed while staging").into(),
+        ));
+    }
+    crate::store_migration::rename_path(fixture, source, quarantine).map_err(preserve)?;
+    // The source might have changed after the copy was verified. Do not
+    // publish a stale copy or delete any tree in that case.
+    let original_digest =
+        crate::store_migration::tree_digest_path(fixture, quarantine, beads).map_err(preserve)?;
+    if original_digest != snapshot {
+        return Err(preserve(
+            format!("{kind_name} changed before publication").into(),
+        ));
+    }
+    Ok(())
+}
+
 fn publish_migration_stage(
     fixture: &Fixture<'_>,
     source: &Path,
@@ -3109,11 +3141,10 @@ pub(super) fn workspace_store_migrate(
         let target = PathBuf::from(kind.get("target").and_then(|v| v.as_str()).unwrap_or(""));
         let snapshot = kind.get("digest").and_then(|v| v.as_str()).unwrap_or("");
         let beads = kind_name == "beads";
-        let staged = if beads {
-            state.join("beads").join("staged")
-        } else {
-            state.join("specs").join("staged").join("openspec")
-        };
+        // A retained failed stage blocks only its own workspace/store.
+        let staged = state
+            .join(kind_name)
+            .join(format!(".staged-{}", request.workspace_id));
         let quarantine = if kind_name == "beads" {
             root.join(".migrated")
         } else {
@@ -3123,22 +3154,7 @@ pub(super) fn workspace_store_migrate(
             return Err("a quarantined directory with this name already exists".into());
         }
         crate::store_migration::copy_tree_path(fixture, &source, &staged, beads, snapshot)?;
-        let staged_digest = match crate::store_migration::tree_digest_path(fixture, &staged, beads)
-        {
-            Ok(digest) => digest,
-            Err(error) => {
-                let _ = crate::store_migration::remove_tree_path(fixture, &staged);
-                return Err(error);
-            }
-        };
-        if staged_digest != snapshot {
-            let _ = crate::store_migration::remove_tree_path(fixture, &staged);
-            return Err(format!("{kind_name} changed while staging").into());
-        }
-        if let Err(error) = crate::store_migration::rename_path(fixture, &source, &quarantine) {
-            let _ = crate::store_migration::remove_tree_path(fixture, &staged);
-            return Err(error);
-        }
+        quarantine_verified_stage(fixture, &source, &quarantine, &staged, kind_name, snapshot)?;
         publish_migration_stage(fixture, &source, &quarantine, &staged, &target)?;
         let target_digest = verify_published_migration(
             fixture,
@@ -4227,6 +4243,77 @@ mod tests {
             let other = Uuid::new_v4().to_string();
             std::os::unix::fs::symlink(&directory, root.join("state/migrated").join(&other))?;
             assert!(prepare_migration_receipt(&fixture, &other).is_err());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn migration_prepublication_preserves_unverified_stage() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&root, true)?;
+            let source = root.join("source");
+            let quarantine = root.join("quarantine");
+            let staged = root.join("staged");
+            for dir in [&source, &staged] {
+                fs::create_dir(dir)?;
+                fs::write(dir.join("data"), b"original")?;
+            }
+            let digest = crate::store_migration::tree_digest_path(&fixture, &source, false)?;
+            fs::write(staged.join("data"), b"competing")?;
+            assert!(
+                quarantine_verified_stage(
+                    &fixture,
+                    &source,
+                    &quarantine,
+                    &staged,
+                    "specs",
+                    &digest
+                )
+                .is_err()
+            );
+            assert_eq!(fs::read(staged.join("data"))?, b"competing");
+            assert_eq!(fs::read(source.join("data"))?, b"original");
+            assert!(!quarantine.exists());
+            fs::write(staged.join("data"), b"original")?;
+            fs::create_dir(&quarantine)?;
+            fs::write(quarantine.join("data"), b"existing")?;
+            assert!(
+                quarantine_verified_stage(
+                    &fixture,
+                    &source,
+                    &quarantine,
+                    &staged,
+                    "specs",
+                    &digest
+                )
+                .is_err()
+            );
+            assert_eq!(fs::read(staged.join("data"))?, b"original");
+            assert_eq!(fs::read(quarantine.join("data"))?, b"existing");
+            assert_eq!(fs::read(source.join("data"))?, b"original");
+            fs::remove_dir_all(&quarantine)?;
+            fs::write(source.join("data"), b"new source")?;
+            let error = quarantine_verified_stage(
+                &fixture,
+                &source,
+                &quarantine,
+                &staged,
+                "specs",
+                &digest,
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("changed before publication"));
+            assert_eq!(fs::read(quarantine.join("data"))?, b"new source");
+            assert_eq!(fs::read(staged.join("data"))?, b"original");
+            assert!(!source.exists());
+            fs::rename(&quarantine, &source)?;
+            fs::write(source.join("data"), b"original")?;
+            quarantine_verified_stage(&fixture, &source, &quarantine, &staged, "specs", &digest)?;
+            assert_eq!(fs::read(quarantine.join("data"))?, b"original");
+            assert_eq!(fs::read(staged.join("data"))?, b"original");
             Ok(())
         })();
         let _ = fs::remove_dir_all(&root);
