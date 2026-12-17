@@ -426,7 +426,7 @@ class ProjectCatalogParity(unittest.TestCase):
 
     def test_merge_apply_rejects_stale_preview_and_recovers_exact_result_ref(self):
         with catalog_fixture() as data:
-            base, _, rust, paths, _, _, _, _ = data
+            base, _, rust, paths, _, _, _, fixture = data
             env = {
                 "HOME": str(base),
                 "PATH": os.defpath,
@@ -501,6 +501,20 @@ class ProjectCatalogParity(unittest.TestCase):
                     base, paths["new"], "update-ref", "refs/heads/mcp-lab/recovered",
                     commit, "0" * len(target_head),
                 )
+                # Matching tree, parent and subject are not proof that this
+                # branch was published by the current merge plan.
+                foreign = call(session, "project_git_merge_apply", {
+                    "plan_id": recovered["plan_id"], "confirmed": True,
+                })
+                self.assertTrue(foreign["isError"], foreign)
+                plan_path = fixture / "git-merges" / f"{recovered['plan_id']}.json"
+                saved = json.loads(plan_path.read_text())
+                self.assertNotIn("prepared_commit", saved)
+                # Simulate the durable intent written immediately before CAS,
+                # including recovery after the preview's expiry.
+                saved["prepared_commit"] = commit
+                saved["expires_at"] = 0
+                plan_path.write_text(json.dumps(saved))
                 recovery = call(session, "project_git_merge_apply", {
                     "plan_id": recovered["plan_id"], "confirmed": True,
                 })
@@ -521,6 +535,8 @@ class ProjectCatalogParity(unittest.TestCase):
                 })
                 self.assertFalse(created["isError"], created)
                 self.assertEqual(created["structuredContent"]["status"], "created")
+                stored = json.loads((fixture / "git-merges" / f"{normal['plan_id']}.json").read_text())
+                self.assertEqual(stored["prepared_commit"], created["structuredContent"]["receipt"]["commit_sha"])
                 repeated = call(session, "project_git_merge_apply", {
                     "plan_id": normal["plan_id"], "confirmed": True,
                 })

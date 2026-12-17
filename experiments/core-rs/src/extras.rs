@@ -1379,7 +1379,7 @@ fn plan_directory(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
         .ok_or_else(|| "merge plan directory is unavailable".into())
 }
 
-fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, Failure> {
+fn validate_plan_id(plan_id: &str) -> Result<(), Failure> {
     if plan_id.len() != 32
         || !plan_id
             .bytes()
@@ -1387,6 +1387,39 @@ fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, 
     {
         return Err("merge plan ID must be a canonical 32-character hexadecimal ID".into());
     }
+    Ok(())
+}
+
+fn lock_merge_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<fs::File, Failure> {
+    validate_plan_id(plan_id)?;
+    let directory = plan_directory(fixture)?;
+    if !directory.lexists(&format!("{plan_id}.json"))? {
+        return Err("unknown merge plan".into());
+    }
+    // A stable lock inode serializes retries of this plan, not unrelated merges.
+    // Never unlink it while another process could hold or acquire the lock.
+    let fd = openat(
+        directory.fd(),
+        format!(".{plan_id}.lock").as_str(),
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let file = fs::File::from(fd);
+    let info = fstat(&file)?;
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_uid != rustix::process::getuid().as_raw()
+        || info.st_nlink != 1
+        || info.st_mode & 0o077 != 0
+    {
+        return Err("merge plan lock is unsafe".into());
+    }
+    file.try_lock()
+        .map_err(|_| "another apply of this merge plan is in progress")?;
+    Ok(file)
+}
+
+fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, Failure> {
+    validate_plan_id(plan_id)?;
     let directory = plan_directory(fixture)?;
     let bytes = directory
         .read_file(&format!("{plan_id}.json"), MAX_MERGE_PLAN_BYTES)
@@ -1400,13 +1433,7 @@ fn save_plan(
     plan_id: &str,
     plan: &serde_json::Value,
 ) -> Result<(), Failure> {
-    if plan_id.len() != 32
-        || !plan_id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err("merge plan ID must be a canonical 32-character hexadecimal ID".into());
-    }
+    validate_plan_id(plan_id)?;
     let directory = plan_directory(fixture)?;
     let destination = format!("{plan_id}.json");
     let temporary = format!(".{plan_id}.{}.tmp", Uuid::new_v4().simple());
@@ -1442,8 +1469,7 @@ fn save_plan(
 fn existing_merge_result(
     target: &Repo,
     reference: &str,
-    expected_tree: &str,
-    expected_parent: &str,
+    prepared_commit: Option<&str>,
 ) -> Result<Option<String>, Failure> {
     let current = git_run(
         &target.root,
@@ -1462,27 +1488,7 @@ fn existing_merge_result(
     }
 
     let commit = sha(&current.stdout)?;
-    let tree_expression = format!("{commit}^{{tree}}");
-    let actual_tree = sha(&git_checked(
-        &target.root,
-        &target.gitdir,
-        &["rev-parse", &tree_expression],
-    )?)?;
-    let parents = git_checked(
-        &target.root,
-        &target.gitdir,
-        &["rev-list", "--parents", "-n", "1", &commit],
-    )?;
-    let parent_ids: Vec<&str> = parents.split_whitespace().skip(1).collect();
-    let subject = git_checked(
-        &target.root,
-        &target.gitdir,
-        &["show", "-s", "--format=%s", &commit],
-    )?;
-    if actual_tree == expected_tree
-        && parent_ids.as_slice() == [expected_parent]
-        && subject.trim() == "MCP Lab: merge"
-    {
+    if prepared_commit == Some(commit.as_str()) {
         return Ok(Some(commit));
     }
     Err("merge result branch already exists and does not match this plan".into())
@@ -1491,7 +1497,7 @@ fn existing_merge_result(
 fn finish_merge_apply(
     fixture: &Fixture<'_>,
     plan_id: &str,
-    plan: &serde_json::Value,
+    mut plan: serde_json::Value,
     branch: &str,
     commit: &str,
     status: &str,
@@ -1501,10 +1507,9 @@ fn finish_merge_apply(
         "branch": branch,
         "commit_sha": commit
     });
-    let mut applied = plan.clone();
-    applied["status"] = serde_json::json!("applied");
-    applied["receipt"] = receipt.clone();
-    save_plan(fixture, plan_id, &applied)?;
+    plan["status"] = serde_json::json!("applied");
+    plan["receipt"] = receipt.clone();
+    save_plan(fixture, plan_id, &plan)?;
     Payload::object(serde_json::json!({
         "plan_id": plan_id,
         "status": status,
@@ -1776,7 +1781,11 @@ pub(super) fn project_git_merge_apply(
         return Err("merge apply requires explicit confirmation".into());
     }
     fixture.require_writable()?;
-    let plan = load_plan(fixture, plan_id)?;
+    let _lock = lock_merge_plan(fixture, plan_id)?;
+    let mut plan = load_plan(fixture, plan_id)?;
+    if plan.get("plan_id").and_then(|v| v.as_str()) != Some(plan_id) {
+        return Err("merge plan identity mismatch".into());
+    }
     let status = plan.get("status").and_then(|v| v.as_str()).unwrap_or("");
     let branch = plan
         .get("branch")
@@ -1845,14 +1854,17 @@ pub(super) fn project_git_merge_apply(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    let prepared = plan
+        .get("prepared_commit")
+        .map(|v| sha(v.as_str().ok_or("invalid prepared merge commit")?))
+        .transpose()?;
+    // Only the exact durably prepared commit may recover a published ref.
+    // Recovery of an already-published ref is safe even after preview expiry.
+    if let Some(commit) = existing_merge_result(&target, &result_ref, prepared.as_deref())? {
+        return finish_merge_apply(fixture, plan_id, plan, &branch, &commit, "recovered");
+    }
     if now > expires {
         return Err("merge plan has expired".into());
-    }
-
-    // A ref can be published before the plan receipt if the process dies.
-    // Recognize only the exact one-parent/tree/message result from this plan.
-    if let Some(commit) = existing_merge_result(&target, &result_ref, &tree, &target_head)? {
-        return finish_merge_apply(fixture, plan_id, &plan, &branch, &commit, "recovered");
     }
 
     let target_branch = plan
@@ -1942,11 +1954,17 @@ pub(super) fn project_git_merge_apply(
             &target_head,
             "-m",
             "MCP Lab: merge",
+            "-m",
+            &format!("MCP-Lab-Plan: {plan_id}"),
         ],
     )?)?;
     // Import the exact commit and its reachable objects, not a branch or
     // FETCH_HEAD. The only visible ref is published by the CAS below.
     fetch_objects(Path::new("/tmp"), &target.gitdir, &scratch.gitdir, &commit)?;
+    // Persist the exact intent before publishing the ref. A crash before
+    // this write cannot leave a published result; a crash after CAS can recover.
+    plan["prepared_commit"] = serde_json::json!(commit);
+    save_plan(fixture, plan_id, &plan)?;
     // The all-zero old value makes creation conditional on the result ref
     // still being absent. A concurrent publisher can never be overwritten.
     let absent = "0".repeat(target_head.len());
@@ -1954,13 +1972,13 @@ pub(super) fn project_git_merge_apply(
         &target.gitdir,
         &["update-ref", &result_ref, &commit, &absent],
     ) {
-        if let Some(recovered) = existing_merge_result(&target, &result_ref, &tree, &target_head)? {
-            return finish_merge_apply(fixture, plan_id, &plan, &branch, &recovered, "recovered");
+        if let Some(recovered) = existing_merge_result(&target, &result_ref, Some(&commit))? {
+            return finish_merge_apply(fixture, plan_id, plan, &branch, &recovered, "recovered");
         }
         return Err(error);
     }
 
-    finish_merge_apply(fixture, plan_id, &plan, &branch, &commit, "created")
+    finish_merge_apply(fixture, plan_id, plan, &branch, &commit, "created")
 }
 
 struct CatalogTarget {
