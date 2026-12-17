@@ -397,6 +397,19 @@ fn scoped_inventory_and_receipts() {
         s.call(EXTRA[1], args.clone())["result"]["structuredContent"],
         expected
     );
+    for malformed in [
+        r#"{"schema":2,"schema":1,"status":"complete"}"#.to_owned(),
+        format!(r#"{{"schema":1,"workspace_id":"other","workspace_id":"{ID}"}}"#),
+        r#"{"schema":1,"details":{"state":"pending","state":"complete"}}"#.to_owned(),
+    ] {
+        file(&receipt, &malformed);
+        assert_eq!(
+            s.call(EXTRA[1], args.clone())["result"]["isError"],
+            true,
+            "{malformed}"
+        );
+        assert_eq!(fs::read_to_string(&receipt).unwrap(), malformed);
+    }
     file(
         &receipt,
         json!({"schema":1,"workspace_id":"other"}).to_string(),

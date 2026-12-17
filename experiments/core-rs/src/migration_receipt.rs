@@ -47,7 +47,7 @@ pub(super) fn status_value(root: &Directory, workspace_id: &str) -> Result<Value
         return missing();
     };
 
-    let receipt: Value = serde_json::from_slice(&data)?;
+    let receipt = crate::parse_unique_json(&data)?;
     // Preserve the Python equality check, including JSON true == 1.
     match receipt.get("schema") {
         Some(Value::Bool(true)) => (),
