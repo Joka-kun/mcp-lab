@@ -1,21 +1,15 @@
 //! Experimental Linux x86-64 OpenSpec adapter. Fixture-only, no sandbox fallback.
 use std::{
     fmt,
-    fs::{File, Metadata},
-    io::{Read, Seek, Write},
-    os::{
-        fd::{AsFd, AsRawFd},
-        unix::fs::MetadataExt,
-    },
+    os::fd::{AsFd, AsRawFd},
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
     time::Duration,
 };
 
-use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+use crate::native_binary::{Pinned, Sealed, system_library};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use crate::{
     Failure, Payload,
@@ -273,91 +267,6 @@ fn args(tool: Tool, arguments: serde_json::Value) -> Result<Invocation, ReadErro
     })
 }
 
-type Identity = (u64, u64, u64, i64, i64, i64, i64, u32);
-
-struct Sealed {
-    identity: Identity,
-    file: File,
-}
-
-fn identity(info: Metadata) -> Identity {
-    (
-        info.dev(),
-        info.ino(),
-        info.len(),
-        info.mtime(),
-        info.mtime_nsec(),
-        info.ctime(),
-        info.ctime_nsec(),
-        info.mode(),
-    )
-}
-
-fn seal(source: File, before: Identity) -> Result<Sealed, Failure> {
-    if before.2 != BINARY_SIZE {
-        return Err("wrong pinned OpenSpec binary size".into());
-    }
-    let mut sealed = File::from(memfd_create(
-        "mcp-lab-openspec",
-        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
-    )?);
-    let mut source = source.take(BINARY_SIZE + 1);
-    let mut sha = Sha256::new();
-    let mut buffer = [0; 65536];
-    loop {
-        let n = source.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        sha.update(&buffer[..n]);
-        sealed.write_all(&buffer[..n])?;
-    }
-    let digest = crate::lower_hex(&sha.finalize());
-    if digest != BINARY_SHA || identity(source.get_ref().metadata()?) != before {
-        return Err("OpenSpec binary did not match its pin".into());
-    }
-    fcntl_add_seals(
-        &sealed,
-        SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL,
-    )?;
-    Ok(Sealed {
-        identity: before,
-        file: sealed,
-    })
-}
-
-fn executable<'a>(
-    fixture: &Fixture<'_>,
-    cached: &'a mut Option<Sealed>,
-) -> Result<&'a File, ReadError> {
-    let source = fixture
-        .root()
-        .subdir("native")
-        .and_then(|dir| dir.open_file("openspec", BINARY_SIZE))
-        .map_err(|_| ReadError::MissingComponent)?;
-    let before = identity(source.metadata().map_err(|_| ReadError::MissingComponent)?);
-    if cached.as_ref().is_none_or(|value| value.identity != before) {
-        *cached = Some(seal(source, before).map_err(|_| ReadError::MissingComponent)?);
-    }
-    let file = &mut cached.as_mut().ok_or(ReadError::MissingComponent)?.file;
-    file.rewind().map_err(|_| ReadError::Start)?;
-    Ok(file)
-}
-
-fn system_library(name: &str) -> Result<std::path::PathBuf, ReadError> {
-    [
-        "/usr/lib/x86_64-linux-gnu",
-        "/lib/x86_64-linux-gnu",
-        "/lib64",
-        "/usr/lib64",
-        "/usr/lib",
-    ]
-    .iter()
-    .map(|root| Path::new(root).join(name))
-    .find(|path| path.is_file())
-    .ok_or(ReadError::Start)
-}
-
 pub(super) enum SandboxRoot {
     Selected(Selected),
     Scaffold(PathBuf),
@@ -381,7 +290,13 @@ pub(super) fn run(
         selected.check_native_layout()?;
     }
     let mut state = NATIVE.try_lock().map_err(|_| ReadError::Operation)?;
-    let binary = executable(fixture, &mut state)?;
+    let binary = Pinned {
+        name: "openspec",
+        size: BINARY_SIZE,
+        sha: BINARY_SHA,
+    }
+    .executable(fixture, &mut state)
+    .map_err(|_| ReadError::MissingComponent)?;
     let mut passed = Vec::with_capacity(2);
     passed.push(binary.as_fd());
     let mut command = Command::new("/usr/bin/bwrap");
@@ -441,12 +356,12 @@ pub(super) fn run(
         .arg("--chdir")
         .arg(workspace)
         .arg("--ro-bind")
-        .arg(system_library(LOADER)?)
+        .arg(system_library(LOADER).map_err(|_| ReadError::Start)?)
         .arg("/lib64/ld-linux-x86-64.so.2");
     for lib in LIBS {
         command
             .arg("--ro-bind")
-            .arg(system_library(lib)?)
+            .arg(system_library(lib).map_err(|_| ReadError::Start)?)
             .arg(format!("/libs/{lib}"));
     }
     for (key, value) in [

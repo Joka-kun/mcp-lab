@@ -14,6 +14,7 @@ mod infrastructure;
 mod inventory;
 mod lab;
 mod migration_receipt;
+mod native_binary;
 mod native_process;
 mod observer;
 mod openspec;
@@ -1192,6 +1193,16 @@ impl ServerHandler for Spike {
                 | FixtureTool::OpenspecCreateChange
                 | FixtureTool::OpenspecWriteArtifact
         );
+        if matches!(
+            read,
+            FixtureTool::DevTaskCreate
+                | FixtureTool::DevTaskUpdate
+                | FixtureTool::DevTaskComplete
+                | FixtureTool::DevTaskDependency
+        ) && !writable
+        {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+        }
         let permitted = permission_allowed(
             &params.name,
             self.profile,
@@ -2056,6 +2067,11 @@ async fn main() -> Result<(), Failure> {
         Some(value) if value == "1" => true,
         Some(_) => return Err("MCP_LAB_SPIKE_WRITABLE must be explicitly 1 or unset".into()),
     };
+    if let Some(mode) = env::var_os("MCP_LAB_SPIKE_BEADS")
+        && (mode != "1" || live || writable)
+    {
+        return Err("native Beads requires an offline read-only snapshot".into());
+    }
     let mut tools: Vec<Entry> = DESCRIPTORS
         .iter()
         .map(|(descriptor, read, unavailable)| {

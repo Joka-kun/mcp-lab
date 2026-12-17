@@ -164,6 +164,7 @@ def restore_fixture(root):
         directory.chmod(0o700)
         (directory / db_name).chmod(0o600)
         beads = directory / "beads" / WORKSPACE[0]
+        beads.parent.chmod(0o700)
         beads.chmod(0o700)
         for name in ("config.yaml", "issues.json"):
             (beads / name).chmod(0o600)

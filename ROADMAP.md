@@ -18,6 +18,10 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Rehearse native Rust ready-task discovery and search on closed Beads 1.3.4
+  snapshots. See OpenSpec `read-native-beads-snapshot`. Live task ownership,
+  leases and worker dispatch remain blocked pending coordinated native writes.
+
 - [x] Add an opt-in [Rust observer](experiments/core-rs/README.md) to compare
   the operational v10 registry and Broker health over private stdio. Verified
   inventory and health in observation receipt rust-observer-658458b2cd9e. Keep the

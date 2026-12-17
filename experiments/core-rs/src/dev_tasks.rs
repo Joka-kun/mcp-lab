@@ -1,5 +1,6 @@
 //! Port of the dev_task_* tool suite from src/mcp_lab/server.py.
 //! Argument validation, CAS semantics and projections mirror src/mcp_lab/beads.py;
+mod native;
 use std::collections::HashMap;
 
 use regex_lite::Regex;
@@ -124,24 +125,37 @@ struct Task {
 pub(super) struct Store {
     prefix: String,
     tasks: Vec<Task>,
+    directory: Option<Directory>,
 }
 
 impl Store {
     fn load(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Self, Failure> {
+        native::registered(fixture, workspace_id)?;
         let beads = fixture
             .root()
-            .optional_subdir("beads")?
+            .optional_private_subdir("beads")?
             .ok_or_else(|| err("workspace has no initialized Beads store"))?;
         let store = beads
-            .optional_subdir(workspace_id)?
+            .optional_private_subdir(workspace_id)?
             .ok_or_else(|| err("workspace has no initialized Beads store"))?;
+        // Never mix synthetic JSON mutations with a native store.
+        if store
+            .optional_private_file("metadata.json", 65536)?
+            .is_some()
+        {
+            return Err(err("native store requires snapshot mode"));
+        }
         let prefix = Self::read_prefix(&store)?;
         let raw = store
             .read_file("issues.json", 8 * 1024 * 1024)
             .map_err(|_| err("Beads store issues.json is unreadable"))?;
         let tasks: Vec<Task> = serde_json::from_slice(&raw)
             .map_err(|_| err("Beads store issues.json is not valid task JSON"))?;
-        Ok(Self { prefix, tasks })
+        Ok(Self {
+            prefix,
+            tasks,
+            directory: Some(store),
+        })
     }
 
     fn read_prefix(store: &Directory) -> Result<String, Failure> {
@@ -161,12 +175,33 @@ impl Store {
         Ok(caps[1].to_owned())
     }
 
-    fn save(fixture: &Fixture<'_>, workspace_id: &str, tasks: &[Task]) -> Result<(), Failure> {
-        let dir = fixture.path().join("beads").join(workspace_id);
-        std::fs::create_dir_all(&dir).map_err(|_| err("cannot create the Beads fixture store"))?;
-        let raw = serde_json::to_vec(tasks).map_err(|_| err("cannot encode Beads tasks"))?;
-        std::fs::write(dir.join("issues.json"), raw)
-            .map_err(|_| err("cannot write the Beads store"))?;
+    fn save(&self) -> Result<(), Failure> {
+        use rustix::fs::{AtFlags, Mode, OFlags, openat, renameat, unlinkat};
+        use std::{fs::File, io::Write};
+        let store = self.directory.as_ref().ok_or("no fixture store")?;
+        let data = serde_json::to_vec(&self.tasks)?;
+        if data.len() > 8 * 1024 * 1024 {
+            return Err(err("task fixture exceeds limit"));
+        }
+        let name = format!(".issues-{}.tmp", uuid::Uuid::new_v4().simple());
+        let fd = openat(
+            store.fd(),
+            &name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o600),
+        )?;
+        let mut output = File::from(fd);
+        let write = || -> Result<(), Failure> {
+            output.write_all(&data)?;
+            output.sync_all()?;
+            drop(output);
+            renameat(store.fd(), &name, store.fd(), "issues.json")?;
+            Ok(())
+        };
+        if let Err(error) = write() {
+            let _ = unlinkat(store.fd(), &name, AtFlags::empty());
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -684,6 +719,12 @@ pub(super) fn dev_tasks(
     args: Map<String, Value>,
 ) -> Result<Payload, Failure> {
     let workspace = workspace_id(&args)?;
+    if std::env::var_os("MCP_LAB_SPIKE_BEADS").is_some() {
+        if args.len() != 1 {
+            return Err(err("unexpected task arguments"));
+        }
+        return native::ready(fixture, &workspace);
+    }
     let store = Store::load(fixture, &workspace)?;
     Payload::json_rows(ready(&store))
 }
@@ -707,6 +748,16 @@ pub(super) fn dev_task_search(
         ));
     }
     let brief = args.get("brief").is_some_and(|v| v == &Value::Bool(true));
+    if std::env::var_os("MCP_LAB_SPIKE_BEADS").is_some() {
+        if args
+            .keys()
+            .any(|k| !DEV_TASK_SEARCH_ARGUMENTS.contains(&k.as_str()))
+            || args.get("brief").is_some_and(|v| !v.is_boolean())
+        {
+            return Err(err("invalid search arguments"));
+        }
+        return native::search(fixture, &workspace, query.trim(), limit, offset, brief);
+    }
     let store = Store::load(fixture, &workspace)?;
     Payload::json_rows(search(&store, &query, limit, offset, brief)?)
 }
@@ -732,7 +783,7 @@ pub(super) fn dev_task_create(
         priority,
         &issue_type,
     )?;
-    Store::save(fixture, &workspace, &store.tasks)?;
+    store.save()?;
     Ok(payload)
 }
 
@@ -771,7 +822,7 @@ pub(super) fn dev_task_update(
         append_notes.as_deref(),
         expected_notes.as_deref(),
     )?;
-    Store::save(fixture, &workspace, &store.tasks)?;
+    store.save()?;
     Ok(payload)
 }
 
@@ -794,7 +845,7 @@ pub(super) fn dev_task_complete(
         &expected_status,
         &expected_assignee,
     )?;
-    Store::save(fixture, &workspace, &store.tasks)?;
+    store.save()?;
     Ok(payload)
 }
 
@@ -817,7 +868,7 @@ pub(super) fn dev_task_dependency(
         &operation,
         &dependency_type,
     )?;
-    Store::save(fixture, &workspace, &store.tasks)?;
+    store.save()?;
     Ok(payload)
 }
 
@@ -849,6 +900,7 @@ mod tests {
 
     fn store(tasks: Vec<Task>) -> Store {
         Store {
+            directory: None,
             prefix: "ml".to_owned(),
             tasks,
         }
@@ -1017,6 +1069,7 @@ mod tests {
         assert!(dependency(&mut store, "ml-a", "ml-b", "add", "bogus").is_err());
         // Cycle: ml-b depends on ml-a, so adding ml-a -> ml-b is rejected.
         let mut cycled = Store {
+            directory: None,
             prefix: "ml".to_owned(),
             tasks: vec![
                 task("ml-a", "open", &[("ml-b", "blocks")]),
