@@ -66,7 +66,9 @@ pub(super) struct Fixture<'a> {
 
 impl<'a> Fixture<'a> {
     pub(super) fn open(path: &'a Path, writable: bool) -> Result<Self, Failure> {
-        Self::open_scoped(path, writable, writable)
+        // Every ordinary Fixture is disposable, including read-only fixtures.
+        // Live state is available only through the separate live-read-only observer.
+        Self::open_scoped(path, writable, true)
     }
 
     pub(super) fn open_disposable(path: &'a Path, writable: bool) -> Result<Self, Failure> {
@@ -735,6 +737,11 @@ mod tests {
         let path = std::env::temp_dir().join(format!("mcp-lab-fixture-{}", uuid::Uuid::new_v4()));
         private_directory(&path);
         path
+    }
+
+    #[test]
+    fn read_only_fixture_is_also_confined_to_disposable_tmp() {
+        assert!(Fixture::open(Path::new("/var/lib/mcp-lab/.state"), false).is_err());
     }
 
     #[test]
