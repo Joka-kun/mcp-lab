@@ -48,6 +48,28 @@ jobs:
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
           cargo build --locked --release
+      - name: Prepare pinned Beads for native lifecycle oracles
+        run: |
+          if ! command -v bwrap >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+          command -v unshare >/dev/null
+          command -v bwrap >/dev/null
+          unshare --user --map-current-user --net -- true
+          export MCP_LAB_COMPONENTS_MANIFEST="$GITHUB_WORKSPACE/versions/components.lock.json"
+          bd_path="$(python - <<'PY'
+          import os
+          from pathlib import Path
+          from mcp_lab.artifacts import install_component
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "mcp-lab-native"
+          root.mkdir(parents=True, exist_ok=True)
+          print(install_component(root, "beads", version="1.3.4"))
+          PY
+          )"
+          test -x "$bd_path"
+          echo "MCP_LAB_TEST_BD=$bd_path" >> "$GITHUB_ENV"
       - name: Differential parity suite
         working-directory: experiments/core-rs
         env:
