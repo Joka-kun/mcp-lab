@@ -133,10 +133,12 @@ impl<'de> Deserialize<'de> for ReceiptValue {
     }
 }
 
+pub(super) fn parse_unique_json(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    serde_json::from_slice::<ReceiptValue>(bytes).map(|value| value.0)
+}
+
 fn parse_receipt(bytes: &[u8]) -> Result<Value, RunError> {
-    serde_json::from_slice::<ReceiptValue>(bytes)
-        .map(|value| value.0)
-        .map_err(|_| RunError::InvalidReceipt)
+    parse_unique_json(bytes).map_err(|_| RunError::InvalidReceipt)
 }
 
 fn validate<'a>(run: &'a Value, id: &str) -> Result<Option<&'a str>, RunError> {
