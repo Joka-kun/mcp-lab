@@ -26,10 +26,13 @@ cargo clippy --manifest-path experiments/worker-rs/Cargo.toml --locked --all-tar
 openspec validate evaluate-rust-worker-dispatch --strict --no-interactive
 ```
 
-The Rust Broker client uses one Unix connection per request, bounded 4 MiB JSON-line
-framing and explicit read/write deadlines. It derives operation and worker identity
-from the current state-machine ticket, maps only typed start refusals to definitive
-outcomes, and rejects inconsistent worker receipts. The Python step runs the
+The Rust Broker client uses one Unix connection per request and bounded 4 MiB
+JSON-line framing, including the newline. Oversized requests are rejected during
+serialization, before connecting. Connect, partial writes and partial reads share
+one elapsed I/O budget; a full Unix accept backlog is an uncertain transport
+failure, not a definitive admission refusal. The client derives operation and
+worker identity from the current state-machine ticket, maps only typed start
+refusals to definitive outcomes, and rejects inconsistent worker receipts. The Python step runs the
 otherwise ignored test against eleven disposable traces from the actual in-process
 Python BrokerService. The cancellation/launch-error trace checks that an acknowledged
 cancellation followed by a launcher exception can commit a failed receipt and release
