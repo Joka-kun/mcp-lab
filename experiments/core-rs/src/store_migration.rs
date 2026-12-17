@@ -692,8 +692,7 @@ mod tests {
         );
         Ok(())
     }
-}
-    
+
     #[test]
     fn rooted_copy_preserves_regular_files_and_rejects_nested_symlinks() -> Result<(), Failure> {
         use std::os::unix::fs::{PermissionsExt, symlink};
@@ -773,4 +772,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         result
     }
-
+}
