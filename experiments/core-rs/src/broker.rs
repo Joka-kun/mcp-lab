@@ -427,25 +427,29 @@ impl Broker {
             )),
         }
     }
-    fn locate(&self, request: &Value) -> Result<Worker, Failure> {
+    fn with_worker<T>(
+        &self,
+        request: &Value,
+        project: impl FnOnce(&Worker) -> T,
+    ) -> Result<T, Failure> {
         let workers = self.workers.lock().unwrap();
         if let Some(id) = request.get("worker_id").and_then(Value::as_str)
             && let Some(worker) = workers.get(id)
         {
-            return Ok(worker.clone());
+            return Ok(project(worker));
         }
         if let Some(key) = request.get("idempotency_key").and_then(Value::as_str) {
-            let mut fallback: Option<Worker> = None;
+            let mut fallback = None;
             for worker in workers.values() {
                 if worker.idempotency_key == key {
                     if !matches!(worker.state.as_str(), "done" | "failed" | "cancelled") {
-                        return Ok(worker.clone());
+                        return Ok(project(worker));
                     }
-                    fallback = Some(worker.clone());
+                    fallback = Some(worker);
                 }
             }
             if let Some(worker) = fallback {
-                return Ok(worker);
+                return Ok(project(worker));
             }
         }
         Err(broker_error("not_found", "no such worker"))
@@ -460,16 +464,16 @@ impl Broker {
         match operation {
             "health" => Ok(self.capacity()),
             "worker.start" => self.start_worker(request, request_digest),
-            "worker.status" => {
-                let worker = self.locate(request)?;
-                Ok(json!({
+            "worker.status" => self.with_worker(request, |worker| {
+                json!({
                     "worker_id": worker.worker_id,
                     "state": worker.state,
                     "exit_code": worker.exit_code,
-                }))
-            }
+                })
+            }),
             "worker.result" => {
-                let worker = self.locate(request)?;
+                // Capture one snapshot; decode potentially large output after unlocking.
+                let worker = self.with_worker(request, Clone::clone)?;
                 Ok(json!({
                     "worker_id": worker.worker_id,
                     "state": worker.state,
@@ -479,14 +483,14 @@ impl Broker {
                 }))
             }
             "worker.cancel" => {
-                let worker = self.locate(request)?;
+                let worker_id = self.with_worker(request, |worker| worker.worker_id.clone())?;
                 // Cancellation marks the worker terminal; the docker --rm
                 // container reaps itself when the broker is signalled.
                 let mut workers = self.workers.lock().unwrap();
-                if let Some(worker) = workers.get_mut(&worker.worker_id) {
+                if let Some(worker) = workers.get_mut(&worker_id) {
                     worker.state = "cancelled".into();
                 }
-                Ok(json!({ "worker_id": worker.worker_id, "state": "cancelled" }))
+                Ok(json!({ "worker_id": worker_id, "state": "cancelled" }))
             }
             "workspace.git.publish" | "workspace.git.merge" => {
                 self.git_workspace(operation, request)
@@ -1085,6 +1089,74 @@ mod tests {
             let admitted = broker.handle(&request, None);
             assert_eq!(admitted["ok"], json!(true), "{expected}: {admitted}");
         }
+    }
+
+    #[test]
+    fn worker_status_projects_metadata_and_preserves_lookup_order() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, 8 << 30, 256, 0);
+        let mut workers = broker.workers.lock().unwrap();
+        for (id, key, state, exit) in [
+            ("a", "terminal", "done", Some(0)),
+            ("b", "terminal", "failed", Some(7)),
+            ("c", "terminal", "cancelled", None),
+            ("d", "group", "running", None),
+            ("e", "group", "running", None),
+            ("f", "group", "done", Some(0)),
+        ] {
+            workers.insert(
+                id.into(),
+                Worker {
+                    worker_id: id.into(),
+                    idempotency_key: key.into(),
+                    request_digest: "private digest".into(),
+                    state: state.into(),
+                    exit_code: exit,
+                    stdout: b"out\xff".to_vec(),
+                    stderr: b"err\x00".to_vec(),
+                },
+            );
+        }
+        // HashMap iteration order is unspecified; selection within that order is not.
+        let first_active = workers
+            .values()
+            .find(|w| w.state == "running")
+            .unwrap()
+            .worker_id
+            .clone();
+        let last_terminal = workers
+            .values()
+            .filter(|w| w.idempotency_key == "terminal")
+            .last()
+            .unwrap()
+            .worker_id
+            .clone();
+        drop(workers);
+        let status = |mut req: Value| {
+            req["operation"] = json!("worker.status");
+            broker.handle(&req, None)
+        };
+        let by_id = |id: &str| status(json!({"worker_id": id}));
+        let by_key = |key: &str| status(json!({"idempotency_key": key}));
+        assert_eq!(
+            status(json!({"worker_id":"b","idempotency_key":"group"})),
+            json!({"ok":true,"result":{"worker_id":"b","state":"failed","exit_code":7}})
+        );
+        assert_eq!(by_key("group"), by_id(&first_active));
+        assert_eq!(by_key("terminal"), by_id(&last_terminal));
+        for id in [json!("missing"), json!(42)] {
+            assert_eq!(
+                status(json!({"worker_id":id,"idempotency_key":"group"})),
+                by_id(&first_active)
+            );
+        }
+        assert_eq!(
+            status(json!({"idempotency_key":"missing"})),
+            json!({"ok":false,"error":{"code":"error","message":"not_found: no such worker"}})
+        );
+        assert_eq!(
+            broker.handle(&json!({"operation":"worker.result","worker_id":"b"}), None),
+            json!({"ok":true,"result":{"worker_id":"b","state":"failed","exit_code":7,"stdout":"out\u{fffd}","stderr":"err\0"}})
+        );
     }
 
     #[test]
