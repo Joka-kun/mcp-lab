@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
     time::timeout,
 };
@@ -655,24 +655,45 @@ async fn update_call(action: &str, fields: Map<String, Value>) -> Result<Value, 
     update_exchange(&socket, raw, UPDATE_TIMEOUT).await
 }
 
+// A newline is part of the wire budget. Never allocate more than that
+// budget, even for arbitrarily fragmented replies.
+async fn read_update_frame(mut reader: impl AsyncRead + Unpin) -> Result<Vec<u8>, Failure> {
+    let mut line = Vec::new();
+    let mut chunk = [0_u8; 8192];
+    while line.len() < REPLY_LIMIT {
+        let remaining = (REPLY_LIMIT - line.len()).min(chunk.len());
+        let count = reader.read(&mut chunk[..remaining]).await?;
+        if count == 0 {
+            break;
+        }
+        let newline = chunk[..count].iter().position(|byte| *byte == b'\n');
+        let used = newline.map_or(count, |index| index + 1);
+        let needed = line.len() + used;
+        if needed > line.capacity() {
+            let capacity = needed
+                .max(line.capacity().saturating_mul(2))
+                .clamp(256, REPLY_LIMIT);
+            line.try_reserve_exact(capacity - line.len())?;
+        }
+        line.extend_from_slice(&chunk[..used]);
+        if newline.is_some() {
+            return Ok(line);
+        }
+    }
+    Err(LabError(CHANNEL_UNAVAILABLE).into())
+}
+
 async fn update_exchange(socket: &str, raw: Vec<u8>, budget: Duration) -> Result<Value, Failure> {
     let exchange = async {
         let mut stream = UnixStream::connect(socket).await?;
         stream.write_all(&raw).await?;
         drop(raw);
-        let mut line = Vec::new();
-        tokio::io::BufReader::new(stream.take((REPLY_LIMIT + 1) as u64))
-            .read_until(b'\n', &mut line)
-            .await?;
-        Ok::<_, Failure>(line)
+        read_update_frame(stream).await
     };
     let line = match timeout(budget, exchange).await {
         Ok(Ok(line)) => line,
         Ok(Err(_)) | Err(_) => return Err(LabError(CHANNEL_UNAVAILABLE).into()),
     };
-    if !line.ends_with(b"\n") || line.len() > REPLY_LIMIT {
-        return Err(LabError(CHANNEL_UNAVAILABLE).into());
-    }
     let result = crate::parse_unique_json(&line).map_err(|_| LabError(CHANNEL_UNAVAILABLE))?;
     let ok = result
         .as_object()
@@ -825,6 +846,33 @@ mod bounded_io_tests {
         ] {
             assert_eq!(valid_plan_id(&input), oracle.is_match(&input), "{input:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn update_frame_bounds_capacity_for_fragmented_replies() -> Result<(), Failure> {
+        for size in [1, 17, 8191, 8192, 8193, REPLY_LIMIT - 1, REPLY_LIMIT] {
+            let mut input = vec![b'x'; size];
+            input[size - 1] = b'\n';
+            let (mut writer, reader) = tokio::io::duplex(3001);
+            let send = async {
+                writer.write_all(&input).await?;
+                Ok::<_, std::io::Error>(())
+            };
+            let (frame, sent) = tokio::join!(read_update_frame(reader), send);
+            sent?;
+            let frame = frame?;
+            assert_eq!(frame, input);
+            assert!(frame.capacity() <= REPLY_LIMIT);
+        }
+        for size in [0, REPLY_LIMIT - 1, REPLY_LIMIT, REPLY_LIMIT + 1] {
+            let input = vec![b'x'; size];
+            assert!(read_update_frame(input.as_slice()).await.is_err());
+        }
+        let mut oversized = vec![b'x'; REPLY_LIMIT];
+        oversized.push(b'\n');
+        assert!(read_update_frame(oversized.as_slice()).await.is_err());
+        assert_eq!(read_update_frame(b"{}\nignored".as_slice()).await?, b"{}\n");
+        Ok(())
     }
 
     #[tokio::test]
