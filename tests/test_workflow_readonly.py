@@ -164,7 +164,7 @@ class WorkflowReadOnlyTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
             result = await session.call_tool("dev_results", {"run_id": RUN_ID})
             self.assertFalse(result.is_error, result.content)
         with closing(sqlite3.connect(self.state.joinpath("state.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 10)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
         imported = [(RUN_ID, "verified", "attempt-1")]
         self.assertEqual(self.history(), (imported, imported))
 
