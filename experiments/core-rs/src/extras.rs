@@ -1437,10 +1437,6 @@ fn save_plan(
     let directory = plan_directory(fixture)?;
     let destination = format!("{plan_id}.json");
     let temporary = format!(".{plan_id}.{}.tmp", Uuid::new_v4().simple());
-    let payload = serde_json::to_vec(plan)?;
-    if payload.len() as u64 > MAX_MERGE_PLAN_BYTES {
-        return Err("merge plan exceeds fixture size limit".into());
-    }
     let fd = openat(
         directory.fd(),
         temporary.as_str(),
@@ -1449,7 +1445,21 @@ fn save_plan(
     )?;
     let mut file = fs::File::from(fd);
     let result = (|| -> Result<(), Failure> {
-        file.write_all(&payload)?;
+        // Bound escape expansion during serialization, not after allocating
+        // the complete JSON document. Buffer writes to avoid per-token syscalls.
+        {
+            let mut output = std::io::BufWriter::new(&mut file);
+            crate::write_json_bounded(&mut output, plan, MAX_MERGE_PLAN_BYTES as usize).map_err(
+                |error| -> Failure {
+                    if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
+                        "merge plan exceeds fixture size limit".into()
+                    } else {
+                        error.into()
+                    }
+                },
+            )?;
+            output.flush()?;
+        }
         file.sync_all()?;
         renameat(
             directory.fd(),
@@ -3987,6 +3997,36 @@ mod tests {
             guard.rollback()?;
             assert!(outside.join(&pending).join("sentinel").is_file());
             assert!(!retired.join(&pending).exists());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn oversized_merge_plan_preserves_previous_receipt_and_cleans_temp() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open_disposable(&root, true)?;
+            let plan_id = "0123456789abcdef0123456789abcdef";
+            let original = serde_json::json!({"status": "prepared", "commit": "abc"});
+            save_plan(&fixture, plan_id, &original)?;
+            let path = root.join("git-merges").join(format!("{plan_id}.json"));
+            let bytes = fs::read(&path)?;
+            // Each control character expands to six JSON bytes. The input
+            // itself is well below the ceiling, but the encoded form is not.
+            let oversized = serde_json::json!({
+                "patch": "\u{0001}".repeat(MAX_MERGE_PLAN_BYTES as usize / 6 + 1)
+            });
+            assert_eq!(
+                save_plan(&fixture, plan_id, &oversized)
+                    .unwrap_err()
+                    .to_string(),
+                "merge plan exceeds fixture size limit"
+            );
+            assert_eq!(fs::read(&path)?, bytes);
+            assert_eq!(load_plan(&fixture, plan_id)?, original);
+            assert_eq!(fs::read_dir(root.join("git-merges"))?.count(), 1);
             Ok(())
         })();
         let _ = fs::remove_dir_all(&root);
