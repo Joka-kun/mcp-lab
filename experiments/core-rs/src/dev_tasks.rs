@@ -137,6 +137,8 @@ impl Store {
     }
 
     fn load_mut(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Self, Failure> {
+        // The lock itself may create a file. Refuse before any side effect.
+        fixture.require_writable()?;
         Self::load_with_lock(fixture, workspace_id, true)
     }
 
@@ -430,6 +432,19 @@ fn update(
             "status must be open, in_progress, blocked or deferred; use dev_complete to close",
         ));
     }
+    if status == Some("in_progress") && expected_status != "in_progress" {
+        return Err(err(
+            "use dev_claim to start work; a status update creates neither an owner nor a run",
+        ));
+    }
+    if expected_status == "in_progress"
+        && status.is_some_and(|next| next != expected_status)
+        && !expected_assignee.is_empty()
+    {
+        return Err(err(
+            "only the current owner can release claimed work with dev_handoff",
+        ));
+    }
     if let Some(priority) = priority
         && !(0..=4).contains(&priority)
     {
@@ -480,7 +495,7 @@ fn update(
     {
         return Err(err("at least one task field must be updated"));
     }
-    let current = store.find(task_id)?.clone();
+    let current = store.find(task_id)?;
     if current.status != expected_status || current.assignee != expected_assignee {
         return Err(err(
             "Beads task changed; refresh it and retry with the current status and assignee",
@@ -515,7 +530,7 @@ fn update(
             || current.description == description.as_deref().unwrap_or_default())
         && append_notes.is_none();
     if unchanged {
-        return Payload::object(json!({"changed": false, "task": project(&current, false)}));
+        return Payload::object(json!({"changed": false, "task": project(current, false)}));
     }
     let task = store.find_mut(task_id)?;
     if let Some(status) = status {
@@ -564,7 +579,7 @@ fn close(
             "cannot manually close an assigned claim; inspect dev_context",
         ));
     }
-    let current = store.find(task_id)?.clone();
+    let current = store.find(task_id)?;
     if current.status != expected_status || current.assignee != expected_assignee {
         return Err(err(
             "Beads task changed; refresh it and retry with the current status and assignee",
@@ -826,7 +841,9 @@ pub(super) fn dev_task_create(
         priority,
         &issue_type,
     )?;
-    store.save()?;
+    if payload.structured["created"] == Value::Bool(true) {
+        store.save()?;
+    }
     Ok(payload)
 }
 
@@ -865,7 +882,9 @@ pub(super) fn dev_task_update(
         append_notes.as_deref(),
         expected_notes.as_deref(),
     )?;
-    store.save()?;
+    if payload.structured["changed"] == Value::Bool(true) {
+        store.save()?;
+    }
     Ok(payload)
 }
 
@@ -911,7 +930,9 @@ pub(super) fn dev_task_dependency(
         &operation,
         &dependency_type,
     )?;
-    store.save()?;
+    if payload.structured["changed"] == Value::Bool(true) {
+        store.save()?;
+    }
     Ok(payload)
 }
 
@@ -1113,6 +1134,77 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn status_updates_cannot_fabricate_or_release_claims() {
+        let mut assigned = task("ml-b", "in_progress", &[]);
+        assigned.assignee = "owner".into();
+        let mut store = store(vec![task("ml-a", "open", &[]), assigned]);
+        for (id, status, assignee, next) in [
+            ("ml-a", "open", "", "in_progress"),
+            ("ml-b", "in_progress", "owner", "open"),
+            ("ml-b", "in_progress", "owner", "blocked"),
+            ("ml-b", "in_progress", "owner", "deferred"),
+        ] {
+            assert!(
+                update(
+                    &mut store,
+                    id,
+                    status,
+                    assignee,
+                    Some(next),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None
+                )
+                .is_err()
+            );
+            let actual = store.find(id).unwrap();
+            assert_eq!(actual.status, status);
+            assert_eq!(actual.assignee, assignee);
+        }
+        let receipt = update(
+            &mut store,
+            "ml-b",
+            "in_progress",
+            "owner",
+            Some("in_progress"),
+            Some(1),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(receipt.structured["changed"], true);
+        assert_eq!(store.find("ml-b").unwrap().priority, 1);
+    }
+
+    #[test]
+    fn read_only_fixture_rejects_task_write_before_accessing_store() -> Result<(), Failure> {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!(
+            "mcp-lab-task-readonly-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir(&path)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&path, false)?;
+            let refusal = Store::load_mut(&fixture, "missing");
+            assert!(
+                matches!(refusal, Err(error) if error.to_string() == "writable fixture was not explicitly selected")
+            );
+            assert_eq!(std::fs::read_dir(&path)?.count(), 0);
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&path);
+        result
     }
 
     #[test]
