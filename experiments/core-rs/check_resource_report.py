@@ -42,6 +42,27 @@ def oracle_cases(registry):
              f"{CG}/cpu/tenant/cpu.cfs_quota_us": "50000",
              f"{CG}/cpu/tenant/cpu.cfs_period_us": "100000",
          }},
+        {"name": "parent-only memory limit and sibling pressure", "affinity": 8, "disk": 2 * 1024 * MIB,
+         "online_count": None, "files": {
+             "/proc/self/cgroup": "0::/tenant/job\n",
+             f"{CG}/tenant/job/memory.max": "max",
+             f"{CG}/tenant/memory.max": str(1024 * MIB),
+             f"{CG}/tenant/memory.current": str(900 * MIB),
+             "/proc/meminfo": "MemAvailable: 8388608 kB\n",
+         }},
+        {"name": "v1 parent memory limit", "affinity": 8, "disk": 2 * 1024 * MIB,
+         "online_count": None, "files": {
+             "/proc/self/cgroup": "5:memory:/tenant/job\n",
+             f"{CG}/memory/tenant/job/memory.limit_in_bytes": str(1 << 60),
+             f"{CG}/memory/tenant/memory.limit_in_bytes": str(1024 * MIB),
+             f"{CG}/memory/tenant/memory.usage_in_bytes": str(512 * MIB),
+         }},
+        {"name": "finite memory limit with unknown usage", "affinity": 8, "disk": 2 * 1024 * MIB,
+         "online_count": None, "files": {
+             "/proc/self/cgroup": "0::/tenant/job\n",
+             f"{CG}/tenant/memory.max": str(1024 * MIB),
+             "/proc/meminfo": "MemAvailable: 8388608 kB\n",
+         }},
         {"name": "rootless nested v2", "affinity": 8, "disk": 2 * 1024 * MIB, "online_count": None,
          "files": {
              "/proc/self/cgroup": f"0::/{nested}\n",

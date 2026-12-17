@@ -360,6 +360,23 @@ def disk_free_bytes(path: Path) -> int | None:
         return None
 
 
+def _cgroup_memory_headroom(group: dict[str, str]) -> int | None:
+    """Minimum headroom across visible groups, including sibling pressure."""
+    result = None
+    for legacy, membership, prefix, limit_name, usage_name in (
+        (False, "v2", (), "memory.max", "memory.current"),
+        (True, "memory", ("memory",), "memory.limit_in_bytes", "memory.usage_in_bytes"),
+    ):
+        for path in _group_ancestors(group.get(membership, "/")):
+            limit = _read_int(_cgroup_path(*prefix, path, limit_name))
+            if limit is None or limit < 0 or (legacy and limit >= _V1_NO_LIMIT):
+                continue
+            usage = _read_int(_cgroup_path(*prefix, path, usage_name))
+            headroom = limit - usage if usage is not None and usage >= 0 else 0
+            result = headroom if result is None else min(result, headroom)
+    return result
+
+
 def report(state_dir: Path) -> ResourceReport:
     """Available resources for new runs, after the host headroom reserve."""
     # One effective CPU count: the minimum of the known cgroup quota,
@@ -375,12 +392,7 @@ def report(state_dir: Path) -> ResourceReport:
     # its own cgroup and never oversubscribes the host. The reserve is
     # subtracted exactly once and current usage is never re-subtracted from
     # what MemAvailable already nets out.
-    headroom: int | None = None
-    limit = memory_limit_bytes(group)
-    if limit is not None:
-        current = memory_current_bytes(group)
-        if current is not None:
-            headroom = limit - current
+    headroom = _cgroup_memory_headroom(group)
     available = memory_available_bytes()
     if available is not None:
         headroom = available if headroom is None else min(headroom, available)

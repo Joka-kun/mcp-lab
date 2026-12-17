@@ -312,14 +312,23 @@ fn report(probe: &impl Probe) -> ResourceReport {
         affinity.map(f64::from),
     );
 
-    let memory = group.memory.unwrap_or("/");
-    let limit = integer(MemLimit, unified)
-        .or_else(|| integer(MemLimitV1, memory))
-        .filter(|value| *value < V1_NO_LIMIT);
-    let headroom = limit.and_then(|limit| {
-        let usage = integer(MemCurrent, unified).or_else(|| integer(MemCurrentV1, memory))?;
-        limit.checked_sub(usage)
-    });
+    // Each finite limit is paired with usage from the same cgroup.
+    // Unknown usage cannot establish capacity under a known limit.
+    let memory_headroom = |path, limit_key, usage_key, legacy| {
+        let limit = integer(limit_key, path)?;
+        if limit < 0 || (legacy && limit >= V1_NO_LIMIT) {
+            return None;
+        }
+        let usage = integer(usage_key, path).filter(|usage| *usage >= 0);
+        Some(usage.map_or(0, |usage| limit.saturating_sub(usage)))
+    };
+    let unified_headroom = group_ancestors(unified)
+        .filter_map(|path| memory_headroom(path, MemLimit, MemCurrent, false))
+        .min();
+    let legacy_headroom = group_ancestors(group.memory.unwrap_or("/"))
+        .filter_map(|path| memory_headroom(path, MemLimitV1, MemCurrentV1, true))
+        .min();
+    let headroom = min_known(unified_headroom, legacy_headroom);
     let available = read(MemAvailable, "/").and_then(|text| {
         let field = text.lines().find_map(|line| {
             let (field, value) = line.split_once(':')?;
@@ -390,6 +399,62 @@ fn parent_cpu_quota_caps_unlimited_and_tighter_descendants() {
     );
     assert_eq!(group_ancestors("/").collect::<Vec<_>>(), ["/"]);
     assert_eq!(group_ancestors("/a/../b").count(), 0);
+}
+
+#[test]
+fn parent_memory_headroom_counts_siblings() {
+    use std::collections::BTreeMap;
+
+    let mut probe = RecordedProbe {
+        files: BTreeMap::from([
+            ("/proc/self/cgroup".into(), "0::/tenant/job\n".into()),
+            ("/sys/fs/cgroup/tenant/job/memory.max".into(), "max".into()),
+            (
+                "/sys/fs/cgroup/tenant/memory.max".into(),
+                "1073741824".into(),
+            ),
+            (
+                "/sys/fs/cgroup/tenant/memory.current".into(),
+                "943718400".into(),
+            ),
+            ("/proc/meminfo".into(), "MemAvailable: 8388608 kB\n".into()),
+        ]),
+        affinity: Some(8),
+        disk: None,
+    };
+    assert_eq!(report(&probe).memory_bytes, Some(0));
+    probe.files.insert(
+        "/sys/fs/cgroup/tenant/memory.current".into(),
+        "536870912".into(),
+    );
+    assert_eq!(report(&probe).memory_bytes, Some(384 * 1024 * 1024));
+    probe.files.insert(
+        "/sys/fs/cgroup/tenant/job/memory.max".into(),
+        "268435456".into(),
+    );
+    probe.files.insert(
+        "/sys/fs/cgroup/tenant/job/memory.current".into(),
+        "67108864".into(),
+    );
+    assert_eq!(report(&probe).memory_bytes, Some(64 * 1024 * 1024));
+    probe.files.remove("/sys/fs/cgroup/tenant/memory.current");
+    assert_eq!(report(&probe).memory_bytes, Some(0));
+    probe.files = BTreeMap::from([
+        ("/proc/self/cgroup".into(), "5:memory:/tenant/job\n".into()),
+        (
+            "/sys/fs/cgroup/memory/tenant/job/memory.limit_in_bytes".into(),
+            (1i128 << 60).to_string(),
+        ),
+        (
+            "/sys/fs/cgroup/memory/tenant/memory.limit_in_bytes".into(),
+            "1073741824".into(),
+        ),
+        (
+            "/sys/fs/cgroup/memory/tenant/memory.usage_in_bytes".into(),
+            "536870912".into(),
+        ),
+    ]);
+    assert_eq!(report(&probe).memory_bytes, Some(384 * 1024 * 1024));
 }
 
 fn mount(fd: &OwnedFd, expected: FsWord) -> bool {

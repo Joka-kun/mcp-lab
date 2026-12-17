@@ -183,12 +183,38 @@ class ReportTests(unittest.TestCase):
             patch.object(resources, "cpu_quota_cpus", return_value=quota),
             patch.object(resources, "cpuset_count", return_value=cpuset),
             patch.object(resources, "effective_cpu_count", return_value=cores),
-            patch.object(resources, "memory_limit_bytes", return_value=limit),
-            patch.object(resources, "memory_current_bytes", return_value=current),
+            patch.object(resources, "_cgroup_memory_headroom",
+                         return_value=limit - current if limit is not None and current is not None
+                         else 0 if limit is not None else None),
             patch.object(resources, "memory_available_bytes", return_value=available),
             patch.object(resources, "disk_free_bytes", return_value=free),
         ):
             return report(Path("/tmp/state"))
+    def test_memory_headroom_uses_each_ancestor_and_sibling_usage(self):
+        files = {
+            "/proc/self/cgroup": "0::/tenant/job\n",
+            "/sys/fs/cgroup/tenant/job/memory.max": "max",
+            "/sys/fs/cgroup/tenant/memory.max": str(GIB),
+            "/sys/fs/cgroup/tenant/memory.current": str(900 * 1024**2),
+            "/proc/meminfo": "MemAvailable: 8388608 kB\n",
+        }
+        with _fake_path(files), patch.object(resources, "disk_free_bytes", return_value=8 * GIB):
+            self.assertEqual(report(Path("/tmp/state")).memory_bytes, 0)
+            files["/sys/fs/cgroup/tenant/memory.current"] = str(GIB // 2)
+            self.assertEqual(report(Path("/tmp/state")).memory_bytes, 384 * 1024**2)
+            files["/sys/fs/cgroup/tenant/job/memory.max"] = str(GIB // 4)
+            files["/sys/fs/cgroup/tenant/job/memory.current"] = str(GIB // 16)
+            self.assertEqual(report(Path("/tmp/state")).memory_bytes, 64 * 1024**2)
+            del files["/sys/fs/cgroup/tenant/memory.current"]
+            self.assertEqual(report(Path("/tmp/state")).memory_bytes, 0)
+        with _fake_path({
+            "/proc/self/cgroup": "5:memory:/tenant/job\n",
+            "/sys/fs/cgroup/memory/tenant/job/memory.limit_in_bytes": str(1 << 60),
+            "/sys/fs/cgroup/memory/tenant/memory.limit_in_bytes": str(GIB),
+            "/sys/fs/cgroup/memory/tenant/memory.usage_in_bytes": str(GIB // 2),
+        }):
+            self.assertEqual(report(Path("/tmp/state")).memory_bytes, 384 * 1024**2)
+
     def test_cgroup_limit_minus_current_minus_reserve(self):
         result = self._report(
             quota=None, cores=8, limit=4 * GIB, current=GIB, available=99 * GIB, free=99 * GIB,
