@@ -1459,8 +1459,7 @@ fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, 
     let bytes = directory
         .read_file(&format!("{plan_id}.json"), MAX_MERGE_PLAN_BYTES)
         .map_err(|_| "unknown merge plan")?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| "merge plan is unreadable or malformed")?;
-    serde_json::from_str(text).map_err(|_| "merge plan is unreadable or malformed".into())
+    crate::parse_unique_json(&bytes).map_err(|_| "merge plan is unreadable or malformed".into())
 }
 
 fn save_plan(
@@ -3214,7 +3213,7 @@ pub(super) fn workspace_migration_rollback(
         .read_file("receipt.json", crate::migration_receipt::MAX_RECEIPT)
         .map_err(missing)?;
     let recorded: serde_json::Value =
-        serde_json::from_slice(&data).map_err(|_| "unsupported migration receipt schema")?;
+        crate::parse_unique_json(&data).map_err(|_| "unsupported migration receipt schema")?;
     drop(data);
     if recorded.get("schema").and_then(|v| v.as_i64()) != Some(1) {
         return Err("unsupported migration receipt schema".into());
@@ -3238,7 +3237,6 @@ pub(super) fn workspace_migration_rollback(
     let kinds = recorded
         .get("kinds")
         .and_then(|v| v.as_object())
-        .cloned()
         .ok_or("the migration receipt lists no relocated trees")?;
     if kinds.is_empty()
         || !kinds
@@ -3251,7 +3249,7 @@ pub(super) fn workspace_migration_rollback(
     // Validate every recorded store before creating or moving anything.
     // A changed second store must not partially restore the first one.
     let mut moves = Vec::with_capacity(kinds.len());
-    for (kind, entry) in &kinds {
+    for (kind, entry) in kinds {
         let target = PathBuf::from(
             entry
                 .get("target")
@@ -3967,6 +3965,15 @@ mod tests {
             )?;
             // A valid receipt reached through a link must not authorize moves.
             let original_receipt = fs::read(&receipt)?;
+            // A duplicate authority field must fail before any store is moved.
+            let mut duplicate = b"{\"schema\":0,".to_vec();
+            duplicate.extend_from_slice(&original_receipt[1..]);
+            fs::write(&receipt, &duplicate)?;
+            assert!(workspace_migration_rollback(&fixture, &workspace_id, true).is_err());
+            assert!(!workspace.join(".beads").exists());
+            assert!(!workspace.join("openspec").exists());
+            assert_eq!(fs::read(&receipt)?, duplicate);
+            fs::write(&receipt, &original_receipt)?;
             let other = root.join("other-receipt.json");
             fs::rename(&receipt, &other)?;
             std::os::unix::fs::symlink(&other, &receipt)?;
@@ -4339,6 +4346,14 @@ mod tests {
             );
             assert_eq!(fs::read(&path)?, bytes);
             assert_eq!(load_plan(&fixture, plan_id)?, original);
+            for raw in [
+                br#"{"status":"blocked","status":"prepared"}"#.as_slice(),
+                br#"{"receipt":{"commit":"bad","commit":"abc"}}"#.as_slice(),
+            ] {
+                fs::write(&path, raw)?;
+                assert!(load_plan(&fixture, plan_id).is_err());
+                assert_eq!(fs::read(&path)?, raw);
+            }
             assert_eq!(fs::read_dir(root.join("git-merges"))?.count(), 1);
             Ok(())
         })();
