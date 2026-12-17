@@ -11,7 +11,9 @@ use rustix::{
     net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with, sockopt},
     process::geteuid,
 };
+use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::io::{self, Read, Write};
 use std::num::NonZeroI32;
 use std::os::fd::{AsFd, AsRawFd};
@@ -99,8 +101,10 @@ impl BrokerClient {
                 "broker request must be a JSON object",
             ));
         }
-        let encoded = encode_request(request)?;
+        self.call_encoded(encode_request(request)?)
+    }
 
+    fn call_encoded(&self, encoded: Vec<u8>) -> Result<Value, BrokerError> {
         // One budget for connect, partial writes and partial reads.
         let started = Instant::now();
         let mut stream = connect_broker(&self.socket_path, started, self.timeout)?;
@@ -155,52 +159,8 @@ impl BrokerClient {
         ticket: &Ticket,
         start_fields: Option<&Value>,
     ) -> Result<Reply, BrokerError> {
-        let operation = operation_name(ticket.operation());
-        let mut request = match (ticket.operation(), start_fields) {
-            (Operation::Start, Some(fields)) => fields.as_object().cloned().ok_or_else(|| {
-                BrokerError::new("invalid", "worker.start fields must be an object")
-            })?,
-            (Operation::Start, None) => {
-                return Err(BrokerError::new(
-                    "invalid",
-                    "worker.start requires its validated execution fields",
-                ));
-            }
-            (_, Some(_)) => {
-                return Err(BrokerError::new(
-                    "invalid",
-                    "only worker.start accepts execution fields",
-                ));
-            }
-            (_, None) => Map::new(),
-        };
-        if ["operation", "idempotency_key", "worker_id"]
-            .iter()
-            .any(|key| request.contains_key(*key))
-        {
-            return Err(BrokerError::new(
-                "invalid",
-                "worker request identity fields are owned by the current ticket",
-            ));
-        }
-        request.insert("operation".into(), Value::String(operation.into()));
-        match (ticket.operation(), ticket.target()) {
-            (_, Target::Key(key)) => {
-                // A lost start reply leaves only the original key available.
-                // The Broker supports key-based status, result and cancel.
-                request.insert("idempotency_key".into(), Value::String(key.clone()));
-            }
-            (Operation::Start, Target::Worker(_)) => {
-                return Err(BrokerError::protocol(
-                    "worker.start ticket must use an idempotency key",
-                ));
-            }
-            (_, Target::Worker(worker)) => {
-                request.insert("worker_id".into(), Value::String(format!("{worker:032x}")));
-            }
-        }
-
-        let result = match self.call(&Value::Object(request)) {
+        let encoded = encode_ticket(ticket, start_fields)?;
+        let result = match self.call_encoded(encoded) {
             Ok(result) => result,
             Err(error) if ticket.operation() == Operation::Start => {
                 let refusal = match error.code() {
@@ -219,6 +179,77 @@ impl BrokerClient {
         };
         parse_reply(ticket.operation(), &result)
     }
+}
+
+// Serialize the caller's validated fields by reference; a large start
+// payload must not be cloned just to add operation and lookup identity.
+struct TicketRequest<'a> {
+    operation: &'static str,
+    lookup_name: &'static str,
+    lookup: Cow<'a, str>,
+    fields: Option<&'a Map<String, Value>>,
+}
+
+impl Serialize for TicketRequest<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(2 + self.fields.map_or(0, Map::len)))?;
+        map.serialize_entry("operation", self.operation)?;
+        map.serialize_entry(self.lookup_name, self.lookup.as_ref())?;
+        if let Some(fields) = self.fields {
+            for (key, value) in fields {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
+}
+
+fn encode_ticket(ticket: &Ticket, start_fields: Option<&Value>) -> Result<Vec<u8>, BrokerError> {
+    let fields =
+        match (ticket.operation(), start_fields) {
+            (Operation::Start, Some(fields)) => Some(fields.as_object().ok_or_else(|| {
+                BrokerError::new("invalid", "worker.start fields must be an object")
+            })?),
+            (Operation::Start, None) => {
+                return Err(BrokerError::new(
+                    "invalid",
+                    "worker.start requires its validated execution fields",
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(BrokerError::new(
+                    "invalid",
+                    "only worker.start accepts execution fields",
+                ));
+            }
+            (_, None) => None,
+        };
+    if fields.is_some_and(|fields| {
+        ["operation", "idempotency_key", "worker_id"]
+            .iter()
+            .any(|key| fields.contains_key(*key))
+    }) {
+        return Err(BrokerError::new(
+            "invalid",
+            "worker request identity fields are owned by the current ticket",
+        ));
+    }
+    let (lookup_name, lookup) = match (ticket.operation(), ticket.target()) {
+        // Lost start replies are reconciled by the original key, never relaunch.
+        (_, Target::Key(key)) => ("idempotency_key", Cow::Borrowed(key.as_str())),
+        (Operation::Start, Target::Worker(_)) => {
+            return Err(BrokerError::protocol(
+                "worker.start ticket must use an idempotency key",
+            ));
+        }
+        (_, Target::Worker(worker)) => ("worker_id", Cow::Owned(format!("{worker:032x}"))),
+    };
+    encode_request(&TicketRequest {
+        operation: operation_name(ticket.operation()),
+        lookup_name,
+        lookup,
+        fields,
+    })
 }
 
 // Limit encoded bytes during serialization, not after allocating an oversized
@@ -246,7 +277,7 @@ impl Write for RequestFrame {
     }
 }
 
-fn encode_request(request: &Value) -> Result<Vec<u8>, BrokerError> {
+fn encode_request(request: &(impl Serialize + ?Sized)) -> Result<Vec<u8>, BrokerError> {
     let mut frame = RequestFrame(Vec::with_capacity(256));
     serde_json::to_writer(&mut frame, request)
         .map_err(|error| BrokerError::new("invalid", error.to_string()))?;
@@ -963,6 +994,36 @@ mod tests {
         let result = client.call(&request).unwrap();
         assert_eq!(result["payload"], request["payload"]);
         assert_eq!(server.join().unwrap(), request);
+    }
+
+    #[test]
+    fn ticket_serialization_preserves_nested_fields_and_rejects_reserved_keys() {
+        let (_supervisor, _check, ticket) = start_ticket();
+        let fields =
+            json!({"payload": "x".repeat(3 << 20), "nested": [true, null, {"path": "a\\b\nc"}]});
+        let encoded = encode_ticket(&ticket, Some(&fields)).unwrap();
+        let decoded: Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded["payload"], fields["payload"]);
+        assert_eq!(decoded["nested"], fields["nested"]);
+        assert_eq!(decoded["operation"], "worker.start");
+        assert!(decoded["idempotency_key"].is_string());
+        for key in ["operation", "idempotency_key", "worker_id"] {
+            let mut fields = json!({});
+            fields[key] = json!("foreign");
+            assert_eq!(
+                encode_ticket(&ticket, Some(&fields)).unwrap_err().code(),
+                "invalid"
+            );
+        }
+        assert_eq!(
+            encode_ticket(
+                &ticket,
+                Some(&json!({"payload": "x".repeat(MAX_LINE_BYTES)}))
+            )
+            .unwrap_err()
+            .code(),
+            "invalid"
+        );
     }
 
     #[test]
