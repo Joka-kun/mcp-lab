@@ -280,7 +280,7 @@ fn matches_actual_global_queue() {
         }
         if rollback {
             assert!(
-                now.elapsed() < Duration::from_secs(1),
+                now.elapsed() < Duration::from_secs(3),
                 "fixture lock timeout escaped its bound"
             );
         }

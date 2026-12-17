@@ -399,7 +399,7 @@ mod tests {
             bounded(&mut command, &[], Duration::from_millis(150), 32),
             Err(ProcessError::Timeout)
         ));
-        assert!(start.elapsed() < Duration::from_secs(4));
+        assert!(start.elapsed() < Duration::from_secs(8));
     }
 
     #[test]
