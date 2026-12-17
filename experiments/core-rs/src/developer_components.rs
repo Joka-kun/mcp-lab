@@ -11,6 +11,7 @@ use std::{
 
 use rusqlite::{Connection, OpenFlags};
 use rustix::fs::{FileType, Mode, OFlags, fstat, lstat, open};
+use serde::Serialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -24,6 +25,38 @@ use crate::{
 const INTEGRITY_VERIFIED: &str = "verified";
 const INTEGRITY_MISMATCH: &str = "mismatch";
 const INTEGRITY_UNAVAILABLE: &str = "unavailable";
+
+#[derive(Serialize)]
+struct DeveloperComponent {
+    id: String,
+    name: String,
+    version: String,
+    integration: String,
+    status: String,
+    qualification: String,
+    installed: bool,
+    integrity_verified: bool,
+    integrity: &'static str,
+    binary: Option<String>,
+    installation_model: &'static str,
+}
+
+fn component_payload(rows: Vec<DeveloperComponent>) -> Result<Payload, Failure> {
+    let text = rows
+        .iter()
+        .map(serde_json::to_string_pretty)
+        .collect::<Result<Vec<_>, _>>()?;
+    let structured = rows
+        .into_iter()
+        .map(serde_json::to_value)
+        .collect::<Result<Vec<_>, _>>()?;
+    let structured = Value::Object(
+        [("result".into(), Value::Array(structured))]
+            .into_iter()
+            .collect(),
+    );
+    Ok(Payload { text, structured })
+}
 
 fn sha256_pattern() -> &'static regex_lite::Regex {
     static PATTERN: LazyLock<regex_lite::Regex> =
@@ -343,33 +376,64 @@ fn verified_binary_sha256(path: &Path, size: u64) -> Result<String, Failure> {
 }
 
 fn verified_skill_blob_sha(path: &Path) -> Result<String, Failure> {
-    let info = fs::symlink_metadata(path)?;
-    if !info.is_file() {
-        return Err(format!("vendored skill is not a regular file: {}", path.display()).into());
+    let mut file = File::from(open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let before = fstat(&file)?;
+    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
+        return Err("vendored skill is not a regular file".into());
     }
-    let mut file = File::open(path)?;
     let mut data = Vec::new();
     file.read_to_end(&mut data)?;
+    if !same_file_version(&before, &fstat(&file)?) || !same_file_version(&before, &lstat(path)?) {
+        return Err("vendored skill changed during integrity verification".into());
+    }
     Ok(git_blob_sha(&data))
 }
 
-fn superpowers_integrity(component: &Value) -> &'static str {
+fn package_directory(root: Option<&Path>) -> Option<PathBuf> {
+    if let Some(root) = root
+        && let Ok(Some(package)) = existing_directory_chain(root, &["src", "mcp_lab"])
+    {
+        return Some(package);
+    }
+    let executable = env::current_exe().ok()?;
+    for ancestor in executable.ancestors().take(8) {
+        if let Ok(Some(package)) = existing_directory_chain(ancestor, &["src", "mcp_lab"]) {
+            return Some(package);
+        }
+        if existing_directory_chain(ancestor, &["_vendor", "superpowers", "skills"])
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    None
+}
+
+fn superpowers_integrity(component: &Value, package_dir: Option<&Path>) -> &'static str {
     let skills = component.get("skills").and_then(Value::as_array);
     let Some(skills) = skills.filter(|skills| !skills.is_empty()) else {
         return INTEGRITY_UNAVAILABLE;
     };
-    // Match Python's package-relative resolution and fail closed on missing skills.
-    let package_dir = env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("."));
+    let Some(package_dir) = package_dir else {
+        return INTEGRITY_UNAVAILABLE;
+    };
     for skill in skills {
-        let path = package_dir.join(skill["path"].as_str().unwrap_or_default());
-        if !path.is_file() {
+        let Some(relative) = skill["path"].as_str() else {
             return INTEGRITY_UNAVAILABLE;
-        }
-        if verified_skill_blob_sha(&path).ok().as_deref() != skill["blob_sha"].as_str() {
-            return INTEGRITY_MISMATCH;
+        };
+        let Some(expected) = skill["blob_sha"].as_str() else {
+            return INTEGRITY_UNAVAILABLE;
+        };
+        match verified_skill_blob_sha(&package_dir.join(relative)) {
+            Ok(actual) if actual == expected => {}
+            Ok(_) => return INTEGRITY_MISMATCH,
+            Err(_) => return INTEGRITY_UNAVAILABLE,
         }
     }
     INTEGRITY_VERIFIED
@@ -501,8 +565,9 @@ fn inventory(
     root_input: &Path,
     state: Option<&Path>,
     bundled: Option<PathBuf>,
-) -> Vec<Value> {
+) -> Vec<DeveloperComponent> {
     let root = project_root(root_input).ok();
+    let package_dir = package_directory(root.as_deref());
     let activations = root
         .as_deref()
         .zip(state)
@@ -531,7 +596,7 @@ fn inventory(
         let mut binary = None;
         let mut integrity = INTEGRITY_UNAVAILABLE;
         if id == "superpowers" {
-            integrity = superpowers_integrity(component);
+            integrity = superpowers_integrity(component, package_dir.as_deref());
         } else if executables(id) {
             let active = activations
                 .as_ref()
@@ -550,20 +615,29 @@ fn inventory(
                 }
             }
         }
-        rows.push(json!({
-            "id": id,
-            "name": component["name"],
-            "version": version,
-            "candidate_version": component["version"],
-            "integration": component["integration"],
-            "status": component["status"],
-            "qualification": component["verification"]["status"],
-            "installed": binary.is_some(),
-            "installation_model": if id == "superpowers" { "agent-side" } else { "project-local" },
-            "binary": binary.as_ref().map(|path| path.to_string_lossy()),
-            "integrity": integrity,
-            "integrity_verified": integrity == INTEGRITY_VERIFIED,
-        }));
+        rows.push(DeveloperComponent {
+            id: id.to_string(),
+            name: component["name"].as_str().unwrap_or_default().to_string(),
+            version: version.to_string(),
+            integration: component["integration"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            status: component["status"].as_str().unwrap_or_default().to_string(),
+            qualification: component["verification"]["status"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            installed: binary.is_some(),
+            integrity_verified: integrity == INTEGRITY_VERIFIED,
+            integrity,
+            binary: binary.map(|path| path.to_string_lossy().into_owned()),
+            installation_model: if id == "superpowers" {
+                "agent-side"
+            } else {
+                "project-local"
+            },
+        });
     }
     rows
 }
@@ -827,7 +901,7 @@ fn validate_artifact_map(component_id: &str, artifacts: Option<&Value>) -> Resul
 /// Python `developer_components`: inventory plus real per-component integrity.
 pub(super) fn developer_components(_fixture: &Fixture<'_>) -> Result<Payload, Failure> {
     let manifest = load_manifest()?;
-    Payload::rows(inventory(
+    component_payload(inventory(
         &manifest,
         &current_project_root(),
         default_state_dir().ok().as_deref(),
@@ -887,10 +961,109 @@ mod tests {
     }
 
     fn beads(root: &Path, manifest: &Value) -> Value {
-        inventory(manifest, root, Some(root), Some(root.join("bundle")))
-            .into_iter()
-            .find(|row| row["id"] == "beads")
+        serde_json::to_value(
+            inventory(manifest, root, Some(root), Some(root.join("bundle")))
+                .into_iter()
+                .find(|row| row.id == "beads")
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn superpowers_manifest(expected_blob: &str) -> Value {
+        let mut manifest: Value =
+            serde_json::from_str(include_str!("../../../versions/components.lock.json")).unwrap();
+        let component = manifest["components"]
+            .as_array_mut()
             .unwrap()
+            .iter_mut()
+            .find(|component| component["id"] == "superpowers")
+            .unwrap();
+        component["skills"] = json!([{
+            "id": "fixture",
+            "path": "_vendor/superpowers/skills/fixture/SKILL.md",
+            "blob_sha": expected_blob,
+        }]);
+        manifest
+    }
+
+    fn superpowers_row(root: &Path, manifest: &Value) -> DeveloperComponent {
+        inventory(manifest, root, None, None)
+            .into_iter()
+            .find(|row| row.id == "superpowers")
+            .unwrap()
+    }
+
+    #[test]
+    fn superpowers_integrity_uses_package_relative_skills_and_python_wire_shape() {
+        let Tree(ref root) = tree();
+        let skill = root.join("src/mcp_lab/_vendor/superpowers/skills/fixture/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        let content = b"# Fixture skill\n";
+        fs::write(&skill, content).unwrap();
+
+        let row = superpowers_row(root, &superpowers_manifest(&git_blob_sha(content)));
+        assert_eq!(row.integrity, INTEGRITY_VERIFIED);
+        assert!(row.integrity_verified);
+
+        let payload = component_payload(vec![row]).unwrap();
+        let text = &payload.text[0];
+        let fields = [
+            "\"id\"",
+            "\"name\"",
+            "\"version\"",
+            "\"integration\"",
+            "\"status\"",
+            "\"qualification\"",
+            "\"installed\"",
+            "\"integrity_verified\"",
+            "\"integrity\"",
+            "\"binary\"",
+            "\"installation_model\"",
+        ];
+        let positions: Vec<_> = fields
+            .iter()
+            .map(|field| text.find(field).unwrap())
+            .collect();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(!text.contains("candidate_version"));
+        assert!(
+            payload.structured["result"][0]
+                .get("candidate_version")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn superpowers_integrity_rejects_symlinked_skills() {
+        let Tree(ref root) = tree();
+        let skill = root.join("src/mcp_lab/_vendor/superpowers/skills/fixture/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        let outside = root.join("outside.md");
+        fs::write(&outside, b"# Fixture skill\n").unwrap();
+        std::os::unix::fs::symlink(&outside, &skill).unwrap();
+
+        let row = superpowers_row(
+            root,
+            &superpowers_manifest(&git_blob_sha(b"# Fixture skill\n")),
+        );
+        assert_eq!(row.integrity, INTEGRITY_UNAVAILABLE);
+        assert!(!row.integrity_verified);
+    }
+
+    #[test]
+    fn superpowers_integrity_reports_pinned_blob_mismatch() {
+        let Tree(ref root) = tree();
+        let skill = root.join("src/mcp_lab/_vendor/superpowers/skills/fixture/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        fs::write(&skill, b"# Changed skill\n").unwrap();
+
+        let row = superpowers_row(
+            root,
+            &superpowers_manifest(&git_blob_sha(b"# Original skill\n")),
+        );
+        assert_eq!(row.integrity, INTEGRITY_MISMATCH);
+        assert!(!row.integrity_verified);
     }
 
     #[test]

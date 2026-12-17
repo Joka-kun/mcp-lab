@@ -94,6 +94,14 @@ PREVIEW_CASES = {
 
 
 @contextmanager
+def component_fixture():
+    with fixture() as env:
+        env["MCP_LAB_ROOT"] = str(ROOT)
+        env["MCP_LAB_COMPONENTS_MANIFEST"] = str(ROOT / "versions" / "components.lock.json")
+        yield env
+
+
+@contextmanager
 def preview_fixture():
     with tempfile.TemporaryDirectory(prefix="core-spike-preview-", dir="/tmp") as tmp:
         base = Path(tmp).resolve()
@@ -316,6 +324,24 @@ class Contract(unittest.TestCase):
             self.assertIsNone(by_mode["github"][field])
         self.assertEqual(by_mode["hybrid"]["repository"], "example/linked")
         self.assertEqual(by_mode["hybrid"]["remote"], "upstream")
+
+    def test_developer_components_exact_results(self):
+        with component_fixture() as env:
+            before = inventory(env)
+            with server("core", env) as (session, _):
+                expected = successful_read(session, "developer_components")
+            superpowers = next(
+                row for row in expected["structuredContent"]["result"]
+                if row["id"] == "superpowers"
+            )
+            self.assertEqual(superpowers["integrity"], "verified")
+            self.assertTrue(superpowers["integrity_verified"])
+            self.assertNotIn("candidate_version", superpowers)
+            for kind in ("python", "rust"):
+                with server(kind, env) as (session, _):
+                    for _ in range(3):
+                        self.assertEqual(successful_read(session, "developer_components"), expected)
+            self.assertEqual(inventory(env), before)
 
     def test_deny_other_calls(self):
         with fixture() as env:
