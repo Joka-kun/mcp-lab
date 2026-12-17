@@ -5,12 +5,12 @@ use std::{
     env,
     fs::{self, File},
     io::Read,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::LazyLock,
 };
 
 use rusqlite::{Connection, OpenFlags};
-use rustix::fs::{FileType, Mode, OFlags, fstat, lstat, open};
+use rustix::fs::{FileType, Mode, OFlags, fstat, lstat, open, openat};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
@@ -25,6 +25,10 @@ use crate::{
 const INTEGRITY_VERIFIED: &str = "verified";
 const INTEGRITY_MISMATCH: &str = "mismatch";
 const INTEGRITY_UNAVAILABLE: &str = "unavailable";
+
+// Pinned Superpowers v7.0.2 has 15 SKILL.md files; the largest is 19,740 bytes.
+// Keep a small upgrade margin and reject unexpectedly large files before allocation.
+const MAX_SKILL_BYTES: u64 = 32 * 1024;
 
 #[derive(Serialize)]
 struct DeveloperComponent {
@@ -375,19 +379,60 @@ fn verified_binary_sha256(path: &Path, size: u64) -> Result<String, Failure> {
     Ok(lower_hex(&digest.finalize()))
 }
 
-fn verified_skill_blob_sha(path: &Path) -> Result<String, Failure> {
-    let mut file = File::from(open(
-        path,
+fn verified_skill_blob_sha(package_dir: &Path, relative: &str) -> Result<String, Failure> {
+    let relative_path = Path::new(relative);
+    if relative.is_empty() || relative_path.is_absolute() || relative.contains('\0') {
+        return Err("vendored skill path is not package-relative".into());
+    }
+    let components = relative_path.components().collect::<Vec<_>>();
+    if components.is_empty()
+        || components
+            .iter()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err("vendored skill path contains an unsafe component".into());
+    }
+
+    // Pin the package root, then walk each parent by descriptor. O_NOFOLLOW
+    // on the final file alone is insufficient because it does not protect
+    // intermediate directories such as _vendor/superpowers/skills.
+    let mut directory = open(
+        package_dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    for component in &components[..components.len() - 1] {
+        directory = openat(
+            &directory,
+            component.as_os_str(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+    }
+    let name = match components.last().unwrap() {
+        Component::Normal(name) => name,
+        _ => unreachable!(),
+    };
+    let mut file = File::from(openat(
+        &directory,
+        name,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )?);
     let before = fstat(&file)?;
-    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
-        return Err("vendored skill is not a regular file".into());
+    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile
+        || before.st_nlink != 1
+        || before.st_size < 0
+        || before.st_size as u64 > MAX_SKILL_BYTES
+    {
+        return Err("vendored skill is not a bounded regular file".into());
     }
-    let mut data = Vec::new();
-    file.read_to_end(&mut data)?;
-    if !same_file_version(&before, &fstat(&file)?) || !same_file_version(&before, &lstat(path)?) {
+    let mut data = Vec::with_capacity(before.st_size as usize);
+    file.take(MAX_SKILL_BYTES + 1).read_to_end(&mut data)?;
+    if data.len() as u64 != before.st_size as u64 || data.len() as u64 > MAX_SKILL_BYTES {
+        return Err("vendored skill exceeds its size limit or changed while reading".into());
+    }
+    if !same_file_version(&before, &fstat(&file)?) {
         return Err("vendored skill changed during integrity verification".into());
     }
     Ok(git_blob_sha(&data))
@@ -430,7 +475,7 @@ fn superpowers_integrity(component: &Value, package_dir: Option<&Path>) -> &'sta
         let Some(expected) = skill["blob_sha"].as_str() else {
             return INTEGRITY_UNAVAILABLE;
         };
-        match verified_skill_blob_sha(&package_dir.join(relative)) {
+        match verified_skill_blob_sha(package_dir, relative) {
             Ok(actual) if actual == expected => {}
             Ok(_) => return INTEGRITY_MISMATCH,
             Err(_) => return INTEGRITY_UNAVAILABLE,
@@ -1047,6 +1092,34 @@ mod tests {
             root,
             &superpowers_manifest(&git_blob_sha(b"# Fixture skill\n")),
         );
+        assert_eq!(row.integrity, INTEGRITY_UNAVAILABLE);
+        assert!(!row.integrity_verified);
+    }
+
+    #[test]
+    fn superpowers_integrity_rejects_symlinked_parent_directories() {
+        let Tree(ref root) = tree();
+        let package = root.join("src/mcp_lab");
+        let superpowers = package.join("_vendor/superpowers");
+        let real_skill = superpowers.join("skills-real/fixture/SKILL.md");
+        fs::create_dir_all(real_skill.parent().unwrap()).unwrap();
+        let content = b"# Fixture skill\n";
+        fs::write(&real_skill, content).unwrap();
+        std::os::unix::fs::symlink("skills-real", superpowers.join("skills")).unwrap();
+
+        let row = superpowers_row(root, &superpowers_manifest(&git_blob_sha(content)));
+        assert_eq!(row.integrity, INTEGRITY_UNAVAILABLE);
+        assert!(!row.integrity_verified);
+    }
+
+    #[test]
+    fn superpowers_integrity_rejects_oversized_skill_before_hashing() {
+        let Tree(ref root) = tree();
+        let skill = root.join("src/mcp_lab/_vendor/superpowers/skills/fixture/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        fs::write(&skill, vec![b'x'; MAX_SKILL_BYTES as usize + 1]).unwrap();
+
+        let row = superpowers_row(root, &superpowers_manifest(&git_blob_sha(b"unused")));
         assert_eq!(row.integrity, INTEGRITY_UNAVAILABLE);
         assert!(!row.integrity_verified);
     }
