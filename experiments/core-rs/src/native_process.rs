@@ -179,6 +179,30 @@ fn poll_timeout(left: Duration, event_driven: bool) -> Timespec {
     }
 }
 
+// Preserve geometric growth for ordinary reads, but don't reserve more than
+// the shared capture budget. Reclaim spare capacity from the other stream
+// only when its reservation would prevent this stream from growing.
+fn append_capture(output: &mut [Vec<u8>; 2], lane: usize, bytes: &[u8], limit: usize) {
+    let [stdout, stderr] = output;
+    let (current, other) = if lane == 0 {
+        (stdout, stderr)
+    } else {
+        (stderr, stdout)
+    };
+    let required = current.len() + bytes.len();
+    if required > current.capacity() {
+        if required > limit.saturating_sub(other.capacity()) {
+            other.shrink_to_fit();
+        }
+        let target = required
+            .max(current.capacity().saturating_mul(2))
+            .min(limit.saturating_sub(other.capacity()))
+            .max(required);
+        current.reserve_exact(target - current.len());
+    }
+    current.extend_from_slice(bytes);
+}
+
 pub(super) fn bounded_bytes(
     command: &mut Command,
     pass: &[BorrowedFd<'_>],
@@ -275,7 +299,7 @@ pub(super) fn bounded_bytes(
                 Ok(n) if n > remaining => return Err(ProcessError::OutputLimit),
                 Ok(n) => {
                     remaining -= n;
-                    output[lane].extend_from_slice(&buffer[..n]);
+                    append_capture(&mut output, lane, &buffer[..n], max_bytes);
                 }
                 Err(Errno::AGAIN | Errno::INTR) => (),
                 Err(_) => return Err(ProcessError::Io),
@@ -319,6 +343,40 @@ mod tests {
         ] {
             let expected = String::from_utf8_lossy(&bytes).into_owned();
             assert_eq!(crate::decode_lossy_owned(bytes), expected);
+        }
+    }
+
+    #[test]
+    fn capture_reclaims_only_spare_capacity_and_keeps_both_streams() {
+        let mut output = [Vec::new(), Vec::new()];
+        append_capture(&mut output, 0, &[1; 16], 100);
+        append_capture(&mut output, 0, &[2; 17], 100);
+        append_capture(&mut output, 0, &[3; 1], 100);
+        assert!(output[0].capacity() > output[0].len());
+        append_capture(&mut output, 1, &[4; 66], 100);
+        assert_eq!(output[0].len(), 34);
+        assert_eq!(output[0][..16], [1; 16]);
+        assert_eq!(output[0][16..33], [2; 17]);
+        assert_eq!(output[0][33], 3);
+        assert_eq!(output[1], vec![4; 66]);
+        assert!(output[0].capacity() + output[1].capacity() <= 100);
+    }
+
+    #[test]
+    fn irregular_capture_keeps_allocation_within_shared_budget() {
+        let cap = 100_003;
+        for (stdout, stderr) in [(100_003, 0), (0, 100_003), (63_000, 37_003)] {
+            let script = format!("import os; os.write(1,b'a'*{stdout}); os.write(2,b'b'*{stderr})");
+            let output =
+                bounded_bytes(&mut python(&script), &[], Duration::from_secs(3), cap).unwrap();
+            assert_eq!(output.stdout, vec![b'a'; stdout]);
+            assert_eq!(output.stderr, vec![b'b'; stderr]);
+            assert!(
+                output.stdout.capacity() + output.stderr.capacity() <= cap,
+                "allocated {} + {} for a {cap}-byte capture",
+                output.stdout.capacity(),
+                output.stderr.capacity()
+            );
         }
     }
 
