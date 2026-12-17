@@ -2099,10 +2099,30 @@ mod access_policy_tests {
 
     #[test]
     fn fixture_writes_require_writable_full_access() {
-        assert!(!permission_allowed("workspace_rename", Profile::Full, false, None));
-        assert!(permission_allowed("workspace_rename", Profile::Full, true, None));
-        assert!(!permission_allowed("project_attach", Profile::ProjectManagement, false, None));
-        assert!(permission_allowed("project_attach", Profile::ProjectManagement, true, None));
+        assert!(!permission_allowed(
+            "workspace_rename",
+            Profile::Full,
+            false,
+            None
+        ));
+        assert!(permission_allowed(
+            "workspace_rename",
+            Profile::Full,
+            true,
+            None
+        ));
+        assert!(!permission_allowed(
+            "project_attach",
+            Profile::ProjectManagement,
+            false,
+            None
+        ));
+        assert!(permission_allowed(
+            "project_attach",
+            Profile::ProjectManagement,
+            true,
+            None
+        ));
     }
 
     #[test]
@@ -2112,19 +2132,59 @@ mod access_policy_tests {
         let create = serde_json::json!({"action": "create"});
         let restore = serde_json::json!({"action": "restore"});
         for profile in [Profile::ReadOnly, Profile::ProjectManagement] {
-            assert!(permission_allowed("lab_backup", profile, true, list.as_object()));
-            assert!(permission_allowed("lab_backup", profile, true, verify.as_object()));
-            assert!(!permission_allowed("lab_backup", profile, true, create.as_object()));
-            assert!(!permission_allowed("lab_backup", profile, true, restore.as_object()));
+            assert!(permission_allowed(
+                "lab_backup",
+                profile,
+                true,
+                list.as_object()
+            ));
+            assert!(permission_allowed(
+                "lab_backup",
+                profile,
+                true,
+                verify.as_object()
+            ));
+            assert!(!permission_allowed(
+                "lab_backup",
+                profile,
+                true,
+                create.as_object()
+            ));
+            assert!(!permission_allowed(
+                "lab_backup",
+                profile,
+                true,
+                restore.as_object()
+            ));
         }
-        assert!(permission_allowed("lab_backup", Profile::Full, true, create.as_object()));
-        assert!(permission_allowed("lab_backup", Profile::Full, true, restore.as_object()));
+        assert!(permission_allowed(
+            "lab_backup",
+            Profile::Full,
+            true,
+            create.as_object()
+        ));
+        assert!(permission_allowed(
+            "lab_backup",
+            Profile::Full,
+            true,
+            restore.as_object()
+        ));
     }
 
     #[test]
     fn unknown_tools_fail_closed_for_restricted_profiles() {
-        assert!(!permission_allowed("future_tool", Profile::ReadOnly, true, None));
-        assert!(!permission_allowed("future_tool", Profile::ProjectManagement, true, None));
+        assert!(!permission_allowed(
+            "future_tool",
+            Profile::ReadOnly,
+            true,
+            None
+        ));
+        assert!(!permission_allowed(
+            "future_tool",
+            Profile::ProjectManagement,
+            true,
+            None
+        ));
         assert!(permission_allowed("future_tool", Profile::Full, true, None));
     }
 }
