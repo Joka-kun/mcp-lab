@@ -18,6 +18,7 @@ use serde::{
 };
 use serde_json::{Map, Value};
 use std::io::{self, Read, Write};
+use std::net::Shutdown;
 use std::num::NonZeroI32;
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
@@ -115,11 +116,18 @@ impl BrokerClient {
         let started = Instant::now();
         let mut stream = connect_broker(&self.socket_path, started, self.timeout)?;
         write_frame(&mut stream, &encoded, started, self.timeout)?;
+        // This client sends one request per connection. Signal EOF so a
+        // persistent Broker closes after the reply, allowing us to reject
+        // trailing frames regardless of socket read boundaries.
+        stream
+            .shutdown(Shutdown::Write)
+            .map_err(|error| BrokerError::io("request shutdown", error))?;
         // Do not retain up to one wire budget of request bytes while waiting
         // for the reply. The original request remains owned by the caller.
         drop(encoded);
         let mut object = {
             let frame = read_frame(&mut stream, started, self.timeout)?;
+            require_response_eof(&mut stream, started, self.timeout)?;
             serde_json::from_slice::<UniqueObject<true, RECEIPT_ONLY>>(&frame)
                 .map_err(|_| BrokerError::protocol("broker sent invalid or ambiguous JSON"))?
                 .0
@@ -592,6 +600,32 @@ fn read_frame(
         }
         if !append_frame_payload(&mut frame, &chunk[..read]) {
             return Err(BrokerError::protocol("broker response too large"));
+        }
+    }
+}
+
+fn require_response_eof(
+    stream: &mut UnixStream,
+    started: Instant,
+    timeout: Duration,
+) -> Result<(), BrokerError> {
+    let mut extra = [0; 1];
+    loop {
+        stream
+            .set_read_timeout(Some(remaining_timeout(started, timeout)?))
+            .map_err(|error| BrokerError::io("read deadline setup", error))?;
+        match stream.read(&mut extra) {
+            Ok(0) => {
+                remaining_timeout(started, timeout)?;
+                return Ok(());
+            }
+            Ok(_) => {
+                return Err(BrokerError::protocol(
+                    "broker sent more than one response frame",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(BrokerError::io("response read", error)),
         }
     }
 }
@@ -1077,6 +1111,64 @@ mod tests {
             assert_eq!(supervisor.in_flight(), 1);
             assert_eq!(supervisor.exit_outcome(), None);
         }
+    }
+
+    #[test]
+    fn response_eof_rejects_trailing_data_after_a_complete_frame() {
+        let (mut client, mut peer) = UnixStream::pair().unwrap();
+        peer.write_all(b"{}\n").unwrap();
+        let started = Instant::now();
+        let timeout = Duration::from_secs(2);
+        assert_eq!(read_frame(&mut client, started, timeout).unwrap(), b"{}");
+        peer.write_all(b"{}\n").unwrap();
+        assert_eq!(
+            require_response_eof(&mut client, started, timeout)
+                .unwrap_err()
+                .code(),
+            "protocol"
+        );
+    }
+
+    #[test]
+    fn one_shot_client_signals_eof_and_accepts_exactly_one_response() {
+        let directory = SocketDir::new();
+        let listener = UnixListener::bind(directory.socket()).unwrap();
+        std::fs::set_permissions(
+            directory.socket(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )
+        .unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = String::new();
+            stream.read_to_string(&mut request).unwrap();
+            assert_eq!(request, "{\"operation\":\"health\"}\n");
+            stream.write_all(b"{\"ok\":true,\"result\":{}}\n").unwrap();
+        });
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            client.call(&json!({"operation":"health"})).unwrap(),
+            json!({})
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn response_eof_cannot_extend_the_original_deadline() {
+        let (mut client, mut peer) = UnixStream::pair().unwrap();
+        peer.write_all(b"{}\n").unwrap();
+        let started = Instant::now();
+        let timeout = Duration::from_millis(100);
+        assert_eq!(read_frame(&mut client, started, timeout).unwrap(), b"{}");
+        assert_eq!(
+            require_response_eof(&mut client, started, timeout)
+                .unwrap_err()
+                .code(),
+            "timeout"
+        );
     }
 
     #[test]
