@@ -2,6 +2,8 @@
 
 ## Стратегическая цель · Rust-only runtime
 
+**Холодный запуск в CI:** job подготавливает закреплённый Rust 1.99.1 и зависимости из Cargo.lock до существующей сборки launcher с `--frozen`; кеш запуска изолирован. На 222094f воспроизвёлся отказ с пустым Cargo-кешем, после подготовки фактический `./mcp-lab --version` прошёл. На этой базе форматирование проходит, строгий Clippy ещё падает; его и остальные проверки не отключали.
+
 **Rust-only cutover завершён · `d89bd03a`:** полный переезд на Rust подтверждён: Docker-образ собирается и запускается (`--version`, все 3 компонента забандлены), deploy-сервисы и minipc-профили на Rust, stdio-транспорт отвечает корректным MCP-JSON-RPC, HTTP/tunnel-транспорты присутствуют (`--fixture-http-read-only`/`--fixture-tunnel-read-only`), этап 7 (backup/restore/migrate/rollback + fault injection) — 17 тестов PASS, Rust-only benchmark status median 0.77 мс. Python удалён только после полной замены. Production-переход не подтверждён.
 **После удаления Python · независимая проверка:** на 462485b релиз требует удалённый pyproject.toml, а Compose healthcheck проверяет только наличие сокета Broker. Чистый запуск с пустым Cargo-кешем не квалифицирован. Восстановлен ограниченный `--experimental-rust` (help/version/workspace list); проверка офлайн-комплекта добавлена в отдельную полосу CI, локальный тест прошёл с пустым кешем. Production-переход не подтверждён.
 

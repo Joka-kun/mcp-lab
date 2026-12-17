@@ -14,13 +14,20 @@ jobs:
     name: MCP Core and upstream contracts (Rust)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.99.1"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/experiments/core-rs/target
+      MCP_LAB_BIN: ${{ runner.temp }}/mcp-lab-ci-bin
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install qualified Rust toolchain
-        run: rustup toolchain install 1.99.1 --profile minimal
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      # The checkout launcher intentionally builds with --frozen (no network).
+      - name: Fetch locked Rust Core dependencies
+        run: cargo fetch --locked --manifest-path experiments/core-rs/Cargo.toml
       - name: Verify installed MCP Lab CLI
         run: ./mcp-lab --version
       # Single source of check procedures: the same script Local mode runs.
