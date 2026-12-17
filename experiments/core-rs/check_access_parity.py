@@ -234,6 +234,20 @@ class AccessParity(unittest.TestCase):
                     {"plan_id": "0" * expected, "run_id": "0" * 32},
                 )
 
+    def test_plan_probes_use_real_mcp_descriptors(self):
+        # The synthetic test above covers the generator. Check the actual
+        # wire schemas too, so catalog changes cannot silently invalidate it.
+        for tool, length in (("lab_update_apply", 64), ("lab_update_rollback", 64),
+                             ("project_git_merge_apply", 32)):
+            with self.subTest(tool=tool):
+                schema = json.loads((HERE / f"{tool}.json").read_text(encoding="utf-8"))["inputSchema"]
+                self.assertIn("plan_id", schema["required"])
+                self.assertEqual(schema["properties"]["plan_id"]["type"], "string")
+                value = minimal_arguments(schema, ROOT)["plan_id"]
+                self.assertEqual(value, "0" * length)
+                if pattern := schema["properties"]["plan_id"].get("pattern"):
+                    self.assertRegex(value, pattern)
+
     def test_guard_drift(self):
         source = SERVER.read_text(encoding="utf-8")
         changed = source.replace("project_management and not attachment", "project_management")
