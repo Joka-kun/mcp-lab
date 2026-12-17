@@ -184,7 +184,11 @@ impl Observer {
     pub(super) fn supports(name: &str) -> bool {
         matches!(
             name,
-            "lab_status" | "workspace_list" | "project_list" | "dev_test_profiles"
+            "lab_status"
+                | "workspace_list"
+                | "project_list"
+                | "dev_test_profiles"
+                | "infrastructure_targets"
         )
     }
 

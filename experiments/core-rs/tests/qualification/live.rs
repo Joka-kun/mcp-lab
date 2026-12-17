@@ -146,6 +146,7 @@ fn inventory_and_health() {
         names,
         [
             "dev_test_profiles",
+            "infrastructure_targets",
             "lab_status",
             "project_list",
             "workspace_list"
@@ -412,6 +413,7 @@ fn scoped_inventory_and_receipts() {
         names,
         [
             "dev_test_profiles",
+            "infrastructure_targets",
             "lab_status",
             "openspec_read_artifact",
             "project_list",
@@ -859,6 +861,7 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
         [
             "dev_test_profiles",
             "host_targets",
+            "infrastructure_targets",
             "lab_status",
             "project_list",
             "workspace_list"
@@ -1009,4 +1012,87 @@ fn live_full_host_targets_without_gateway_uses_static_socket() {
         json!({"ok":true,"host":"isolated","user":"test","home":"/home/test","os":"Linux"})
     );
     assert_eq!(fs::read(&lab.db).unwrap(), before);
+}
+
+#[test]
+fn live_infrastructure_targets_reads_registry_without_credentials() {
+    let lab = Lab::new();
+    let db = Connection::open(&lab.db).unwrap();
+    let schema = include_str!("../../src/registry.sql");
+    let table = schema
+        .split_once("CREATE TABLE infrastructure_targets (")
+        .unwrap()
+        .1;
+    let definition = table.split_once(");").unwrap().0;
+    db.execute_batch(&format!(
+        "CREATE TABLE infrastructure_targets ({definition});"
+    ))
+    .unwrap();
+    for (id, name, key, enabled) in [("t1", "Zulu", "zulu", 1), ("t2", "Alpha", "alpha", 0)] {
+        db.execute(
+            "INSERT INTO infrastructure_targets (id,name,name_key,provider,endpoint,credential_ref,enabled,capabilities_json,allowed_operations_json,created_at,updated_at) VALUES (?1,?2,?3,'docker','local','private-credential',?4,'[\"inspect\"]','[\"docker.inspect\"]','created','updated')",
+            rusqlite::params![id,name,key,enabled],
+        ).unwrap();
+    }
+    drop(db);
+    let before = fs::read(&lab.db).unwrap();
+    let mut s = lab.observe();
+    let expected = json!({"id":"t1","name":"Zulu","provider":"docker","endpoint":"local","host_key_sha256":null,"privilege_level":"unknown","enabled":true,"capabilities":["inspect"],"allowed_operations":["docker.inspect"],"rootful_accepted":false,"created_at":"created","updated_at":"updated"});
+    for args in [
+        json!({}),
+        json!({"include_disabled":null}),
+        json!({"include_disabled":false}),
+    ] {
+        let reply = s.call("infrastructure_targets", args);
+        assert_eq!(
+            reply["result"]["structuredContent"]["result"],
+            json!([expected.clone()]),
+            "{reply}"
+        );
+        assert!(!reply.to_string().contains("private-credential"));
+        assert!(!reply.to_string().contains("credential_ref"));
+    }
+    let reply = s.call("infrastructure_targets", json!({"include_disabled":true}));
+    let mut disabled = expected.clone();
+    disabled["id"] = json!("t2");
+    disabled["name"] = json!("Alpha");
+    disabled["enabled"] = json!(false);
+    assert_eq!(
+        reply["result"]["structuredContent"]["result"],
+        json!([disabled, expected]),
+        "{reply}"
+    );
+    for args in [
+        json!({"include_disabled":1}),
+        json!({"path":"/tmp"}),
+        json!({"access_profile":"full"}),
+    ] {
+        let reply = s.call("infrastructure_targets", args);
+        assert!(
+            reply.get("error").is_some() || reply["result"]["isError"] == true,
+            "{reply}"
+        );
+    }
+    let lock = fs::File::open(&lab.lock).unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(
+        s.call("infrastructure_targets", json!({}))["result"]["isError"],
+        true
+    );
+    drop(lock);
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+    assert!(!lab.socket.exists());
+    let db = Connection::open(&lab.db).unwrap();
+    db.execute(
+        "UPDATE infrastructure_targets SET capabilities_json='invalid' WHERE id='t1'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let corrupt = fs::read(&lab.db).unwrap();
+    assert_eq!(
+        s.call("infrastructure_targets", json!({}))["result"]["isError"],
+        true
+    );
+    assert_eq!(fs::read(&lab.db).unwrap(), corrupt);
 }

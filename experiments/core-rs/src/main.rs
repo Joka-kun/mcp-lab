@@ -1479,6 +1479,22 @@ impl ServerHandler for Spike {
                     };
                 return Ok(result.into());
             }
+            if name == "infrastructure_targets" {
+                reject_undeclared(
+                    &args,
+                    &["include_disabled"],
+                    "unexpected infrastructure arguments",
+                )?;
+                let include_disabled = arg_bool(&args, "include_disabled", false)?;
+                let result = match blocking!(move || Payload::rows(
+                    obs.registry
+                        .read(|db, _| infrastructure::list_targets(db, include_disabled))?
+                )) {
+                    Some(Ok(payload)) => payload.into_result(),
+                    _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
+                };
+                return Ok(result.into());
+            }
             if name == "openspec_read_artifact" {
                 reject_undeclared(&args, openspec::ARGUMENTS, "unexpected artifact arguments")?;
                 let request = serde_json::from_value(serde_json::Value::Object(args))

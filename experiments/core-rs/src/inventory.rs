@@ -44,7 +44,7 @@ pub(super) struct WorkspaceInfo {
     created_at: String,
 }
 
-fn read_rows<T>(
+pub(super) fn read_rows<T>(
     db: &Connection,
     sql: &str,
     convert: impl Fn(&Row<'_>) -> Result<T, Failure>,

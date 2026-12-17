@@ -1967,22 +1967,19 @@ fn target_from_row(row: &Row<'_>) -> rusqlite::Result<TargetInfo> {
 
 const TARGET_SELECT: &str = "SELECT id, name, provider, endpoint, host_key_sha256, privilege_level, enabled, rootful_accepted, created_at, capabilities_json, allowed_operations_json, updated_at FROM infrastructure_targets";
 
-fn list_targets(db: &Connection, include_disabled: bool) -> Result<Vec<TargetInfo>, Failure> {
+pub(super) fn list_targets(
+    db: &Connection,
+    include_disabled: bool,
+) -> Result<Vec<TargetInfo>, Failure> {
     let sql = format!(
-        "{TARGET_SELECT}{} ORDER BY name_key",
+        "{TARGET_SELECT}{} ORDER BY name_key LIMIT ?1",
         if include_disabled {
             ""
         } else {
             " WHERE enabled = 1"
         }
     );
-    let mut query = db.prepare_cached(&sql)?;
-    let mut rows = query.query([])?;
-    let mut items = Vec::new();
-    while let Some(row) = rows.next()? {
-        items.push(target_from_row(row)?);
-    }
-    Ok(items)
+    crate::inventory::read_rows(db, &sql, |row| Ok(target_from_row(row)?))
 }
 
 fn get_target(db: &Connection, id: &str) -> Result<Option<TargetInfo>, Failure> {
