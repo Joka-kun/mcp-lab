@@ -1,15 +1,17 @@
 """The release command must refuse incomplete or schema-only STDIO candidates."""
 
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 from catalog_parity import (
-    HERE, PORTED_TOOLS, PROFILES, RELEASE_BLOCKED, expected_session_smoke, probe,
+    HERE, PORTED_TOOLS, PROFILES, RELEASE_BLOCKED, Session, expected_session_smoke, probe,
     verify_descriptor_files, workflow_implementation_blockers,
 )
 
@@ -44,6 +46,28 @@ elif MODE == "changed_read_only" and read_only:
 
 server.run(transport="stdio")
 """
+
+
+class StdioFrameTests(unittest.TestCase):
+    def test_ambiguous_frames_are_rejected(self):
+        for frame in (
+            b'{"jsonrpc":"1.0","jsonrpc":"2.0","id":1,"result":{}}',
+            b'{"jsonrpc":"2.0","id":1,"id":2,"result":{}}',
+            b'{"jsonrpc":"2.0","id":1,"result":{"isError":true,"isError":false}}',
+            b'{"jsonrpc":"2.0","id":1,"result":{"value":NaN}}',
+            b'{"jsonrpc":"2.0","id":1,"result":{"value":Infinity}}',
+            b'{"jsonrpc":"2.0","id":1,"result":{"value":-Infinity}}',
+        ):
+            with self.subTest(frame=frame):
+                session = Session(SimpleNamespace(stdout=io.BytesIO(frame + b"\n")))
+                with self.assertRaises(ValueError):
+                    session.read()
+
+    def test_valid_frame_is_unchanged(self):
+        expected = {"jsonrpc": "2.0", "id": 1, "result": {"value": [1, None, True, 2.5]}}
+        session = Session(SimpleNamespace(stdout=io.BytesIO(json.dumps(expected).encode() + b"\n")))
+        self.assertEqual(session.read(), expected)
+        self.assertIsNone(session.read())
 
 
 class ReleaseGate(unittest.TestCase):
