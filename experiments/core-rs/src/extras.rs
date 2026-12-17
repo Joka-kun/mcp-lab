@@ -41,8 +41,7 @@ use std::{
 
 use rusqlite::{OptionalExtension, params};
 use rustix::fs::{
-    FileType, Mode, OFlags, RenameFlags, fdatasync, fstat, mkdirat, openat, renameat,
-    renameat_with,
+    FileType, Mode, OFlags, RenameFlags, fdatasync, fstat, mkdirat, openat, renameat, renameat_with,
 };
 use rustix::io::Errno;
 use serde::Deserialize;
@@ -2085,24 +2084,19 @@ pub(super) fn project_move(
         &["rev-parse", "HEAD"],
     )?)?;
 
-    let mut guard = MoveRollback::new(
-        &source_parent,
-        source_leaf,
-        &target.parent,
-        &target.leaf,
-    );
+    let mut guard = MoveRollback::new(&source_parent, source_leaf, &target.parent, &target.leaf);
     let moved_root_commit = fixture.write(|tx| {
         // Never split a parent workspace from a nested registered workspace,
         // or move a repository into/through another registered workspace.
-        let mut statement =
-            tx.prepare_cached("SELECT root_path FROM workspaces WHERE id <> ?1")?;
+        let mut statement = tx.prepare_cached("SELECT root_path FROM workspaces WHERE id <> ?1")?;
         let mut rows = statement.query([repo.id.as_str()])?;
         while let Some(row) = rows.next()? {
             let other_root: String = row.get(0)?;
             let other = Path::new(&other_root);
             if other.starts_with(&repo.root) || repo.root.starts_with(other) {
-                return Err("cannot move a workspace that overlaps another registered workspace"
-                    .into());
+                return Err(
+                    "cannot move a workspace that overlaps another registered workspace".into(),
+                );
             }
             if other.starts_with(&target.path) || target.path.starts_with(other) {
                 return Err("move destination overlaps another registered workspace".into());
