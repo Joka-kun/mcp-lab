@@ -3248,6 +3248,7 @@ pub(super) fn workspace_migration_rollback(
         return Err("migration receipt workspace identity mismatch".into());
     }
     let db = fixture.database()?;
+    db.execute_batch("BEGIN")?;
     let root = db
         .query_row(
             "SELECT root_path FROM workspaces WHERE id = ?1",
@@ -3257,6 +3258,10 @@ pub(super) fn workspace_migration_rollback(
         .optional()?
         .map(PathBuf::from)
         .ok_or("a registered workspace ID is required")?;
+    if crate::inventory::workspace_unregister_preview_counts(&db, workspace_id)? != (0, 0, 0) {
+        return Err("workspace has active workflows".into());
+    }
+    drop(db);
     if recorded.get("path").and_then(|v| v.as_str()) != Some(root.display().to_string().as_str()) {
         return Err("the workspace path changed since the migration".into());
     }
@@ -3950,7 +3955,10 @@ mod tests {
             let db_path = root.join(crate::fixture::WRITABLE_DATABASE);
             let db = rusqlite::Connection::open(&db_path)?;
             db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
-            db.execute_batch("CREATE TABLE workspaces(id TEXT PRIMARY KEY, root_path TEXT)")?;
+            db.execute_batch(
+                "CREATE TABLE workspaces(id TEXT PRIMARY KEY, root_path TEXT);
+                              CREATE TABLE workflow_runs(status TEXT, payload TEXT)",
+            )?;
             db.execute(
                 "INSERT INTO workspaces VALUES (?1, ?2)",
                 rusqlite::params![workspace_id, workspace.to_str().unwrap()],
@@ -3989,6 +3997,62 @@ mod tests {
                     "schema": 1, "workspace_id": workspace_id, "created_at": "123Z", "path": workspace, "kinds": kinds,
                 }))?,
             )?;
+            // Match Python's active-work ceiling before touching either store.
+            for status in ["queued", "running", "awaiting_candidate"] {
+                let db = rusqlite::Connection::open(&db_path)?;
+                db.execute(
+                    "INSERT INTO workflow_runs VALUES (?1, ?2)",
+                    rusqlite::params![
+                        status,
+                        serde_json::json!({"workspace_id": workspace_id}).to_string()
+                    ],
+                )?;
+                drop(db);
+                let error = workspace_migration_rollback(&fixture, &workspace_id, true)
+                    .err()
+                    .expect("active workflow must prevent rollback");
+                assert!(
+                    error.to_string().contains("workspace has active workflows"),
+                    "{error}"
+                );
+                assert!(receipt.is_file());
+                assert_eq!(
+                    fs::read(state.join("beads").join(&workspace_id).join("data"))?,
+                    b"private"
+                );
+                assert_eq!(fs::read(workspace.join(".migrated/data"))?, b"original");
+                assert_eq!(
+                    fs::read(state.join("specs").join(&workspace_id).join("data"))?,
+                    b"private"
+                );
+                assert_eq!(
+                    fs::read(workspace.join("openspec.migrated-123Z/data"))?,
+                    b"original"
+                );
+                assert!(!workspace.join(".beads").exists());
+                assert!(!workspace.join("openspec").exists());
+                assert!(!fs::read_dir(&state)?.any(|entry| {
+                    entry
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("rollback-")
+                }));
+                let db = rusqlite::Connection::open(&db_path)?;
+                db.execute("DELETE FROM workflow_runs", [])?;
+            }
+            // Terminal work and active work in another workspace do not block.
+            let db = rusqlite::Connection::open(&db_path)?;
+            for (status, id) in [
+                ("verified", workspace_id.clone()),
+                ("running", Uuid::new_v4().to_string()),
+            ] {
+                db.execute(
+                    "INSERT INTO workflow_runs VALUES (?1, ?2)",
+                    rusqlite::params![status, serde_json::json!({"workspace_id": id}).to_string()],
+                )?;
+            }
+            drop(db);
             // A valid receipt reached through a link must not authorize moves.
             let original_receipt = fs::read(&receipt)?;
             // A duplicate authority field must fail before any store is moved.
