@@ -517,7 +517,12 @@ pub(super) fn documents_list(collection_id: &str, path: &str) -> Result<Payload,
 }
 
 fn read_document_data(mut file: std::fs::File, before: &Stat) -> Result<Vec<u8>, Failure> {
-    let mut data = Vec::with_capacity(before.st_size as usize);
+    let size = usize::try_from(before.st_size)
+        .ok()
+        .filter(|&size| size <= DOC_MAX_FILE as usize)
+        .ok_or_else(|| fail("document exceeds the 256 KiB read limit"))?;
+    // Reserve the one-byte overflow probe as well as the validated file size.
+    let mut data = Vec::with_capacity(size + 1);
     (&mut file)
         .take((DOC_MAX_FILE + 1) as u64)
         .read_to_end(&mut data)
@@ -564,10 +569,6 @@ pub(super) fn documents_read(collection_id: &str, path: &str) -> Result<Payload,
     {
         drop(fd);
         return Err(fail("only regular single-link documents can be read"));
-    }
-    if before.st_size > DOC_MAX_FILE {
-        drop(fd);
-        return Err(fail("document exceeds the 256 KiB read limit"));
     }
     let data = read_document_data(std::fs::File::from(fd), &before)?;
     if data.contains(&0) {
@@ -1745,19 +1746,12 @@ mod tests {
 
     #[test]
     fn document_read_rejects_changed_file_version() -> Result<(), Failure> {
-        let path =
-            std::env::temp_dir().join(format!("mcp-lab-doc-version-{}", uuid::Uuid::new_v4()));
+        let fixture = TestDirectory::new("mcp-lab-doc-version")?;
+        let path = fixture.0.join("document.txt");
         let mut writer = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)?;
-        struct Cleanup<'a>(&'a Path);
-        impl Drop for Cleanup<'_> {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_file(self.0);
-            }
-        }
-        let _cleanup = Cleanup(&path);
         writer.write_all(b"original")?;
         let file = std::fs::File::open(&path)?;
         let before = fstat(&file)?;
@@ -1775,6 +1769,39 @@ mod tests {
         assert_eq!(
             read_document_data(file, &before).unwrap_err().to_string(),
             "document changed while being read"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn document_read_rejects_invalid_size_before_allocating() -> Result<(), Failure> {
+        let fixture = TestDirectory::new("mcp-lab-doc-size")?;
+        let path = fixture.0.join("document.txt");
+        std::fs::write(&path, vec![b'x'; DOC_MAX_FILE as usize])?;
+        let file = std::fs::File::open(&path)?;
+        let before = fstat(&file)?;
+        let data = read_document_data(file, &before)?;
+        assert_eq!(data.len(), DOC_MAX_FILE as usize);
+        assert!(data.iter().all(|&byte| byte == b'x'));
+        for invalid_size in [-1, DOC_MAX_FILE + 1, i64::MAX] {
+            let file = std::fs::File::open(&path)?;
+            let mut invalid = fstat(&file)?;
+            invalid.st_size = invalid_size;
+            assert_eq!(
+                read_document_data(file, &invalid).unwrap_err().to_string(),
+                "document exceeds the 256 KiB read limit"
+            );
+        }
+        // Growth after the original size check is still bounded.
+        let file = std::fs::File::open(&path)?;
+        let before = fstat(&file)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)?
+            .set_len((DOC_MAX_FILE + 1) as u64)?;
+        assert_eq!(
+            read_document_data(file, &before).unwrap_err().to_string(),
+            "document exceeds the 256 KiB read limit"
         );
         Ok(())
     }
