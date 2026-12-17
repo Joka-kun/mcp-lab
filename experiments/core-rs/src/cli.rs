@@ -184,6 +184,9 @@ pub(super) fn dispatch_to(
     if command == "broker" {
         return broker::run(rest);
     }
+    if command == "workflow" && rest.first().is_some_and(|s| s == "integrate") {
+        return crate::integration::run(&rest[1..], out);
+    }
     let writable = matches!(
         command.as_str(),
         "backup" | "restore" | "workspace" | "project" | "codebase" | "openspec" | "workflow"

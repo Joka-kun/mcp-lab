@@ -117,3 +117,39 @@ With approval, append `--confirm-merge` to mark a green draft ready and request 
 Only after separate production confirmation, run the returned `deployment_argv` on the intended deployment checkout with its persistent Compose configuration. The paired updater checks Broker idleness, keeps the baseline image and snapshots, checks both image IDs, the requested SHA, Core readiness and the tool catalog, and attempts rollback on failure. Retain update-history.jsonl, the image ID, backup locations, main CI run IDs, and a fresh live status. If the script reports an unverified stop or failed restore, follow [recovery](recovery.md) before resuming. Never infer health from the PR state.
 
 Compose now starts the existing queue coordinator as the Core command. Stdio clients continue through `docker compose exec -T mcp mcp-lab server run`. The coordinator drains submitted work and respects Beads readiness. It does not claim arbitrary tasks. Parallelism depends on actual budgets and the job profile. Lightweight worker counts are not a capacity promise for full test suites.
+
+## Automatic project integration in the Rust preview
+
+Compose starts the `integration` service with the same image as Core. It reads
+the operator's schema-12 registry and registered Git projects every 30 seconds.
+It has no network or Docker socket. No chat needs to copy run IDs or patches.
+The source registry must already contain approved Worker receipts. A new
+preview installation waits for that registry and does not fabricate runs.
+
+One workspace corresponds to one integration group. The service selects
+two to eight unpublished, approved, verified runs at the current HEAD with
+distinct Beads tasks and a common project identity. Older bases and completed
+tasks are excluded. The service requires a standalone Git clone with its own
+object store. It checks each result against its reviewed tree, combines
+identical trees once, and replays the final patch in a clean private index.
+Selection and output ordering use run ID. Conflicts, ambiguous task ownership,
+more than eight candidates or stale evidence block the batch.
+
+The service atomically replaces one JSON file per workspace in the private
+Compose volume `proposals`. It removes invalidated proposals on refresh.
+A stopped watcher can leave a stale file. Recheck the base and sources before
+using a proposal. Treat the embedded patch as private, untrusted source data.
+
+```sh
+docker compose logs --tail 20 integration
+docker compose exec -T integration cat "/var/lib/mcp-integrations/$WORKSPACE_ID.json" |
+  jq 'del(.patch)'
+```
+
+For an immediate read-only recomputation, use
+`docker compose exec -T integration mcp-lab workflow integrate "$WORKSPACE_ID"`.
+The JSON contains the base commit, source runs, Beads tasks, proposed tree,
+UTF-8 patch and its SHA-256. A successful replay proves tree identity only.
+The proposal has `verified=false`. Submit the combined patch as new work,
+run the approved profile and review the combined tree before publication.
+The service never closes Beads, mutates Git refs or deploys a stack.

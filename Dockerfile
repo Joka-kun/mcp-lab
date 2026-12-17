@@ -85,7 +85,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && printf 'mcp-lab:x:65532:65532:MCP Lab:/tmp:/bin/sh\n' >> /etc/passwd \
-    && install -d -m 0700 -o 65532 -g 65532 /var/lib/mcp-lab/.state \
+    && install -d -m 0700 -o 65532 -g 65532 /var/lib/mcp-lab/.state /var/lib/mcp-integrations \
     && install -m 0600 -o 65532 -g 65532 /dev/null /var/lib/mcp-lab/.state/.keep
 COPY --from=build /build/experiments/core-rs/target/release/mcp-lab-core-spike /usr/local/bin/mcp-lab
 COPY --from=native-components /bundle/components /opt/mcp-lab/components

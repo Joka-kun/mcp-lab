@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+tempfile = "3"
 ctutils = "=0.4.9"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
@@ -29,4 +30,3 @@ uuid = { version = "=1.29.3", features = ["v4"] }
 
 [dev-dependencies]
 rustix = { version = "1", features = ["time"] }
-tempfile = "3"

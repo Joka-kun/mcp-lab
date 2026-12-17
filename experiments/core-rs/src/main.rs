@@ -15,6 +15,7 @@ mod extras;
 mod fixture;
 mod git_worktree;
 mod infrastructure;
+mod integration;
 mod inventory;
 mod lab;
 mod local_transport;

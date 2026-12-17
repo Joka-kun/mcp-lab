@@ -1,6 +1,6 @@
 name: mcp-lab
 
-# Generic standalone deployment: one Compose project, two services running the
+# Generic standalone deployment: one Compose project, three services running the
 # same immutable image. Core and Broker share the state root at an identical
 # absolute host/container path, because every Worker bind source the Broker
 # issues is resolved by the Docker daemon on the host. The installer
@@ -154,3 +154,42 @@ services:
       retries: 30
       start_period: 3s
     stop_grace_period: 30s
+  integration:
+    image: ${MCP_LAB_IMAGE:-mcp-lab:local}
+    command: ["workflow", "integrate", "--watch"]
+    depends_on:
+      mcp:
+        condition: service_started
+    restart: unless-stopped
+    init: true
+    user: "65532:65532"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 64
+    cpus: 1
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      MCP_LAB_STATE_DIR: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/registry
+      MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    volumes:
+      - type: bind
+        source: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+        target: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+        read_only: true
+      - type: bind
+        source: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        target: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        read_only: true
+      - proposals:/var/lib/mcp-integrations
+
+volumes:
+  proposals:

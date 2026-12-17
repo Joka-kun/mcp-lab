@@ -46,3 +46,10 @@ bash scripts/ci/docker_e2e.sh
 
 The checkout launcher uses a frozen Cargo build for source commands.
 The independent comparison scripts in CI still use Python.
+
+## Combining Worker results
+
+Compose automatically starts an isolated integration service. It watches a
+compatible registry for approved results from independent Beads tasks and
+builds one proposal per workspace. See [automatic integration](docs/mcp-workflow.md#automatic-project-integration-in-the-rust-preview)
+for eligibility, conflict handling and the verification boundary.

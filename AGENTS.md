@@ -91,6 +91,14 @@ Update binary pins and receipts together. Keep prior versions available for
 recovery. Record candidate, installed, qualified and activated states separately.
 Require fresh native evidence for a new version. Superpowers stays agent-side.
 
+## Shared project updates
+
+Let the Compose integration service collect approved Worker runs for one
+workspace. Inspect the proposal and source Beads as described in
+[the operator workflow](docs/mcp-workflow.md#automatic-project-integration-in-the-rust-preview).
+Never carry individual approvals over to the combined tree. Resolve conflicts
+as new work. Keep the contributing tasks and evidence intact.
+
 ## Verification from the repository root
 
 Use Rust 1.99.1 with rustfmt and Clippy. The checkout launcher uses a frozen
