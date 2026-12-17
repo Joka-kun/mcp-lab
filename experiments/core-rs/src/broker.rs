@@ -969,61 +969,44 @@ mod tests {
 
     #[test]
     fn worker_budgets_enforced() {
-        // max_concurrent_workers
-        let broker = test_broker(Path::new("/tmp/x.sock"), 1, 8.0, 8 << 30, 256, 0);
-        assert_eq!(
-            broker.handle(&start_request("w1", &["-c", "true"]), None)["ok"],
-            json!(true)
-        );
-        let second = broker.handle(&start_request("w2", &["-c", "true"]), None);
-        assert!(
-            second["error"]["message"]
-                .as_str()
+        for (workers, cpus, memory, pids, expected) in [
+            (1, 8.0, 8 << 30, 256, "worker budget exhausted"),
+            (0, 1.0, 8 << 30, 256, "cpu budget exhausted"),
+            (0, 8.0, RUN_MEMORY_BYTES, 256, "memory budget exhausted"),
+            (0, 8.0, 8 << 30, RUN_PIDS_LIMIT, "pid budget exhausted"),
+        ] {
+            let broker = test_broker(Path::new("/tmp/x.sock"), workers, cpus, memory, pids, 0);
+            let worker = Worker {
+                worker_id: "w1".into(),
+                idempotency_key: "w1".into(),
+                state: "running".into(),
+                exit_code: None,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            };
+            // Hold the first reservation in a known state rather than race a short-lived child.
+            broker
+                .workers
+                .lock()
                 .unwrap()
-                .contains("worker budget exhausted")
-        );
+                .insert(worker.worker_id.clone(), worker);
 
-        // max_total_cpus
-        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 1.0, 8 << 30, 256, 0);
-        assert_eq!(
-            broker.handle(&start_request("w1", &["-c", "true"]), None)["ok"],
-            json!(true)
-        );
-        let second = broker.handle(&start_request("w2", &["-c", "true"]), None);
-        assert!(
-            second["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("cpu budget exhausted")
-        );
+            let request = start_request("w2", &["-c", "true"]);
+            let denied = broker.handle(&request, None);
+            assert_eq!(denied["ok"], json!(false), "{expected}: {denied}");
+            assert!(
+                denied["error"]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.ends_with(expected)),
+                "{expected}: {denied}"
+            );
+            assert_eq!(broker.workers.lock().unwrap().len(), 1);
 
-        // max_total_memory_mib
-        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, RUN_MEMORY_BYTES, 256, 0);
-        assert_eq!(
-            broker.handle(&start_request("w1", &["-c", "true"]), None)["ok"],
-            json!(true)
-        );
-        let second = broker.handle(&start_request("w2", &["-c", "true"]), None);
-        assert!(
-            second["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("memory budget exhausted")
-        );
-
-        // max_total_pids
-        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, 8 << 30, RUN_PIDS_LIMIT, 0);
-        assert_eq!(
-            broker.handle(&start_request("w1", &["-c", "true"]), None)["ok"],
-            json!(true)
-        );
-        let second = broker.handle(&start_request("w2", &["-c", "true"]), None);
-        assert!(
-            second["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("pid budget exhausted")
-        );
+            // Terminal records do not consume the same budgets; exercise the real start path.
+            broker.workers.lock().unwrap().get_mut("w1").unwrap().state = "done".into();
+            let admitted = broker.handle(&request, None);
+            assert_eq!(admitted["ok"], json!(true), "{expected}: {admitted}");
+        }
     }
 
     #[test]
