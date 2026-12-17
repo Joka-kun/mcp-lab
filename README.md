@@ -41,8 +41,7 @@ docker compose exec -T mcp mcp-lab server run --live-read-only
 
 Only lab_status, workspace_list and project_list are available in live mode.
 A fresh install creates a private SQLite registry. Both lists start empty.
-The application runs on Rust. Shell scripts bootstrap Docker and independent
-CI checks still use Python.
+The application runs on Rust. Shell scripts bootstrap Docker. The shared CI checks run without Python.
 
 The [integration service](docs/mcp-workflow.md#automatic-project-integration-in-the-rust-preview)
 combines two to eight approved Worker results on a common project HEAD.

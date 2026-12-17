@@ -22,7 +22,7 @@ management plane. Docker is the installation path. The host needs Git, a local
 Linux Docker Engine and Compose v2. The application is the Rust crate under
 `experiments/core-rs`. Its historical directory and binary name are still used
 by packaging. Do not reintroduce a Python package, uv bootstrap or host venv.
-Some independent checks still run Python in CI.
+The independent parity matrix and native Beads tests run in Rust.
 
 Read these files first for the relevant surface.
 

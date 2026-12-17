@@ -213,7 +213,9 @@ check "rust-fmt"            cargo fmt --all --manifest-path experiments/core-rs/
 check "rust-clippy"         cargo clippy --locked --manifest-path experiments/core-rs/Cargo.toml --all-targets -- -D warnings
 check "rust-unit-tests"     cargo test --locked --manifest-path experiments/core-rs/Cargo.toml
 # Full 89-tool x 3-profile parity matrix against the independent contract.
-check "parity-matrix"      python3 experiments/core-rs/parity_matrix.py --rust "$rust_bin"
+qualification=(cargo test --locked --manifest-path experiments/core-rs/Cargo.toml --test qualification)
+check "parity-matrix" env MCP_LAB_PARITY_REPORT="$logs/parity_matrix.json" \
+    "${qualification[@]}" matrix::parity_matrix -- --ignored --exact
 
 candidate="mcp-lab:ci-$sha"
 if [[ "$mode" == --all ]]; then
@@ -337,14 +339,16 @@ check "beads-bootstrap"     env -u MCP_LAB_BUNDLED_COMPONENTS_DIR \
     MCP_LAB_BIN="$checked_cli_dir" MCP_LAB_COMPONENTS_ROOT="$probe_root" \
     MCP_LAB_STATE_DIR="$probe_root/component-registry" bash scripts/ci/smoke_beads_bootstrap.sh
 # Native Beads task/lease end-to-end qualification against the real pinned bd.
-# Blocking when the component binary is present; skips gracefully otherwise.
-if [[ -n "${BEADS_BIN:-}" ]]; then
-    check "native-beads-e2e" env MCP_LAB_TEST_BD="$BEADS_BIN" MCP_LAB_STDIO_COMMAND="$rust_bin" \
-        python3 experiments/core-rs/check_native_beads_e2e.py
-else
-    echo "SKIP native-beads-e2e (native beads binary not available)"
+# Detect unsupported runners explicitly. Never turn a failing owner RPC into a skip.
+if [[ -z "${BEADS_BIN:-}" ]] || ! /usr/bin/bwrap --help 2>&1 | grep -- '--tmp-overlay' >/dev/null ||
+   ! /usr/bin/unshare --user --map-current-user --net -- /usr/bin/true; then
+    echo "SKIP native-beads-e2e (requires pinned bd, bubblewrap overlay and user/network namespaces)"
     results+=("native-beads-e2e skip 0")
     skip=$((skip + 1))
+    if [[ "$mode" == --all ]]; then exit 1; fi
+else
+    check "native-beads-e2e" env MCP_LAB_TEST_BD="$BEADS_BIN" \
+        "${qualification[@]}" beads:: -- --ignored --test-threads=1
 fi
 maybe "gitleaks" gitleaks git --log-opts=HEAD --redact --exit-code 1 --no-banner "$root"
 

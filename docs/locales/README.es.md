@@ -19,7 +19,7 @@ docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
 La instalación crea un registro SQLite vacío e inicia Core, Broker y el servicio
-de integración. La aplicación usa Rust. Algunas pruebas de CI usan Python.
+de integración. La aplicación usa Rust. Las pruebas comunes de CI se ejecutan sin Python.
 El modo de lectura ofrece `lab_status`, `workspace_list` y `project_list`.
 Cada 30 segundos se combinan de 2 a 8 resultados aprobados del mismo proyecto.
 El conjunto requiere pruebas y revisión propias.

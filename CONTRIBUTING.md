@@ -40,7 +40,12 @@ bash scripts/ci/docker_e2e.sh
 git diff --check
 ~~~
 
-Some independent native and parity checks in `scripts/ci/run-checks.sh` use
-Python. The application and Docker installation do not depend on it.
+Run the independent qualification tests from `experiments/core-rs` with
+`cargo test --locked --test qualification -- --ignored --test-threads=1`.
+Set `MCP_LAB_TEST_BD` to the pinned Linux amd64 bd executable. Native tests
+require bubblewrap with overlay support and user and network namespaces.
+Shared CI records unsupported native runs as skipped. Full qualification
+(`--all`) requires them. The 267-case matrix runs independently using
+`cargo test --locked --test qualification matrix::parity_matrix -- --ignored --exact`.
 
 Record the exact revision and successful checks before merge. When hosted jobs do not start, use an isolated runner and report the checks it actually executed. Production deployment is a separate, explicitly approved operation.

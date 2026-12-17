@@ -44,7 +44,9 @@ jobs:
         uses: actions/upload-artifact@v4 # v4
         with:
           name: ci-qualification-receipt
-          path: ${{ runner.temp }}/ci-receipt.json
+          path: |
+            ${{ runner.temp }}/ci-receipt.json
+            ${{ runner.temp }}/mcp-lab-ci-state/logs/parity_matrix.json
           if-no-files-found: error
 
   rust-parity:

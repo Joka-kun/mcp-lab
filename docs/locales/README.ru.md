@@ -20,7 +20,7 @@ docker compose exec -T mcp mcp-lab server run --live-read-only
 
 Установщик создаёт пустой реестр SQLite и запускает Core, Broker и сервис
 объединения. Приложение написано на Rust. Для установки не нужны Python,
-uv и Cargo на хосте. Часть проверок CI по-прежнему использует Python.
+uv и Cargo на хосте. Общие проверки CI выполняются без Python.
 
 В режиме чтения доступны `lab_status`, `workspace_list` и `project_list`.
 Сервис каждые 30 секунд собирает общий патч из 2–8 одобренных результатов

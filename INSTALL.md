@@ -46,7 +46,7 @@ bash scripts/ci/docker_e2e.sh
 ```
 
 The checkout launcher uses a frozen Cargo build for source commands.
-The independent comparison scripts in CI still use Python.
+The shared CI checks run without Python.
 
 ## Combining Worker results
 
