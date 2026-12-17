@@ -1367,25 +1367,31 @@ class DeveloperServiceTests(unittest.TestCase):
 
     def test_scoped_queue_rechecks_head_before_accepting_cursor(self):
         head = self.git("rev-parse", "HEAD")
-        for index in (1, 2):
+        for index in (1, 2, 3, 4):
             run_store.save({
                 "id": f"{index:032x}", "workspace_id": self.workspace,
-                "status": "verified", "base_commit": head,
+                "status": "verified" if index <= 2 else "failed", "base_commit": head,
                 "beads_task": f"test-{index}",
                 "attempts": [{"verified_tree": f"{index:040x}"}],
             })
-        first = developer.queue_view(self.workspace, limit=1)
-        self.assertEqual(first["head_sha"], head)
-        self.assertIsNotNone(first["next_cursor"])
+        views = ("candidates", "unfinished")
+        first = {view: developer.queue_view(self.workspace, limit=1, view=view) for view in views}
+        for page in first.values():
+            self.assertEqual(page["head_sha"], head)
+            self.assertIsNotNone(page["next_cursor"])
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.test",
                  "commit", "-qm", "move HEAD", "--allow-empty")
         moved = self.git("rev-parse", "HEAD")
         self.assertNotEqual(head, moved)
-        with self.assertRaisesRegex(ValueError, "queue cursor does not match this workspace and HEAD"):
-            developer.queue_view(self.workspace, first["next_cursor"])
-        fresh = developer.queue_view(self.workspace, limit=1)
-        self.assertEqual(fresh["head_sha"], moved)
-        self.assertTrue(all(item["stale_base"] for item in fresh["candidates"]))
+        for view in views:
+            with self.subTest(view=view):
+                with self.assertRaisesRegex(ValueError, "queue cursor does not match this workspace and HEAD"):
+                    developer.queue_view(self.workspace, first[view]["next_cursor"], view=view)
+                fresh = developer.queue_view(self.workspace, limit=1, view=view)
+                self.assertEqual(fresh["head_sha"], moved)
+                rows = fresh["candidates" if view == "candidates" else "runs"]
+                self.assertTrue(rows)
+                self.assertTrue(all(item["stale_base"] for item in rows))
 
     def test_unfinished_queue_binds_cursor_and_filters_closed_and_foreign_work(self):
         def save(index, **extra):
