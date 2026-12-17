@@ -1807,14 +1807,6 @@ pub(super) struct MoveRequest {
     confirmed: bool,
 }
 
-
-#[derive(Deserialize)]
-pub(super) struct MoveRequest {
-    workspace_id: String,
-    destination: String,
-    confirmed: bool,
-}
-
 pub(super) fn project_move(
     fixture: &Fixture<'_>,
     request: &MoveRequest,
