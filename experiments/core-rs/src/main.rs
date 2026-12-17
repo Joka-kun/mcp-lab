@@ -1438,19 +1438,18 @@ impl ServerHandler for Spike {
                 workspace_metadata::status(&dir, params.arguments.unwrap_or_default())
             }),
             FixtureTool::StoreMigrationPreview => {
-                let args = params.arguments.unwrap_or_default();
+                let mut args = params.arguments.unwrap_or_default();
                 reject_undeclared(
                     &args,
                     &["workspace_id"],
                     "workspace_store_migration_preview accepts only workspace_id",
                 )?;
-                let Some(serde_json::Value::String(value)) = args.get("workspace_id") else {
+                let Some(serde_json::Value::String(value)) = args.remove("workspace_id") else {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
                         "workspace_store_migration_preview requires a string workspace_id",
                     )])
                     .into());
                 };
-                let value = value.clone();
                 blocking!(move || {
                     store_migration::preview(&Fixture::open(&dir, writable)?, &value)
                 })
@@ -1784,11 +1783,8 @@ impl ServerHandler for Spike {
                 let args = params.arguments.unwrap_or_default();
                 let target_id = arg_string(&args, "target_id")?;
                 let operation_id = arg_string(&args, "operation_id")?;
-                let arguments = match args.get("arguments") {
-                    None | Some(serde_json::Value::Null) => None,
-                    Some(value) => Some(value.clone()),
-                };
-                infrastructure::infrastructure_policy(&target_id, &operation_id, arguments.as_ref())
+                let arguments = args.get("arguments").filter(|value| !value.is_null());
+                infrastructure::infrastructure_policy(&target_id, &operation_id, arguments)
             }),
             FixtureTool::InfrastructurePlan => {
                 let args = params.arguments.unwrap_or_default();
