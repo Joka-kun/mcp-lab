@@ -127,10 +127,24 @@ pub(super) struct Store {
     prefix: String,
     tasks: Vec<Task>,
     directory: Option<Directory>,
+    // Hold the advisory lock across the complete fixture read/modify/write cycle.
+    _lock: Option<std::fs::File>,
 }
 
 impl Store {
     fn load(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Self, Failure> {
+        Self::load_with_lock(fixture, workspace_id, false)
+    }
+
+    fn load_mut(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Self, Failure> {
+        Self::load_with_lock(fixture, workspace_id, true)
+    }
+
+    fn load_with_lock(
+        fixture: &Fixture<'_>,
+        workspace_id: &str,
+        exclusive: bool,
+    ) -> Result<Self, Failure> {
         native::registered(fixture, workspace_id)?;
         let beads = fixture
             .root()
@@ -139,6 +153,11 @@ impl Store {
         let store = beads
             .optional_private_subdir(workspace_id)?
             .ok_or_else(|| err("workspace has no initialized Beads store"))?;
+        let lock = if exclusive {
+            Some(owner::fixture_store_lock(&store)?)
+        } else {
+            None
+        };
         // Never mix synthetic JSON mutations with a native store.
         if store
             .optional_private_file("metadata.json", 65536)?
@@ -156,6 +175,7 @@ impl Store {
             prefix,
             tasks,
             directory: Some(store),
+            _lock: lock,
         })
     }
 
@@ -203,6 +223,7 @@ impl Store {
             let _ = unlinkat(store.fd(), &name, AtFlags::empty());
             return Err(error);
         }
+        rustix::fs::fsync(store.fd())?;
         Ok(())
     }
 
@@ -796,7 +817,7 @@ pub(super) fn dev_task_create(
         .ok_or_else(|| err("idempotency_key: Field required"))?;
     let priority = optional_int(&args, "priority", 2)?;
     let issue_type = optional_str(&args, "issue_type")?.unwrap_or_else(|| "task".to_owned());
-    let mut store = Store::load(fixture, &workspace)?;
+    let mut store = Store::load_mut(fixture, &workspace)?;
     let payload = create(
         &mut store,
         &title,
@@ -830,7 +851,7 @@ pub(super) fn dev_task_update(
     let expected_description = optional_str(&args, "expected_description_sha256")?;
     let append_notes = optional_str(&args, "append_notes")?;
     let expected_notes = optional_str(&args, "expected_notes_sha256")?;
-    let mut store = Store::load(fixture, &workspace)?;
+    let mut store = Store::load_mut(fixture, &workspace)?;
     let payload = update(
         &mut store,
         &task_id,
@@ -859,7 +880,7 @@ pub(super) fn dev_task_complete(
         .ok_or_else(|| err("expected_status: Field required"))?;
     let expected_assignee = optional_str(&args, "expected_assignee")?
         .ok_or_else(|| err("expected_assignee: Field required"))?;
-    let mut store = Store::load(fixture, &workspace)?;
+    let mut store = Store::load_mut(fixture, &workspace)?;
     let payload = close(
         &mut store,
         &task_id,
@@ -882,7 +903,7 @@ pub(super) fn dev_task_dependency(
     let operation = optional_str(&args, "operation")?.unwrap_or_else(|| "add".to_owned());
     let dependency_type =
         optional_str(&args, "dependency_type")?.unwrap_or_else(|| "blocks".to_owned());
-    let mut store = Store::load(fixture, &workspace)?;
+    let mut store = Store::load_mut(fixture, &workspace)?;
     let payload = dependency(
         &mut store,
         &task_id,
@@ -925,7 +946,31 @@ mod tests {
             directory: None,
             prefix: "ml".to_owned(),
             tasks,
+            _lock: None,
         }
+    }
+
+    #[test]
+    fn fixture_store_lock_is_exclusive_and_released() -> Result<(), Failure> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = std::env::temp_dir().join(format!(
+            "mcp-lab-fixture-store-lock-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir(&path)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&path, true)?;
+            let first = owner::fixture_store_lock(fixture.root())?;
+            assert!(owner::fixture_store_lock(fixture.root()).is_err());
+            drop(first);
+            let second = owner::fixture_store_lock(fixture.root())?;
+            drop(second);
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&path);
+        result
     }
 
     #[test]
