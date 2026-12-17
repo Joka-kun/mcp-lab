@@ -20,7 +20,7 @@ use crate::{
         workspace_for_attachment,
     },
     native_process::{bounded, bounded_bytes},
-    project_name::{fold, name, query},
+    project_name::{fold, fold_into, name, query},
 };
 
 const MAX_ENTRIES: usize = 1024;
@@ -792,10 +792,24 @@ pub(super) fn history(
 
 // An empty normalized query matches every name. Avoid normalizing paths
 // twice for unregistered repositories, where the display name is the path.
-fn matches_discovery_query(relative: &str, selected: &str, query: &str) -> bool {
-    query.is_empty()
-        || fold(relative).contains(query)
-        || (relative != selected && fold(selected).contains(query))
+fn matches_discovery_query(
+    relative: &str,
+    selected: &str,
+    query: &str,
+    scratch: &mut String,
+) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    fold_into(relative, scratch);
+    if scratch.contains(query) {
+        return true;
+    }
+    if relative == selected {
+        return false;
+    }
+    fold_into(selected, scratch);
+    scratch.contains(query)
 }
 
 pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payload, Failure> {
@@ -810,6 +824,7 @@ pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payl
     let mut pending = vec![(catalog.clone(), directory, 0)];
     let mut result = Vec::new();
     let mut visited = 0;
+    let mut scratch = String::new();
     while let Some((parent, directory, depth)) = pending.pop() {
         for entry in directory.entries()? {
             let entry = entry?;
@@ -844,7 +859,7 @@ pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payl
                     let absolute = path.to_str().ok_or("invalid fixture path")?;
                     let project = known.get(absolute);
                     let selected_name = project.map_or(relative, |p| p.name.as_str());
-                    if !matches_discovery_query(relative, selected_name, &query)
+                    if !matches_discovery_query(relative, selected_name, &query, &mut scratch)
                         || name(selected_name).is_err()
                         || git_root(&path, &gitdir, false, remaining.min(GIT_TIMEOUT)).is_err()
                     {
@@ -949,6 +964,7 @@ mod tests {
 
     #[test]
     fn discovery_query_matches_previous_unicode_filter() {
+        let mut scratch = String::new();
         for relative in ["", "Group/Repo", "Straße", "Ångström", "Проект", "東京"] {
             for selected in [relative, "Alias", "STRASSE", "a\u{30a}ngstro\u{308}m"] {
                 for needle in [
@@ -958,11 +974,38 @@ mod tests {
                     let expected =
                         fold(relative).contains(&needle) || fold(selected).contains(&needle);
                     assert_eq!(
-                        matches_discovery_query(relative, selected, &needle),
+                        matches_discovery_query(relative, selected, &needle, &mut scratch),
                         expected
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn discovery_reuses_fold_storage_without_stale_matches() {
+        let mut scratch = String::new();
+        assert!(matches_discovery_query(
+            "a/long-repository",
+            "Straße",
+            "strasse",
+            &mut scratch
+        ));
+        let capacity = scratch.capacity();
+        for _ in 0..1024 {
+            assert!(!matches_discovery_query(
+                "a/b",
+                "Alias",
+                "strasse",
+                &mut scratch
+            ));
+            assert!(matches_discovery_query(
+                "a/b",
+                "Alias",
+                "alias",
+                &mut scratch
+            ));
+            assert_eq!(scratch.capacity(), capacity);
         }
     }
 
