@@ -47,12 +47,61 @@ esac
 stage=$(mktemp -d -- /tmp/mcp-rust-core-package.XXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
+
+record_digest() {
+    digest=$(sha256sum < "$2")
+    printf '%s=%s\n' "$1" "${digest%% *}"
+}
+
+# Describe the current crate layout, even in a source archive without .git.
+# Keep variable filenames local. Do not copy paths, timestamps or a claimed
+# revision from the build environment into the receipt.
+build_info() {
+    core=experiments/core-rs
+    set -- "$core"/Cargo.toml "$core"/Cargo.lock "$core"/project_unicode15.txt \
+        "$core"/*.json versions/components.lock.json scripts/package-rust-core.sh \
+        scripts/mcp-lab-experimental LICENSE
+    for input do
+        if [ ! -f "$input" ] || [ -L "$input" ]; then
+            echo 'mcp-lab: expected regular package inputs' >&2
+            return 1
+        fi
+    done
+    special=$(find "$core/src" ! -type d ! -type f -print -quit)
+    if [ -n "$special" ]; then
+        echo 'mcp-lab: expected regular Rust source files' >&2
+        return 1
+    fi
+    # Separate steps: a failed read must not be masked by a successful sort.
+    find "$core/src" -type f -name '*.rs' -exec sha256sum -- {} + > "$stage/inputs"
+    sha256sum -- "$@" >> "$stage/inputs"
+    LC_ALL=C sort "$stage/inputs" > "$stage/sorted"
+    printf 'format=mcp-lab-experimental-v1\nrustc=%s\ncargo=%s\n' "$required_rust" "$required_rust"
+    record_digest cargo_toml_sha256 "$core/Cargo.toml"
+    record_digest cargo_lock_sha256 "$core/Cargo.lock"
+    record_digest components_lock_sha256 versions/components.lock.json
+    record_digest inputs_sha256 "$stage/sorted"
+}
+
+build_info > "$stage/BUILDINFO"
+install -m 700 -- scripts/mcp-lab-experimental "$stage/mcp-lab-experimental"
+install -m 600 -- LICENSE "$stage/LICENSE"
 export RUSTC="$rustc_path" RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= CARGO_INCREMENTAL=0
+export MCP_LAB_GIT_SHA=unknown
 "$cargo_path" install --frozen --no-track --jobs 2 \
     --path experiments/core-rs --bin mcp-lab-core-spike --root "$stage"
 "$stage/bin/mcp-lab-core-spike" --version
 
-source=$PWD
+build_info > "$stage/after"
+if ! cmp -s "$stage/BUILDINFO" "$stage/after"; then
+    echo 'mcp-lab: package inputs changed during build; retry from a stable checkout' >&2
+    exit 1
+fi
+(
+    CDPATH= cd -- "$stage"
+    mv -- bin libexec
+    sha256sum -- mcp-lab-experimental libexec/mcp-lab-core-spike LICENSE BUILDINFO > SHA256SUMS
+)
 (
     CDPATH= cd -- "$parent"
     private_parent || exit 1
@@ -60,10 +109,9 @@ source=$PWD
     mkdir -m 700 -- "./$name"
     CDPATH= cd -- "./$name"
     mkdir -m 700 -- libexec
-    install -m 700 -- "$stage/bin/mcp-lab-core-spike" libexec/mcp-lab-core-spike
-    install -m 700 -- "$source/scripts/mcp-lab-experimental" mcp-lab-experimental
-    install -m 600 -- "$source/LICENSE" LICENSE
-    sha256sum -- mcp-lab-experimental libexec/mcp-lab-core-spike LICENSE > SHA256SUMS
-    sha256sum --check SHA256SUMS
+    install -m 700 -- "$stage/libexec/mcp-lab-core-spike" libexec/mcp-lab-core-spike
+    install -m 700 -- "$stage/mcp-lab-experimental" mcp-lab-experimental
+    install -m 600 -- "$stage/LICENSE" "$stage/BUILDINFO" "$stage/SHA256SUMS" .
+    sha256sum --check --strict SHA256SUMS
 )
 printf 'Experimental local bundle: %s\n' "$destination"

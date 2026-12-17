@@ -55,7 +55,8 @@ toolchain, сетевых загрузок и подмены production. Для 
 ```sh
 ./scripts/package-rust-core.sh /absolute/path/to/new-bundle
 cd /absolute/path/to/new-bundle
-sha256sum --check SHA256SUMS
+sha256sum --check --strict SHA256SUMS
+cat BUILDINFO
 ./mcp-lab-experimental --version
 MCP_LAB_STATE_DIR=/absolute/private/registry ./mcp-lab-experimental workspace list
 ```
@@ -74,6 +75,25 @@ MCP_LAB_STATE_DIR=/absolute/private/registry ./mcp-lab-experimental workspace li
 (например, glibc на проверенном Linux x86-64). SHA-256 проверяет
 целостность, а не удостоверяет происхождение. Это локальный комплект,
 не новая схема production install/release или дистрибуции.
+
+`--version` сообщает версию crate (`0.0.0`), а не ревизию. Для сравнения
+сборок в `SHA256SUMS` включён `BUILDINFO`: проверенные версии rustc и Cargo,
+SHA-256 файлов `Cargo.toml`, `Cargo.lock`, `versions/components.lock.json` и
+общий `inputs_sha256`. Это SHA-256 вывода GNU `sha256sum` с путями от корня
+репозитория, после сортировки строк командой `LC_ALL=C sort`. Список включает
+три названных файла, все `*.rs` внутри `experiments/core-rs/src/`,
+`*.json` и `project_unicode15.txt` в корне crate, `scripts/package-rust-core.sh`,
+`scripts/mcp-lab-experimental` и `LICENSE`. В `BUILDINFO` нет путей сборочной
+машины или имён файлов из этого списка. Git не нужен: сборка задаёт
+`MCP_LAB_GIT_SHA=unknown`, а не доверяет переменной окружения.
+
+Скрипт использует GNU `find`, `sort` и `cmp`. Если значения до и после сборки
+различаются, каталог назначения не создаётся. Собирайте из доверенной копии
+без параллельных изменений: две проверки не обнаружат временную подмену.
+Это неподписанные сведения о выбранных входах, не учёт всего окружения,
+доказательство происхождения или гарантия побайтовой воспроизводимости.
+Проверка упаковки на маленьком автономном crate без сети и Python:
+`./scripts/ci/smoke_rust_package.sh` из корня репозитория.
 
 Тот же Rust-бинарник читает реестр напрямую без обращения к Broker:
 
