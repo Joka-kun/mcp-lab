@@ -136,7 +136,8 @@ fn validate_store(store: &Directory) -> Result<String, Failure> {
         return Err(err("competing task ledger"));
     }
     let prefix = Store::read_prefix(store)?;
-    let metadata: Value = serde_json::from_slice(&store.read_file("metadata.json", 65536)?)?;
+    let metadata = crate::parse_unique_json(&store.read_file("metadata.json", 65536)?)
+        .map_err(|_| err("invalid embedded Beads store metadata"))?;
     if metadata["backend"] != "dolt"
         || metadata["dolt_mode"] != "embedded"
         || metadata["dolt_database"] != prefix
@@ -145,6 +146,42 @@ fn validate_store(store: &Directory) -> Result<String, Failure> {
     }
     store.subdir("embeddeddolt")?.subdir(&prefix)?;
     Ok(prefix)
+}
+
+#[cfg(test)]
+#[test]
+fn store_metadata_rejects_duplicate_keys() -> Result<(), Failure> {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let temp = tempfile::tempdir_in("/tmp")?;
+    let path = temp.path();
+    for dir in [
+        path.to_path_buf(),
+        path.join("embeddeddolt"),
+        path.join("embeddeddolt/mcp"),
+    ] {
+        fs::create_dir_all(&dir)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
+    let config = path.join("config.yaml");
+    fs::write(&config, b"issue-prefix: mcp\n")?;
+    fs::set_permissions(config, fs::Permissions::from_mode(0o600))?;
+    let metadata = path.join("metadata.json");
+    let valid = r#"{"backend":"dolt","dolt_mode":"embedded","dolt_database":"mcp"}"#;
+    fs::write(&metadata, valid)?;
+    fs::set_permissions(&metadata, fs::Permissions::from_mode(0o600))?;
+    let fixture = Fixture::open(path, false)?;
+    assert_eq!(validate_store(fixture.root())?, "mcp");
+    for raw in [
+        r#"{"backend":"other","backend":"dolt","dolt_mode":"embedded","dolt_database":"mcp"}"#,
+        r#"{"backend":"dolt","dolt_mode":"server","dolt_mode":"embedded","dolt_database":"mcp"}"#,
+        r#"{"backend":"dolt","dolt_mode":"embedded","dolt_database":"other","dolt_database":"mcp"}"#,
+        r#"{"backend":"dolt","dolt_mode":"embedded","dolt_database":"mcp","extra":{"x":1,"x":2}}"#,
+    ] {
+        fs::write(&metadata, raw)?;
+        assert!(validate_store(fixture.root()).is_err(), "{raw}");
+        assert_eq!(fs::read_to_string(&metadata)?, raw);
+    }
+    Ok(())
 }
 
 fn existing<'a>(
