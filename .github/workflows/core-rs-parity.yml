@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - "experiments/core-rs/**"
+      - "experiments/worker-rs/**"
+      - "tests/test_broker.py"
       - ".github/workflows/core-rs-parity.yml"
       - "src/mcp_lab/**"
       - "pyproject.toml"
@@ -48,6 +50,13 @@ jobs:
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
           cargo build --locked --release
+      - name: Rust Worker lifecycle and disposable Broker traces
+        working-directory: experiments/worker-rs
+        run: |
+          cargo fmt --all -- --check
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          python check_broker.py -v
       - name: Prepare pinned Beads for native lifecycle oracles
         run: |
           if ! command -v bwrap >/dev/null 2>&1; then
