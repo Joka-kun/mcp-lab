@@ -54,9 +54,10 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y bubblewrap
           fi
-          command -v unshare >/dev/null
           command -v bwrap >/dev/null
-          unshare --user --map-current-user --net -- true
+          # Probe the exact bubblewrap sandbox primitive used by bd --sandbox.
+          # A standalone unshare probe is stricter and is disabled on hosted runners.
+          bwrap --unshare-net --ro-bind / / --proc /proc --dev /dev -- true
           export MCP_LAB_COMPONENTS_MANIFEST="$GITHUB_WORKSPACE/versions/components.lock.json"
           bd_path="$(python - <<'PY'
           import os
