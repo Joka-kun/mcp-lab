@@ -97,6 +97,20 @@ fn open_read_handle(file: &File) -> Result<File, Failure> {
         .map_err(|_| "native component unavailable".into())
 }
 
+pub(super) fn system_library(name: &str) -> Result<std::path::PathBuf, Failure> {
+    [
+        "/usr/lib/x86_64-linux-gnu",
+        "/lib/x86_64-linux-gnu",
+        "/lib64",
+        "/usr/lib64",
+        "/usr/lib",
+    ]
+    .iter()
+    .map(|root| Path::new(root).join(name))
+    .find(|path| path.is_file())
+    .ok_or_else(|| "native component unavailable".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,17 +143,4 @@ mod tests {
         assert_eq!(&first_bytes, b"abc");
         assert_eq!(&second_bytes, b"abc");
     }
-}
-pub(super) fn system_library(name: &str) -> Result<std::path::PathBuf, Failure> {
-    [
-        "/usr/lib/x86_64-linux-gnu",
-        "/lib/x86_64-linux-gnu",
-        "/lib64",
-        "/usr/lib64",
-        "/usr/lib",
-    ]
-    .iter()
-    .map(|root| Path::new(root).join(name))
-    .find(|path| path.is_file())
-    .ok_or_else(|| "native component unavailable".into())
 }
