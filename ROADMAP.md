@@ -8,6 +8,8 @@
 
 ### Текущая проверка
 
+**Rust workflow stub cleanup:** 14 незавершённых обработчиков больше не материализуют повторный JSON с токенами и patch contents; строковая валидация заимствует исходные данные, проверка массивов не копирует элементы. Fail-closed ошибки и все 14 блокеров release gate сохранены. На точном кандидате поверх `d2ce4ce6`: 143 Rust unit PASS, 9 ignored, fmt и Clippy --all-targets -D warnings PASS; отдельно проверен статический список блокеров. Новые непересекающиеся изменения после локальной проверки не входят в этот прогон; итоговый CI обязателен. Полноценный workflow lifecycle ещё не портирован, production не изменён. Worker slots не равнозначны запущенным агентам.
+
 **Rust native process I/O · `38116d9d`:** ожидание завершения лидера через Linux pidfd в существующем poll loop, вместо пробуждений каждые 20 мс при простое. Таймаут, общий лимит stdout/stderr и остановка process group сохранены; при недоступном pidfd остаётся bounded polling. Без новых зависимостей/файлов. На mini-PC: 9/9 targeted Rust tests, cargo fmt и Clippy --all-targets -D warnings PASS; опубликованный blob идентичен проверенному. Полный CI и измерение CPU/latency на актуальном HEAD не подтверждены. Сборка потребовала отдельного TMPDIR из-за квоты /tmp; production не изменён.
 
 - **SQLite ABI regression:** CI на `0acb6d12` завершился 38 отказами в differential suite: Python создал schema v12, Rust принимал v10 (позже v11), а `lab_status` отдельно сообщал v10. Rust переводится на единую точную константу v12 для fixture/observer/backup/status; Python oracle использует реальную baseline schema и проверяет отказ на предыдущей/будущей версии. Проверка нового HEAD ещё не завершена. Рабочий v10 registry не мигрируется и production не переключается.

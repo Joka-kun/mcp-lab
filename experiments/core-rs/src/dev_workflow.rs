@@ -20,13 +20,13 @@ fn str_arg<'a>(
     }
 }
 
-fn opt_str(
-    args: &serde_json::Map<String, serde_json::Value>,
+fn opt_str<'a>(
+    args: &'a serde_json::Map<String, serde_json::Value>,
     key: &str,
-) -> Result<Option<String>, Failure> {
+) -> Result<Option<&'a str>, Failure> {
     match args.get(key) {
         None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::String(value)) => Ok(Some(value.clone())),
+        Some(serde_json::Value::String(value)) => Ok(Some(value.as_str())),
         _ => Err(format!("{key}: Input should be a valid string").into()),
     }
 }
@@ -80,25 +80,23 @@ fn opt_int(
     }
 }
 
-fn opt_str_list(
+fn opt_str_list_len(
     args: &serde_json::Map<String, serde_json::Value>,
     key: &str,
-) -> Result<Vec<String>, Failure> {
+) -> Result<usize, Failure> {
     match args.get(key) {
-        None | Some(serde_json::Value::Null) => Ok(Vec::new()),
-        Some(serde_json::Value::Array(items)) => items
-            .iter()
-            .map(|item| {
-                item.as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| format!("{key}: items must be strings").into())
-            })
-            .collect(),
+        None | Some(serde_json::Value::Null) => Ok(0),
+        Some(serde_json::Value::Array(items)) if items.iter().all(serde_json::Value::is_string) => {
+            Ok(items.len())
+        }
+        Some(serde_json::Value::Array(_)) => Err(format!("{key}: items must be strings").into()),
         _ => Err(format!("{key}: Input should be a valid array").into()),
     }
 }
 
-fn echo(_args: serde_json::Value) -> Result<Payload, Failure> {
+// Until the actual lifecycle is ported, validate borrowed arguments without
+// materializing another JSON object containing credentials or patch contents.
+fn unsupported_workflow() -> Result<Payload, Failure> {
     Err("workflow operation is not implemented on this fixture".into())
 }
 
@@ -109,15 +107,16 @@ pub(super) fn dev_claim(
     let task_id = str_arg(args, "task_id")?;
     let workspace_id = str_arg(args, "workspace_id")?;
     check_workspace_id(workspace_id)?;
-    echo(serde_json::json!({
-        "task_id": task_id,
-        "workspace_id": workspace_id,
-        "profile_id": opt_str(args, "profile_id")?,
-        "agent_id": opt_str(args, "agent_id")?,
-        "spec_change": opt_str(args, "spec_change")?,
-        "project_id": opt_str(args, "project_id")?,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (
+        task_id,
+        workspace_id,
+        opt_str(args, "profile_id")?,
+        opt_str(args, "agent_id")?,
+        opt_str(args, "spec_change")?,
+        opt_str(args, "project_id")?,
+        opt_str(args, "session_token")?,
+    );
+    unsupported_workflow()
 }
 
 pub(super) fn dev_complete(
@@ -126,11 +125,8 @@ pub(super) fn dev_complete(
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (run_id, attempt_id, opt_str(args, "session_token")?);
+    unsupported_workflow()
 }
 
 pub(super) fn dev_context(
@@ -139,19 +135,20 @@ pub(super) fn dev_context(
 ) -> Result<Payload, Failure> {
     let target = str_arg(args, "target")?;
     let workspace_id = opt_str(args, "workspace_id")?;
-    if let Some(id) = &workspace_id {
+    if let Some(id) = workspace_id {
         check_workspace_id(id)?;
     }
     let text_offset = int_arg(args, "text_offset", 0, 0)?;
     let text_limit = int_arg(args, "text_limit", 2000, 0)?;
-    echo(serde_json::json!({
-        "target": target,
-        "workspace_id": workspace_id,
-        "text_field": opt_str(args, "text_field")?,
-        "text_offset": text_offset,
-        "text_limit": text_limit,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (
+        target,
+        workspace_id,
+        opt_str(args, "text_field")?,
+        text_offset,
+        text_limit,
+        opt_str(args, "session_token")?,
+    );
+    unsupported_workflow()
 }
 
 pub(super) fn dev_git_status(
@@ -180,19 +177,20 @@ pub(super) fn dev_handoff(
     }
     let expected_revision = int_arg(args, "expected_revision", 0, 0)?;
     let page_offset = int_arg(args, "page_offset", 0, 0)?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "action": action,
-        "session_token": opt_str(args, "session_token")?,
-        "progress": opt_str(args, "progress")?.unwrap_or_default(),
-        "next_step": opt_str(args, "next_step")?.unwrap_or_default(),
-        "patch": opt_str(args, "patch")?,
-        "expected_revision": expected_revision,
-        "confirmed": bool_arg(args, "confirmed", false)?,
-        "page_offset": page_offset,
-        "expected_payload_sha256": opt_str(args, "expected_payload_sha256")?,
-    }))
+    let _ = (
+        run_id,
+        attempt_id,
+        action,
+        opt_str(args, "session_token")?,
+        opt_str(args, "progress")?.unwrap_or_default(),
+        opt_str(args, "next_step")?.unwrap_or_default(),
+        opt_str(args, "patch")?,
+        expected_revision,
+        bool_arg(args, "confirmed", false)?,
+        page_offset,
+        opt_str(args, "expected_payload_sha256")?,
+    );
+    unsupported_workflow()
 }
 
 pub(super) fn dev_heartbeat(
@@ -201,11 +199,8 @@ pub(super) fn dev_heartbeat(
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (run_id, attempt_id, opt_str(args, "session_token")?);
+    unsupported_workflow()
 }
 
 pub(super) fn dev_publish_export(
@@ -214,14 +209,15 @@ pub(super) fn dev_publish_export(
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "confirmed": bool_arg(args, "confirmed", false)?,
-        "page_offset": opt_int(args, "page_offset")?,
-        "expected_payload_sha256": opt_str(args, "expected_payload_sha256")?,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (
+        run_id,
+        attempt_id,
+        bool_arg(args, "confirmed", false)?,
+        opt_int(args, "page_offset")?,
+        opt_str(args, "expected_payload_sha256")?,
+        opt_str(args, "session_token")?,
+    );
+    unsupported_workflow()
 }
 
 pub(super) fn dev_publish_local(
@@ -230,12 +226,13 @@ pub(super) fn dev_publish_local(
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "confirmed": bool_arg(args, "confirmed", false)?,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (
+        run_id,
+        attempt_id,
+        bool_arg(args, "confirmed", false)?,
+        opt_str(args, "session_token")?,
+    );
+    unsupported_workflow()
 }
 
 pub(super) fn dev_publish_preview(
@@ -243,16 +240,17 @@ pub(super) fn dev_publish_preview(
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
-    let combine_with = opt_str_list(args, "combine_with")?;
-    if !combine_with.is_empty() && !(2..=8).contains(&combine_with.len()) {
+    let combine_with = opt_str_list_len(args, "combine_with")?;
+    if combine_with != 0 && !(2..=8).contains(&combine_with) {
         return Err("combine_with: expected between 2 and 8 run IDs".into());
     }
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "page_offset": opt_int(args, "page_offset")?,
-        "expected_payload_sha256": opt_str(args, "expected_payload_sha256")?,
-        "combine_with": combine_with,
-    }))
+    let _ = (
+        run_id,
+        opt_int(args, "page_offset")?,
+        opt_str(args, "expected_payload_sha256")?,
+        combine_with,
+    );
+    unsupported_workflow()
 }
 
 pub(super) fn dev_rebase(
@@ -266,16 +264,17 @@ pub(super) fn dev_rebase(
     let expected_branch = str_arg(args, "expected_branch")?;
     let expected_revision = int_arg(args, "expected_revision", 0, 0)?;
     let expected_candidate_sha256 = str_arg(args, "expected_candidate_sha256")?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "expected_base": expected_base,
-        "expected_head": expected_head,
-        "expected_branch": expected_branch,
-        "expected_revision": expected_revision,
-        "expected_candidate_sha256": expected_candidate_sha256,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (
+        run_id,
+        attempt_id,
+        expected_base,
+        expected_head,
+        expected_branch,
+        expected_revision,
+        expected_candidate_sha256,
+        opt_str(args, "session_token")?,
+    );
+    unsupported_workflow()
 }
 
 pub(super) fn dev_record_publication(
@@ -292,20 +291,21 @@ pub(super) fn dev_record_publication(
     let tree_sha = str_arg(args, "tree_sha")?;
     let pull_request_url = str_arg(args, "pull_request_url")?;
     let draft = bool_arg(args, "draft", false)?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "repository": repository,
-        "base": base,
-        "base_commit": base_commit,
-        "branch": branch,
-        "commit_sha": commit_sha,
-        "tree_sha": tree_sha,
-        "pull_request_url": pull_request_url,
-        "draft": draft,
-        "confirmed": bool_arg(args, "confirmed", false)?,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (
+        run_id,
+        attempt_id,
+        repository,
+        base,
+        base_commit,
+        branch,
+        commit_sha,
+        tree_sha,
+        pull_request_url,
+        draft,
+        bool_arg(args, "confirmed", false)?,
+        opt_str(args, "session_token")?,
+    );
+    unsupported_workflow()
 }
 
 pub(super) fn dev_resume(
@@ -314,11 +314,8 @@ pub(super) fn dev_resume(
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (run_id, attempt_id, opt_str(args, "session_token")?);
+    unsupported_workflow()
 }
 
 pub(super) fn dev_review(
@@ -327,11 +324,8 @@ pub(super) fn dev_review(
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (run_id, attempt_id, opt_str(args, "session_token")?);
+    unsupported_workflow()
 }
 
 pub(super) fn dev_submit_patch(
@@ -341,12 +335,8 @@ pub(super) fn dev_submit_patch(
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
     let patch = str_arg(args, "patch")?;
-    echo(serde_json::json!({
-        "run_id": run_id,
-        "attempt_id": attempt_id,
-        "patch": patch,
-        "session_token": opt_str(args, "session_token")?,
-    }))
+    let _ = (run_id, attempt_id, patch, opt_str(args, "session_token")?);
+    unsupported_workflow()
 }
 
 pub(super) fn dev_workspace_context(
@@ -355,14 +345,12 @@ pub(super) fn dev_workspace_context(
 ) -> Result<Payload, Failure> {
     let workspace_id = str_arg(args, "workspace_id")?;
     check_workspace_id(workspace_id)?;
-    let coverage_paths = opt_str_list(args, "coverage_paths")?;
-    if coverage_paths.len() > 128 {
+    let coverage_paths = opt_str_list_len(args, "coverage_paths")?;
+    if coverage_paths > 128 {
         return Err("coverage_paths: at most 128 entries".into());
     }
-    echo(serde_json::json!({
-        "workspace_id": workspace_id,
-        "coverage_paths": coverage_paths,
-    }))
+    let _ = (workspace_id, coverage_paths);
+    unsupported_workflow()
 }
 
 #[cfg(test)]
@@ -370,18 +358,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unimplemented_workflow_never_returns_success_or_echoes_credentials() {
-        let marker = "fixture-secret-do-not-echo";
-        let result = echo(serde_json::json!({"session_token": marker, "patch": marker}));
-        match result {
-            Err(error) => {
-                assert_eq!(
-                    error.to_string(),
-                    "workflow operation is not implemented on this fixture"
-                );
-                assert!(!error.to_string().contains(marker));
-            }
-            Ok(_) => panic!("unimplemented workflow reported success"),
-        }
+    fn unimplemented_workflow_never_returns_success_or_echoes_credentials() -> Result<(), Failure> {
+        use std::os::unix::fs::DirBuilderExt;
+        let root =
+            std::path::Path::new("/tmp").join(format!("mcp-lab-stub-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let marker = "fixture-secret-do-not-echo";
+            let mut args = serde_json::json!({
+                "run_id": "run",
+                "attempt_id": "attempt",
+                "session_token": marker,
+                "patch": marker.repeat(65536),
+            })
+            .as_object()
+            .unwrap()
+            .clone();
+            let borrowed = opt_str(&args, "patch")?.unwrap();
+            assert_eq!(borrowed.as_ptr(), args["patch"].as_str().unwrap().as_ptr());
+            let Err(error) = dev_submit_patch(&fixture, &args) else {
+                panic!("unimplemented workflow reported success");
+            };
+            assert_eq!(
+                error.to_string(),
+                "workflow operation is not implemented on this fixture"
+            );
+            assert!(!error.to_string().contains(marker));
+            args.insert("session_token".into(), serde_json::json!(42));
+            let Err(error) = dev_submit_patch(&fixture, &args) else {
+                panic!("invalid argument accepted");
+            };
+            assert_eq!(
+                error.to_string(),
+                "session_token: Input should be a valid string"
+            );
+            assert_eq!(std::fs::read_dir(&root)?.count(), 0);
+            Ok(())
+        })();
+        std::fs::remove_dir(&root)?;
+        result
+    }
+
+    #[test]
+    fn list_validation_checks_all_elements_without_copying() -> Result<(), Failure> {
+        let args = serde_json::json!({"valid": ["a", "b"], "invalid": ["a", 42], "null": null, "scalar": "x"});
+        let args = args.as_object().unwrap();
+        assert_eq!(opt_str_list_len(args, "valid")?, 2);
+        assert_eq!(opt_str_list_len(args, "null")?, 0);
+        assert_eq!(opt_str_list_len(args, "missing")?, 0);
+        assert_eq!(
+            opt_str_list_len(args, "invalid").unwrap_err().to_string(),
+            "invalid: items must be strings"
+        );
+        assert_eq!(
+            opt_str_list_len(args, "scalar").unwrap_err().to_string(),
+            "scalar: Input should be a valid array"
+        );
+        Ok(())
     }
 }

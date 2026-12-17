@@ -96,12 +96,12 @@ def verify_registry_schema():
 def workflow_implementation_blockers():
     """Report fail-closed Rust workflow handlers so descriptor parity cannot hide stubs."""
     source = (HERE / "src" / "dev_workflow.rs").read_text(encoding="utf-8")
-    lines = source.splitlines()
+    lines = source.split("#[cfg(test)]", 1)[0].splitlines()
     starts = [i for i, line in enumerate(lines) if line.startswith("pub(super) fn ")]
     stubs = []
     for index, start in enumerate(starts):
         end = starts[index + 1] if index + 1 < len(starts) else len(lines)
-        if any(line.strip() == "echo(serde_json::json!({" for line in lines[start:end]):
+        if any(line.strip() == "unsupported_workflow()" for line in lines[start:end]):
             signature = lines[start]
             stubs.append(signature.split("fn ", 1)[1].split("(", 1)[0])
     return {"fail_closed_dev_workflow_stubs": stubs}
