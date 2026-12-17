@@ -77,6 +77,18 @@ def oracle_cases(registry):
          }},
         {"name": "no controllers and online CPU fallback", "affinity": None, "disk": None, "online_count": 5,
          "files": {"/sys/devices/system/cpu/online": "0-3,8\n"}},
+        {"name": "overlapping effective cpuset falls back", "affinity": 8, "disk": None,
+         "online_count": None, "files": {
+             "/proc/self/cgroup": "0::/tenant/job\n",
+             f"{CG}/tenant/job/cpuset.cpus.effective": "0-3,2-5",
+             f"{CG}/tenant/job/cpuset.cpus": "0-2",
+         }},
+        {"name": "invalid cpuset falls back to affinity", "affinity": 6, "disk": None,
+         "online_count": None, "files": {
+             "/proc/self/cgroup": "0::/tenant/job\n",
+             f"{CG}/tenant/job/cpuset.cpus.effective": "0,0",
+             f"{CG}/tenant/job/cpuset.cpus": "4294967296",
+         }},
         {"name": "unknown sources", "affinity": None, "disk": None, "online_count": None, "files": {}},
         {"name": "cgroup root fallback and usage zero", "affinity": 5, "disk": 512 * MIB, "online_count": None,
          "files": {
@@ -169,9 +181,26 @@ class ResourceReportProbe(unittest.TestCase):
             original = snapshot.read_bytes(), database.read_bytes()
             identity = registry.stat()
             cases = oracle_cases(registry)
-            self.assertEqual(cases[0]["expected"], {"cpu_slots": 1.5, "memory_bytes": 640 * MIB, "disk_bytes": 1920 * MIB})
-            self.assertEqual(cases[1]["expected"], {"cpu_slots": 0.5, "memory_bytes": 0, "disk_bytes": 0})
-            self.assertEqual(cases[4]["expected"], {"cpu_slots": None, "memory_bytes": None, "disk_bytes": None})
+            expected = {
+                "v2 parent-only CPU quota": (1.0, None, 1920 * MIB),
+                "v1 parent-only CPU quota": (0.5, None, 1920 * MIB),
+                "rootless nested v2": (1.5, 640 * MIB, 1920 * MIB),
+                "v1 nested and exhausted": (0.5, 0, 0),
+                "hybrid quota fallback and unlimited memory": (1.75, 128 * MIB, 0),
+                "no controllers and online CPU fallback": (5, None, None),
+                "overlapping effective cpuset falls back": (3, None, None),
+                "invalid cpuset falls back to affinity": (6, None, None),
+                "unknown sources": (None, None, None),
+                "cgroup root fallback and usage zero": (2.5, 384 * MIB, 384 * MIB),
+                "only memory availability; v2 cpuset doesn't borrow v1": (6, 0, 0),
+            }
+            self.assertEqual(len(cases), len(expected))
+            self.assertEqual(
+                {case["name"]: tuple(case["expected"][key] for key in
+                                    ("cpu_slots", "memory_bytes", "disk_bytes"))
+                 for case in cases},
+                expected,
+            )
             (registry / "resource-oracles.json").write_text(json.dumps(cases))
 
             child = subprocess.Popen(
