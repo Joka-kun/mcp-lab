@@ -26,6 +26,9 @@ class LocalCITests(unittest.TestCase):
         }
         for directory in ("scripts/ci", "tests", "versions", "src"):
             (self.repo / directory).mkdir(parents=True)
+        # Match the real checkout: discovery with -t . requires an importable
+        # tests package for relative imports and native integration discovery.
+        (self.repo / "tests/__init__.py").touch()
         for script in ("run-checks.sh", "local-cicd.sh"):
             shutil.copy(ROOT / "scripts/ci" / script, self.repo / "scripts/ci")
         for script in ("compose-update.sh", "ci/accept_upgrade.sh", "ci/smoke_beads.sh",
