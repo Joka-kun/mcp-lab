@@ -424,6 +424,109 @@ class ProjectCatalogParity(unittest.TestCase):
             self.assertFalse(Path(f"{database}-journal").exists())
 
 
+    def test_merge_apply_rejects_stale_preview_and_recovers_exact_result_ref(self):
+        with catalog_fixture() as data:
+            base, _, rust, paths, _, _, _, _ = data
+            env = {
+                "HOME": str(base),
+                "PATH": os.defpath,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+            }
+            with server("rust", rust) as (session, _):
+                target = call(session, ATTACH, attachment(paths["new"], "Merge target"))
+                source = call(session, ATTACH, attachment(paths["rollback"], "Merge source"))
+                self.assertFalse(target["isError"], target)
+                self.assertFalse(source["isError"], source)
+                target_id = target["structuredContent"]["workspace_id"]
+                source_id = source["structuredContent"]["workspace_id"]
+
+                def preview(branch):
+                    reply = call(session, "project_git_merge_preview", {
+                        "target_workspace_id": target_id,
+                        "source_workspace_id": source_id,
+                        "branch": branch,
+                    })
+                    self.assertFalse(reply["isError"], reply)
+                    return reply["structuredContent"]
+
+                stale = preview("mcp-lab/stale-preview")
+                git(
+                    base, paths["new"],
+                    "-c", "user.name=Fixture",
+                    "-c", "user.email=fixture@example.invalid",
+                    "-c", "commit.gpgSign=false",
+                    "commit", "--quiet", "--allow-empty", "-m", "advance target",
+                )
+                rejected = call(session, "project_git_merge_apply", {
+                    "plan_id": stale["plan_id"], "confirmed": True,
+                })
+                self.assertTrue(rejected["isError"], rejected)
+                self.assertIn("target branch changed since preview", rejected["content"][0]["text"])
+                stale_ref = subprocess.run(
+                    ["git", "-C", str(paths["new"]), "show-ref", "--verify", "--quiet",
+                     "refs/heads/mcp-lab/stale-preview"],
+                    env=env, check=False, timeout=5,
+                )
+                self.assertNotEqual(stale_ref.returncode, 0)
+
+                collision = preview("mcp-lab/collision")
+                git(base, paths["new"], "branch", "mcp-lab/collision")
+                before = subprocess.check_output(
+                    ["git", "-C", str(paths["new"]), "rev-parse", "refs/heads/mcp-lab/collision"],
+                    env=env, timeout=5, text=True,
+                ).strip()
+                collision_reply = call(session, "project_git_merge_apply", {
+                    "plan_id": collision["plan_id"], "confirmed": True,
+                })
+                self.assertTrue(collision_reply["isError"], collision_reply)
+                after = subprocess.check_output(
+                    ["git", "-C", str(paths["new"]), "rev-parse", "refs/heads/mcp-lab/collision"],
+                    env=env, timeout=5, text=True,
+                ).strip()
+                self.assertEqual(after, before)
+
+                recovered = preview("mcp-lab/recovered")
+                plan = recovered["plan"]
+                target_head = plan["target_head"]
+                commit = subprocess.check_output(
+                    ["git", "-C", str(paths["new"]),
+                     "-c", "user.name=Fixture",
+                     "-c", "user.email=fixture@example.invalid",
+                     "commit-tree", plan["result_tree"], "-p", target_head,
+                     "-m", "MCP Lab: merge"],
+                    env=env, timeout=5, text=True,
+                ).strip()
+                git(
+                    base, paths["new"], "update-ref", "refs/heads/mcp-lab/recovered",
+                    commit, "0" * len(target_head),
+                )
+                recovery = call(session, "project_git_merge_apply", {
+                    "plan_id": recovered["plan_id"], "confirmed": True,
+                })
+                self.assertFalse(recovery["isError"], recovery)
+                self.assertEqual(recovery["structuredContent"]["status"], "recovered")
+                self.assertEqual(
+                    recovery["structuredContent"]["receipt"]["commit_sha"], commit
+                )
+                repeated = call(session, "project_git_merge_apply", {
+                    "plan_id": recovered["plan_id"], "confirmed": True,
+                })
+                self.assertFalse(repeated["isError"], repeated)
+                self.assertEqual(repeated["structuredContent"]["status"], "existing")
+
+                normal = preview("mcp-lab/created")
+                created = call(session, "project_git_merge_apply", {
+                    "plan_id": normal["plan_id"], "confirmed": True,
+                })
+                self.assertFalse(created["isError"], created)
+                self.assertEqual(created["structuredContent"]["status"], "created")
+                repeated = call(session, "project_git_merge_apply", {
+                    "plan_id": normal["plan_id"], "confirmed": True,
+                })
+                self.assertFalse(repeated["isError"], repeated)
+                self.assertEqual(repeated["structuredContent"]["status"], "existing")
+
     def test_move_rejects_nested_registered_workspace_and_linked_worktree(self):
         with catalog_fixture() as data:
             base, _, rust, paths, _, _, _, fixture = data
