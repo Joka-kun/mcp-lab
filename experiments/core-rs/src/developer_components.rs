@@ -428,7 +428,9 @@ fn verified_skill_blob_sha(package_dir: &Path, relative: &str) -> Result<String,
         return Err("vendored skill is not a bounded regular file".into());
     }
     let mut data = Vec::with_capacity(before.st_size as usize);
-    (&mut file).take(MAX_SKILL_BYTES + 1).read_to_end(&mut data)?;
+    (&mut file)
+        .take(MAX_SKILL_BYTES + 1)
+        .read_to_end(&mut data)?;
     if data.len() as u64 != before.st_size as u64 || data.len() as u64 > MAX_SKILL_BYTES {
         return Err("vendored skill exceeds its size limit or changed while reading".into());
     }
