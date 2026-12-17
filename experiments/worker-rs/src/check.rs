@@ -114,14 +114,40 @@ pub struct Check {
 
 impl Supervisor {
     pub fn reserve_check(&mut self, run: RunId, attempt: AttemptId) -> Result<Check, ReserveError> {
+        self.check_at(run, attempt, None, Operation::Start, false)
+    }
+
+    /// Reconstruct an already-issued attempt from an authoritative durable
+    /// journal after restart. Never start it again: the Broker may already
+    /// have launched or completed it even if no worker ID was persisted.
+    /// The caller must exclusively own the attempt and restore any persisted
+    /// cancellation intent. Missing Broker evidence is not proof of failure.
+    pub fn recover_check(
+        &mut self,
+        run: RunId,
+        attempt: AttemptId,
+        worker: Option<WorkerId>,
+        cancelling: bool,
+    ) -> Result<Check, ReserveError> {
+        self.check_at(run, attempt, worker, Operation::Status, cancelling)
+    }
+
+    fn check_at(
+        &mut self,
+        run: RunId,
+        attempt: AttemptId,
+        worker: Option<WorkerId>,
+        operation: Operation,
+        cancelling: bool,
+    ) -> Result<Check, ReserveError> {
         Ok(Check {
             reservation: self.reserve(run)?,
             attempt,
-            worker: None,
-            next: Step::Next(Operation::Start),
+            worker,
+            next: Step::Next(operation),
             sent: None,
             sequence: 0,
-            cancelling: false,
+            cancelling,
             expected_result: None,
         })
     }

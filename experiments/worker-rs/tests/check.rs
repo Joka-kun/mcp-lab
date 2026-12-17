@@ -65,6 +65,96 @@ fn synchronous_check_keeps_reservation_until_journal_commit() {
 }
 
 #[test]
+fn recovered_attempt_looks_up_original_key_and_commits_only_after_result() {
+    let mut previous = supervisor();
+    let mut original = previous.reserve_check(10, 11).unwrap();
+    let old_ticket = start(&mut original);
+
+    let mut dispatcher = supervisor();
+    let mut recovered = dispatcher.recover_check(10, 11, None, false).unwrap();
+    assert_eq!(
+        dispatcher.recover_check(10, 11, None, false).unwrap_err(),
+        ReserveError::AlreadyReserved
+    );
+    let lookup = request(&mut recovered, Operation::Status, &key());
+    assert_eq!(
+        recovered.receive(&old_ticket, Reply::Report(8, WorkerState::Done)),
+        Err(Error::Stale)
+    );
+    recovered.receive(&lookup, Reply::Uncertain).unwrap();
+    let lookup = request(&mut recovered, Operation::Status, &key());
+    recovered
+        .receive(&lookup, Reply::Report(8, WorkerState::Done))
+        .unwrap();
+    let result = request(&mut recovered, Operation::Result, &Target::Worker(8));
+    recovered
+        .receive(&result, Reply::Report(8, WorkerState::Done))
+        .unwrap();
+    dispatcher.request_stop();
+    assert_eq!(
+        dispatcher.finish_check(&mut recovered, |_| false),
+        Err(Error::NotCommitted)
+    );
+    assert_eq!(dispatcher.in_flight(), 1);
+    dispatcher
+        .finish_check(&mut recovered, |receipt| {
+            receipt.run_id == 10
+                && receipt.attempt_id == 11
+                && receipt.worker_id == Some(8)
+                && receipt.disposition == Disposition::Passed
+        })
+        .unwrap();
+    assert_eq!(dispatcher.exit_outcome(), Some(Outcome::Clean));
+}
+
+#[test]
+fn recovered_cancellation_reconciles_known_worker_before_retry() {
+    let mut dispatcher = supervisor();
+    let mut recovered = dispatcher.recover_check(10, 11, Some(8), true).unwrap();
+    let status = request(&mut recovered, Operation::Status, &Target::Worker(8));
+    assert_eq!(
+        recovered.receive(&status, Reply::Report(9, WorkerState::Running)),
+        Err(Error::WrongWorker)
+    );
+    recovered
+        .receive(&status, Reply::Report(8, WorkerState::Running))
+        .unwrap();
+    let cancel = request(&mut recovered, Operation::Cancel, &Target::Worker(8));
+    recovered
+        .receive(&cancel, Reply::CancelAck(8, true))
+        .unwrap();
+    let result = request(&mut recovered, Operation::Result, &Target::Worker(8));
+    recovered
+        .receive(&result, Reply::Report(8, WorkerState::Cancelled(None)))
+        .unwrap();
+    assert_eq!(dispatcher.in_flight(), 1);
+    let result = request(&mut recovered, Operation::Result, &Target::Worker(8));
+    recovered
+        .receive(&result, Reply::Report(8, WorkerState::Cancelled(Some(137))))
+        .unwrap();
+    dispatcher
+        .finish_check(&mut recovered, |r| r.disposition == Disposition::Cancelled)
+        .unwrap();
+    assert_eq!(dispatcher.in_flight(), 0);
+}
+
+#[test]
+fn recovered_attempt_still_obeys_capacity_and_shutdown() {
+    let mut dispatcher = supervisor();
+    let _active = dispatcher.recover_check(10, 11, None, false).unwrap();
+    assert_eq!(
+        dispatcher.recover_check(12, 13, None, false).unwrap_err(),
+        ReserveError::SlotsFull
+    );
+    dispatcher.request_stop();
+    assert_eq!(
+        dispatcher.recover_check(12, 13, None, false).unwrap_err(),
+        ReserveError::Stopping
+    );
+    assert_eq!(dispatcher.exit_outcome(), None);
+}
+
+#[test]
 fn lost_start_and_poll_reconcile_without_relaunch() {
     let mut dispatcher = supervisor();
     let mut check = dispatcher.reserve_check(10, 11).unwrap();
