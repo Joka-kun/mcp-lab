@@ -41,10 +41,6 @@ pub(crate) fn supports(name: &str) -> bool {
     )
 }
 
-pub(super) fn fixture_store_lock(parent: &Directory) -> Result<std::fs::File, Failure> {
-    lock(parent, ".issues.lock", true, true)
-}
-
 pub(crate) fn call(path: &Path, name: &str, args: Args, actor: &str) -> Result<Payload, Failure> {
     let root = Fixture::open_disposable(path, false)?;
     // The operator pre-creates this inode. It is not part of any generation.

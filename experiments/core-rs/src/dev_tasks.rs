@@ -199,6 +199,22 @@ struct Task<Text = String> {
     dependents: Vec<Link<Text>>,
 }
 
+// Disposable JSON fixtures coordinate on the existing directory inode.
+// Reopen it for an independent open-file description: duplicating the
+// parent's descriptor would share its flock and defeat mutual exclusion.
+fn fixture_store_lock(parent: &Directory) -> Result<std::fs::File, Failure> {
+    use rustix::fs::{Mode, OFlags, fstat, openat};
+    let file = std::fs::File::from(openat(
+        parent.fd(),
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    crate::fixture::require_owner_only(&fstat(&file)?)?;
+    file.try_lock()?;
+    Ok(file)
+}
+
 /// The fixture-resident Beads store: `beads/<workspace_id>/` with a
 /// config.yaml issue-prefix and an issues.json task list.
 pub(super) struct Store {
@@ -215,7 +231,7 @@ impl Store {
     }
 
     fn load_mut(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Self, Failure> {
-        // The lock itself may create a file. Refuse before any side effect.
+        // Refuse a non-writable fixture before taking the exclusive lock.
         fixture.require_writable()?;
         Self::load_with_lock(fixture, workspace_id, true)
     }
@@ -250,7 +266,7 @@ impl Store {
             .optional_private_subdir(workspace_id)?
             .ok_or_else(|| err("workspace has no initialized Beads store"))?;
         let lock = if exclusive {
-            Some(owner::fixture_store_lock(&store)?)
+            Some(fixture_store_lock(&store)?)
         } else {
             None
         };
@@ -1239,11 +1255,13 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
         let result = (|| -> Result<(), Failure> {
             let fixture = Fixture::open(&path, true)?;
-            let first = owner::fixture_store_lock(fixture.root())?;
-            assert!(owner::fixture_store_lock(fixture.root()).is_err());
+            let first = fixture_store_lock(fixture.root())?;
+            assert!(fixture_store_lock(fixture.root()).is_err());
+            assert_eq!(std::fs::read_dir(&path)?.count(), 0);
             drop(first);
-            let second = owner::fixture_store_lock(fixture.root())?;
+            let second = fixture_store_lock(fixture.root())?;
             drop(second);
+            assert_eq!(std::fs::read_dir(&path)?.count(), 0);
             Ok(())
         })();
         let _ = std::fs::remove_dir_all(&path);
