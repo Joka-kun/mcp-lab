@@ -63,6 +63,26 @@ class CgroupParsingTests(unittest.TestCase):
                          "/sys/fs/cgroup/cpu/cpu.cfs_period_us": "-100000"}):
             self.assertIsNone(cpu_quota_cpus())
 
+    def test_cpu_quota_observes_visible_ancestors(self):
+        files = {
+            "/sys/fs/cgroup/tenant/job/cpu.max": "max 100000",
+            "/sys/fs/cgroup/tenant/cpu.max": "100000 100000",
+            "/sys/fs/cgroup/cpu.max": "200000 100000",
+        }
+        with _fake_path(files):
+            self.assertEqual(cpu_quota_cpus({"v2": "/tenant/job"}), 1.0)
+            files["/sys/fs/cgroup/tenant/job/cpu.max"] = "25000 100000"
+            self.assertEqual(cpu_quota_cpus({"v2": "/tenant/job"}), 0.25)
+        with _fake_path({
+            "/sys/fs/cgroup/cpu/tenant/job/cpu.cfs_quota_us": "-1",
+            "/sys/fs/cgroup/cpu/tenant/cpu.cfs_quota_us": "50000",
+            "/sys/fs/cgroup/cpu/tenant/cpu.cfs_period_us": "100000",
+        }):
+            self.assertEqual(cpu_quota_cpus({"cpu": "/tenant/job"}), 0.5)
+        self.assertEqual(list(resources._group_ancestors("/a/b")), ["/a/b", "/a", "/"])
+        self.assertEqual(list(resources._group_ancestors("/")), ["/"])
+        self.assertEqual(list(resources._group_ancestors("/a/../b")), [])
+
     def test_effective_cpu_count_prefers_affinity(self):
         with patch.object(resources.os, "sched_getaffinity", return_value={0, 1, 2, 3}):
             self.assertEqual(effective_cpu_count(), 4)

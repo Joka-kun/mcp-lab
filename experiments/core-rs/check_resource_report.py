@@ -28,6 +28,20 @@ TEST = "resource_report::matches_actual_resource_report"
 def oracle_cases(registry):
     nested = "user.slice/user-123.slice/app.slice/worker.scope"
     cases = [
+        {"name": "v2 parent-only CPU quota", "affinity": 8, "disk": 2 * 1024 * MIB,
+         "online_count": None, "files": {
+             "/proc/self/cgroup": "0::/tenant/job\n",
+             f"{CG}/tenant/job/cpu.max": "max 100000",
+             f"{CG}/tenant/cpu.max": "100000 100000",
+             f"{CG}/cpu.max": "200000 100000",
+         }},
+        {"name": "v1 parent-only CPU quota", "affinity": 8, "disk": 2 * 1024 * MIB,
+         "online_count": None, "files": {
+             "/proc/self/cgroup": "3:cpu,cpuacct:/tenant/job\n",
+             f"{CG}/cpu/tenant/job/cpu.cfs_quota_us": "-1",
+             f"{CG}/cpu/tenant/cpu.cfs_quota_us": "50000",
+             f"{CG}/cpu/tenant/cpu.cfs_period_us": "100000",
+         }},
         {"name": "rootless nested v2", "affinity": 8, "disk": 2 * 1024 * MIB, "online_count": None,
          "files": {
              "/proc/self/cgroup": f"0::/{nested}\n",

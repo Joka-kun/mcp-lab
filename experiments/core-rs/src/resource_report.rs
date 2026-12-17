@@ -240,6 +240,25 @@ fn group_path_enforces_component_budget() {
     assert_eq!(group_path("/"), Some(""));
 }
 
+// Only visible, validated cgroup paths are traversed. Never use ".." to
+// leave the mounted hierarchy, even in a cgroup namespace.
+fn group_ancestors(group: &str) -> impl Iterator<Item = &str> {
+    let group = group_path(group).map(|relative| {
+        if relative.is_empty() {
+            "/"
+        } else {
+            group.trim_end_matches('/')
+        }
+    });
+    std::iter::successors(group, |path| {
+        if *path == "/" {
+            None
+        } else {
+            Some(&path[..path.rfind('/')?.max(1)])
+        }
+    })
+}
+
 fn quota_fraction(quota: i128, period: i128) -> Option<f64> {
     (quota > 0 && period > 0).then(|| (quota as f64) / (period as f64))
 }
@@ -263,8 +282,9 @@ fn report(probe: &impl Probe) -> ResourceReport {
     let unified = group.v2.unwrap_or("/");
     let read = |key, path| probe.text(key, path);
     let integer = |key, path| read(key, path)?.trim().parse::<i128>().ok();
-    let quota = read(CpuMax, unified)
-        .and_then(|text| {
+    let unified_quota = group_ancestors(unified)
+        .filter_map(|path| {
+            let text = read(CpuMax, path)?;
             let mut fields = text.split_whitespace();
             let quota = fields.next()?.parse().ok()?;
             let period = fields.next()?.parse().ok()?;
@@ -273,10 +293,13 @@ fn report(probe: &impl Probe) -> ResourceReport {
             }
             quota_fraction(quota, period)
         })
-        .or_else(|| {
-            let cpu = group.cpu.unwrap_or("/");
-            quota_fraction(integer(CpuQuotaV1, cpu)?, integer(CpuPeriodV1, cpu)?)
-        });
+        .reduce(f64::min);
+    let legacy_quota = group_ancestors(group.cpu.unwrap_or("/"))
+        .filter_map(|path| {
+            quota_fraction(integer(CpuQuotaV1, path)?, integer(CpuPeriodV1, path)?)
+        })
+        .reduce(f64::min);
+    let quota = min_known(unified_quota, legacy_quota);
     let (keys, path) = match group.v2 {
         Some(path) => ([CpuSetEffective, CpuSet], path),
         None => ([CpuSetEffectiveV1, CpuSetV1], group.cpuset.unwrap_or("/")),
@@ -316,6 +339,38 @@ fn report(probe: &impl Probe) -> ResourceReport {
         memory_bytes: reserve(min_known(headroom, available)),
         disk_bytes: reserve(probe.disk_free().map(i128::from)),
     }
+}
+
+#[test]
+fn parent_cpu_quota_caps_unlimited_and_tighter_descendants() {
+    use std::collections::BTreeMap;
+
+    let mut probe = RecordedProbe {
+        files: BTreeMap::from([
+            ("/proc/self/cgroup".into(), "0::/tenant/job\n".into()),
+            ("/sys/fs/cgroup/tenant/job/cpu.max".into(), "max 100000".into()),
+            ("/sys/fs/cgroup/tenant/cpu.max".into(), "100000 100000".into()),
+            ("/sys/fs/cgroup/cpu.max".into(), "200000 100000".into()),
+        ]),
+        affinity: Some(8),
+        disk: None,
+    };
+    assert_eq!(report(&probe).cpu_slots, Some(1.0));
+    probe.files.insert(
+        "/sys/fs/cgroup/tenant/job/cpu.max".into(),
+        "25000 100000".into(),
+    );
+    assert_eq!(report(&probe).cpu_slots, Some(0.25));
+    probe.files = BTreeMap::from([
+        ("/proc/self/cgroup".into(), "3:cpu,cpuacct:/tenant/job\n".into()),
+        ("/sys/fs/cgroup/cpu/tenant/job/cpu.cfs_quota_us".into(), "-1".into()),
+        ("/sys/fs/cgroup/cpu/tenant/cpu.cfs_quota_us".into(), "50000".into()),
+        ("/sys/fs/cgroup/cpu/tenant/cpu.cfs_period_us".into(), "100000".into()),
+    ]);
+    assert_eq!(report(&probe).cpu_slots, Some(0.5));
+    assert_eq!(group_ancestors("/a/b").collect::<Vec<_>>(), ["/a/b", "/a", "/"]);
+    assert_eq!(group_ancestors("/").collect::<Vec<_>>(), ["/"]);
+    assert_eq!(group_ancestors("/a/../b").count(), 0);
 }
 
 fn mount(fd: &OwnedFd, expected: FsWord) -> bool {

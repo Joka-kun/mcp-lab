@@ -159,23 +159,45 @@ def cpuset_count(group: dict[str, str] | None = None) -> int | None:
     return None
 
 
+def _group_ancestors(group: str):
+    """Yield visible cgroup ancestors, never crossing the mounted root."""
+    if not group.startswith("/") or len(group.encode("utf-8")) > 4096:
+        return
+    relative = group.strip("/")
+    parts = relative.split("/") if relative else []
+    if len(parts) > 64 or any(
+        not part or part in {".", ".."} or any(ord(char) < 32 or ord(char) == 127 for char in part)
+        for part in parts
+    ):
+        return
+    while parts:
+        yield "/" + "/".join(parts)
+        parts.pop()
+    yield "/"
+
+
 def cpu_quota_cpus(group: dict[str, str] | None = None) -> float | None:
-    """CPU quota in whole CPUs from this process's cgroup (v2 or v1)."""
+    """Minimum known CPU quota across visible v2 and v1 ancestors."""
     if group is None:
         group = _group_paths()
-    try:
-        fields = _cgroup_path(group.get("v2", ""), "cpu.max").read_text(encoding="ascii").split()
-        if len(fields) == 2 and fields[0] != "max":
-            quota, period = int(fields[0]), int(fields[1])
-            if quota > 0 and period > 0:
-                return quota / period
-    except (OSError, ValueError):
-        pass
-    quota = _read_int(_cgroup_path("cpu", group.get("cpu", ""), "cpu.cfs_quota_us"))
-    period = _read_int(_cgroup_path("cpu", group.get("cpu", ""), "cpu.cfs_period_us"))
-    if quota is not None and quota > 0 and period is not None and period > 0:
-        return quota / period
-    return None
+    result = None
+    for path in _group_ancestors(group.get("v2", "/")):
+        try:
+            fields = _cgroup_path(path, "cpu.max").read_text(encoding="ascii").split()
+            if len(fields) == 2 and fields[0] != "max":
+                quota, period = int(fields[0]), int(fields[1])
+                if quota > 0 and period > 0:
+                    count = quota / period
+                    result = count if result is None else min(result, count)
+        except (OSError, ValueError):
+            pass
+    for path in _group_ancestors(group.get("cpu", "/")):
+        quota = _read_int(_cgroup_path("cpu", path, "cpu.cfs_quota_us"))
+        period = _read_int(_cgroup_path("cpu", path, "cpu.cfs_period_us"))
+        if quota is not None and quota > 0 and period is not None and period > 0:
+            count = quota / period
+            result = count if result is None else min(result, count)
+    return result
 
 
 def effective_cpu_count() -> int | None:
