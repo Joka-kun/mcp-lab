@@ -286,6 +286,66 @@ mod tests {
     }
 
     #[test]
+    fn legacy_import_rolls_back_run_when_event_insert_fails() -> Result<(), Failure> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+        let root = std::path::Path::new("/tmp")
+            .join(format!("mcp-lab-run-atomic-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let path = root.join(crate::fixture::WRITABLE_DATABASE);
+        let db = Connection::open(&path)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
+        db.execute_batch(
+            "CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, attempt_id TEXT, payload TEXT NOT NULL);
+             CREATE TABLE workflow_events (run_id TEXT, status TEXT, attempt_id TEXT);
+             CREATE TRIGGER reject_event BEFORE INSERT ON workflow_events
+             BEGIN SELECT RAISE(ABORT, 'fixture event failure'); END;",
+        )?;
+        let id = "e".repeat(32);
+        let runs = root.join("runs");
+        let run_path = runs.join(&id);
+        for dir in [&runs, &run_path] {
+            std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+        }
+        let file = run_path.join("run.json");
+        let receipt =
+            format!(r#"{{"id":"{id}","status":"running","attempts":[{{"id":"current"}}]}}"#);
+        std::fs::write(&file, &receipt)?;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+        let fixture = Fixture::open_disposable(&root, true)?;
+        let dir = directory(&fixture, &id)?;
+        assert!(read(&fixture, dir.as_ref(), &id, true, true).is_err());
+        assert!(stored_run(&db, &id)?.is_none());
+        let count = || {
+            db.query_row("SELECT count(*) FROM workflow_events", [], |row| {
+                row.get::<_, i64>(0)
+            })
+        };
+        assert_eq!(count()?, 0);
+        assert_eq!(std::fs::read_to_string(&file)?, receipt);
+        db.execute_batch("DROP TRIGGER reject_event")?;
+        assert_eq!(
+            read(&fixture, dir.as_ref(), &id, true, true)?.status(),
+            "running"
+        );
+        assert_eq!(
+            read(&fixture, dir.as_ref(), &id, true, true)?.status(),
+            "running"
+        );
+        assert_eq!(count()?, 1);
+        assert!(stored_run(&db, &id)?.is_some());
+        Ok(())
+    }
+
+    #[test]
     fn stored_run_checks_byte_budget_and_identity_without_copying_columns() -> Result<(), Failure> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(
