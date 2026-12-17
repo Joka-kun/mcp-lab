@@ -255,29 +255,8 @@ impl Store {
 const MAX_STORE_BYTES: usize = 8 * 1024 * 1024;
 
 fn write_tasks(output: &mut impl std::io::Write, tasks: &[Task]) -> Result<(), Failure> {
-    use std::io::{self, Write};
-    struct Limited<'a, W> {
-        output: &'a mut W,
-        remaining: usize,
-    }
-    impl<W: Write> Write for Limited<'_, W> {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            if data.len() > self.remaining {
-                return Err(io::ErrorKind::FileTooLarge.into());
-            }
-            let written = self.output.write(data)?;
-            self.remaining -= written;
-            Ok(written)
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            self.output.flush()
-        }
-    }
-    let mut limited = Limited {
-        output,
-        remaining: MAX_STORE_BYTES,
-    };
-    serde_json::to_writer(&mut limited, tasks).map_err(|error| {
+    use std::io;
+    crate::write_json_bounded(output, tasks, MAX_STORE_BYTES).map_err(|error| {
         if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
             err("task fixture exceeds limit")
         } else {

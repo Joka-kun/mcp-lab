@@ -153,12 +153,7 @@ fn gateway_socket() -> Result<Option<String>, HostError> {
 }
 
 fn line(payload: &Value, limit: usize) -> Result<Vec<u8>, HostError> {
-    let mut raw = serde_json::to_vec(payload).map_err(|_| HostError("host message too large"))?;
-    raw.push(b'\n');
-    if raw.len() > limit {
-        return Err(HostError("host message too large"));
-    }
-    Ok(raw)
+    crate::json_bytes_bounded(payload, limit, true).map_err(|_| HostError("host message too large"))
 }
 
 const HOST_UNAVAILABLE: HostError = HostError("host unavailable, check state before retrying");

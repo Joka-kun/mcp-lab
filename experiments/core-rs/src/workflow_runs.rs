@@ -156,10 +156,16 @@ pub(super) fn read(
     // JSON normalization can expand a receipt (for example 1e1 -> 10.0).
     // Never persist a row that stored_run cannot subsequently read. Serialize
     // before acquiring the writer lock so large receipts do not extend it.
-    let payload = serde_json::to_string(legacy.data())?;
-    if payload.len() > MAX_RUN_BYTES {
-        return Err("fixture workflow row exceeds its size limit".into());
-    }
+    let payload = crate::json_bytes_bounded(legacy.data(), MAX_RUN_BYTES, false).map_err(
+        |error| -> Failure {
+            if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
+                "fixture workflow row exceeds its size limit".into()
+            } else {
+                error.into()
+            }
+        },
+    )?;
+    let payload = String::from_utf8(payload)?;
     fixture.write(|tx| {
         // Another full process may have imported this receipt while we read it.
         if let Some(run) = stored_run(tx, run_id)? {

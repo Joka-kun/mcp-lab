@@ -56,6 +56,112 @@ use serde::Serialize;
 
 type Failure = Box<dyn Error + Send + Sync>;
 
+/// Serialize with a byte ceiling, including JSON escape expansion. Callers
+/// writing to disk must discard their temporary file on failure.
+fn write_json_bounded(
+    output: &mut impl std::io::Write,
+    value: &(impl Serialize + ?Sized),
+    limit: usize,
+) -> Result<(), serde_json::Error> {
+    use std::io::{self, Write};
+    struct Limited<'a, W> {
+        output: &'a mut W,
+        remaining: usize,
+    }
+    impl<W: Write> Write for Limited<'_, W> {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if data.len() > self.remaining {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            let written = self.output.write(data)?;
+            self.remaining -= written;
+            Ok(written)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.output.flush()
+        }
+    }
+    serde_json::to_writer(
+        &mut Limited {
+            output,
+            remaining: limit,
+        },
+        value,
+    )
+}
+
+/// Serialize a bounded in-memory frame; reserve the delimiter before encoding.
+fn json_bytes_bounded(
+    value: &(impl Serialize + ?Sized),
+    limit: usize,
+    newline: bool,
+) -> Result<Vec<u8>, serde_json::Error> {
+    use std::io::{self, Write};
+    struct Buffer {
+        bytes: Vec<u8>,
+        limit: usize,
+        suffix: usize,
+    }
+    impl Write for Buffer {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            let needed = self.bytes.len() + data.len() + self.suffix;
+            if needed > self.limit {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            if needed > self.bytes.capacity() {
+                let capacity = needed
+                    .max(self.bytes.capacity().saturating_mul(2))
+                    .max(256)
+                    .min(self.limit);
+                self.bytes
+                    .try_reserve_exact(capacity - self.bytes.len())
+                    .map_err(io::Error::other)?;
+            }
+            self.bytes.extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let suffix = usize::from(newline);
+    let mut buffer = Buffer {
+        bytes: Vec::new(),
+        limit,
+        suffix,
+    };
+    serde_json::to_writer(&mut buffer, value)?;
+    if newline {
+        buffer.bytes.push(b'\n');
+    }
+    Ok(buffer.bytes)
+}
+
+#[test]
+fn bounded_json_preserves_wire_and_enforces_exact_byte_limit() {
+    let value = serde_json::json!({"unicode": "Я🙂", "escaped": "\n\u{0001}", "number": 1.0});
+    let expected = serde_json::to_vec(&value).unwrap();
+    for newline in [false, true] {
+        let limit = expected.len() + usize::from(newline);
+        let actual = json_bytes_bounded(&value, limit, newline).unwrap();
+        assert_eq!(&actual[..expected.len()], expected);
+        assert_eq!(actual.len(), limit);
+        assert!(actual.capacity() <= limit);
+        if newline {
+            assert_eq!(actual.last(), Some(&b'\n'));
+        }
+        assert_eq!(
+            json_bytes_bounded(&value, limit - 1, newline)
+                .unwrap_err()
+                .io_error_kind(),
+            Some(std::io::ErrorKind::FileTooLarge)
+        );
+    }
+    let mut output = Vec::new();
+    assert!(write_json_bounded(&mut output, &value, expected.len() - 1).is_err());
+    assert!(output.len() < expected.len());
+}
+
 const HEX: [u8; 16] = *b"0123456789abcdef";
 
 /// Lowercase hex encoding of a byte slice.

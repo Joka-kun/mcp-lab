@@ -121,13 +121,6 @@ fn validate_combine_with(
     Ok(count)
 }
 
-// Fixed fail-closed message for lifecycle steps the fixture cannot yet perform.
-const FAIL_CLOSED: &str = "workflow operation is not implemented on this fixture";
-
-fn fail_closed() -> Result<Payload, Failure> {
-    Err(FAIL_CLOSED.into())
-}
-
 // Real read of one run through the run store (stored row or legacy receipt).
 fn read_run(fixture: &Fixture<'_>, run_id: &str) -> Result<workflow_runs::Run, Failure> {
     let directory = workflow_runs::directory(fixture, run_id)?;

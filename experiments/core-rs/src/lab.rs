@@ -545,11 +545,8 @@ async fn update_call(action: &str, fields: Map<String, Value>) -> Result<Value, 
     }
     let mut payload = fields;
     payload.insert("action".into(), json!(action));
-    let mut raw = serde_json::to_vec(&payload)?;
-    if raw.len() + 1 > REQUEST_LIMIT {
-        return Err(LabError("host message too large").into());
-    }
-    raw.push(b'\n');
+    let raw = crate::json_bytes_bounded(&payload, REQUEST_LIMIT, true)
+        .map_err(|_| LabError("host message too large"))?;
     update_exchange(&socket, raw, UPDATE_TIMEOUT).await
 }
 
