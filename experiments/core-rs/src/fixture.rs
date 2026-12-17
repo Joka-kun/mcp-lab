@@ -1,13 +1,5 @@
-//! The one filesystem boundary for disposable operator-selected fixtures.
-use std::{
-    collections::VecDeque,
-    ffi::{OsStr, OsString},
-    fs::File,
-    io::Read,
-    os::{
-        fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
-        unix::ffi::{OsStrExt, OsStringExt},
-    },
+[... output truncated ...]
+,
     path::{Component, Path, PathBuf},
     time::Duration,
 };
@@ -269,9 +261,8 @@ impl<'a> Fixture<'a> {
 
     fn require_rollback_header(&self, name: &str) -> Result<(), Failure> {
         let mut header = [0u8; 20];
-        self.root
-            .open_checked_file(name, MAX_SNAPSHOT, true)?
-            .read_exact(&mut header)?;
+        let (mut file, _) = self.root.open_checked_file(name, MAX_SNAPSHOT, true)?;
+        file.read_exact(&mut header)?;
         if &header[..16] != b"SQLite format 3\0" || header[18..20] != [1, 1] {
             return Err(FixtureSchemaError::Rollback.into());
         }
@@ -519,6 +510,7 @@ impl Directory {
 
     pub(super) fn open_file(&self, name: &str, max_bytes: u64) -> Result<File, Failure> {
         self.open_checked_file(name, max_bytes, false)
+            .map(|(file, _)| file)
     }
 
     fn open_checked_file(
@@ -526,7 +518,7 @@ impl Directory {
         name: &str,
         max_bytes: u64,
         private: bool,
-    ) -> Result<File, Failure> {
+    ) -> Result<(File, Stat), Failure> {
         let fd = openat(
             &self.0,
             segment(name.as_ref())?,
@@ -538,11 +530,12 @@ impl Directory {
         if private {
             require_owner_only(&stat)?;
         }
-        Ok(File::from(fd))
+        Ok((File::from(fd), stat))
     }
 
     pub(super) fn read_file(&self, name: &str, max_bytes: u64) -> Result<Vec<u8>, Failure> {
-        read_bounded(self.open_file(name, max_bytes)?, max_bytes)
+        let (file, before) = self.open_checked_file(name, max_bytes, false)?;
+        read_bounded(file, &before, max_bytes)
     }
 
     pub(super) fn optional_private_file(
@@ -551,7 +544,7 @@ impl Directory {
         max_bytes: u64,
     ) -> Result<Option<Vec<u8>>, Failure> {
         match self.open_checked_file(name, max_bytes, true) {
-            Ok(file) => read_bounded(file, max_bytes).map(Some),
+            Ok((file, before)) => read_bounded(file, &before, max_bytes).map(Some),
             Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => Ok(None),
             Err(error) => Err(error),
         }
@@ -585,11 +578,21 @@ pub(super) fn same_file_version(a: &Stat, b: &Stat) -> bool {
     )
 }
 
-fn read_bounded(file: File, max_bytes: u64) -> Result<Vec<u8>, Failure> {
-    let mut data = Vec::new();
-    file.take(max_bytes + 1).read_to_end(&mut data)?;
+fn read_bounded(mut file: File, before: &Stat, max_bytes: u64) -> Result<Vec<u8>, Failure> {
+    let size = usize::try_from(before.st_size)?;
+    // The open-time size is already validated. Read at most one extra byte
+    // to detect growth, rather than allocating up to the entire fixture limit.
+    let probe = size
+        .checked_add(1)
+        .ok_or("file exceeds fixture size limit")?;
+    let mut data = Vec::with_capacity(probe);
+    (&mut file).take(probe as u64).read_to_end(&mut data)?;
     if data.len() as u64 > max_bytes {
         return Err("file exceeds fixture size limit".into());
+    }
+    let after = fstat(&file)?;
+    if data.len() != size || !same_file_version(before, &after) {
+        return Err("fixture file changed while it was being read".into());
     }
     Ok(data)
 }
@@ -667,6 +670,59 @@ pub(super) fn is_lowercase_canonical_uuid(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_read_refuses_changes_after_validation() -> Result<(), Failure> {
+        use std::io::Write;
+        let root = temporary_parent();
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let fixture = Fixture::open_disposable(&root, false)?;
+        let directory = fixture.root();
+        let path = root.join("receipt.json");
+        std::fs::write(&path, b"original")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+
+        let (file, before) = directory.open_checked_file("receipt.json", 64, true)?;
+        assert_eq!(read_bounded(file, &before, 64)?, b"original");
+        assert_eq!(directory.read_file("receipt.json", 8)?, b"original");
+        assert_eq!(
+            directory.optional_private_file("receipt.json", 8)?,
+            Some(b"original".to_vec())
+        );
+        std::fs::write(root.join("empty"), b"")?;
+        assert!(directory.read_file("empty", 0)?.is_empty());
+        let (file, before) = directory.open_checked_file("receipt.json", 64, true)?;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)?
+            .write_all(b"!")?;
+        assert!(
+            read_bounded(file, &before, 64).is_err(),
+            "accepted appended receipt"
+        );
+        let (file, before) = directory.open_checked_file("receipt.json", 64, true)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)?
+            .set_len(2)?;
+        assert!(
+            read_bounded(file, &before, 64).is_err(),
+            "accepted truncated receipt"
+        );
+        let (file, before) = directory.open_checked_file("receipt.json", 64, true)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        assert!(
+            read_bounded(file, &before, 64).is_err(),
+            "accepted newly public receipt"
+        );
+        Ok(())
+    }
 
     #[test]
     fn file_version_includes_security_metadata_but_not_access_time() {
