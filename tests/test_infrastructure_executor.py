@@ -271,6 +271,14 @@ class RunBoundariesTests(unittest.TestCase):
 
 
 class EnvironmentPolicyTests(unittest.TestCase):
+
+    def setUp(self) -> None:
+        super().setUp()
+        temporary = tempfile.TemporaryDirectory(prefix="mcp-lab-home-")
+        self.addCleanup(temporary.cleanup)
+        patcher = patch.dict(os.environ, {"HOME": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
     def test_only_absolute_docker_config_is_inherited(self):
         for config in ("", "relative", "/absolute/config"):
             with self.subTest(config=config), patch.dict(

@@ -239,6 +239,9 @@ class ComposeAdapterIntegrationTests(unittest.TestCase):
         )
         self.environment.start()
         self.addCleanup(self.environment.stop)
+        patcher = patch.dict(os.environ, {"HOME": self.temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.project_root = self.root_path / "iso-project"
         self.project_root.mkdir()
         (self.project_root / "compose.yaml").write_text(
