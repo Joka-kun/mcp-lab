@@ -124,9 +124,7 @@ impl BrokerClient {
                     .cloned()
                     .unwrap_or_else(|| Value::Object(Map::new()));
                 if !result.is_object() {
-                    return Err(BrokerError::protocol(
-                        "broker result must be a JSON object",
-                    ));
+                    return Err(BrokerError::protocol("broker result must be a JSON object"));
                 }
                 Ok(result)
             }
@@ -157,10 +155,9 @@ impl BrokerClient {
     ) -> Result<Reply, BrokerError> {
         let operation = operation_name(ticket.operation());
         let mut request = match (ticket.operation(), start_fields) {
-            (Operation::Start, Some(fields)) => fields
-                .as_object()
-                .cloned()
-                .ok_or_else(|| BrokerError::new("invalid", "worker.start fields must be an object"))?,
+            (Operation::Start, Some(fields)) => fields.as_object().cloned().ok_or_else(|| {
+                BrokerError::new("invalid", "worker.start fields must be an object")
+            })?,
             (Operation::Start, None) => {
                 return Err(BrokerError::new(
                     "invalid",
@@ -197,10 +194,7 @@ impl BrokerClient {
                 ));
             }
             (_, Target::Worker(worker)) => {
-                request.insert(
-                    "worker_id".into(),
-                    Value::String(format!("{worker:032x}")),
-                );
+                request.insert("worker_id".into(), Value::String(format!("{worker:032x}")));
             }
         }
 
@@ -296,13 +290,17 @@ fn parse_worker_id(object: &Map<String, Value>) -> Result<WorkerId, BrokerError>
         .get("worker_id")
         .and_then(Value::as_str)
         .ok_or_else(|| BrokerError::protocol("worker response omitted worker_id"))?;
-    if raw.len() != 32 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+    if raw.len() != 32
+        || !raw
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
         return Err(BrokerError::protocol(
             "worker_id must be 32 lowercase hexadecimal characters",
         ));
     }
-    let worker = u128::from_str_radix(raw, 16)
-        .map_err(|_| BrokerError::protocol("worker_id is invalid"))?;
+    let worker =
+        u128::from_str_radix(raw, 16).map_err(|_| BrokerError::protocol("worker_id is invalid"))?;
     if format!("{worker:032x}") != raw {
         return Err(BrokerError::protocol("worker_id is not canonical"));
     }
@@ -367,10 +365,7 @@ mod tests {
     impl SocketDir {
         fn new() -> Self {
             let id = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "mcp-wkr-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir().join(format!("mcp-wkr-{}-{id}", std::process::id()));
             std::fs::create_dir(&path).unwrap();
             Self(path)
         }
@@ -386,10 +381,7 @@ mod tests {
         }
     }
 
-    fn serve_once(
-        directory: &SocketDir,
-        response: Vec<u8>,
-    ) -> thread::JoinHandle<Value> {
+    fn serve_once(directory: &SocketDir, response: Vec<u8>) -> thread::JoinHandle<Value> {
         let listener = UnixListener::bind(directory.socket()).unwrap();
         thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
@@ -450,7 +442,8 @@ mod tests {
         let directory = SocketDir::new();
         let server = serve_once(
             &directory,
-            br#"{"ok":false,"error":{"code":"admission","message":"busy"}}"#.to_vec()
+            br#"{"ok":false,"error":{"code":"admission","message":"busy"}}"#
+                .to_vec()
                 .into_iter()
                 .chain(std::iter::once(b'\n'))
                 .collect(),
@@ -466,7 +459,8 @@ mod tests {
         let directory = SocketDir::new();
         let server = serve_once(
             &directory,
-            br#"{"ok":false,"error":{"code":"error","message":"audit unavailable"}}"#.to_vec()
+            br#"{"ok":false,"error":{"code":"error","message":"audit unavailable"}}"#
+                .to_vec()
                 .into_iter()
                 .chain(std::iter::once(b'\n'))
                 .collect(),
