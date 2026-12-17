@@ -116,7 +116,9 @@ With approval, append `--confirm-merge` to mark a green draft ready and request 
 
 Only after separate production confirmation, run the returned `deployment_argv` on the intended deployment checkout with its persistent Compose configuration. The paired updater checks Broker idleness, keeps the baseline image and snapshots, checks both image IDs, the requested SHA, Core readiness and the tool catalog, and attempts rollback on failure. Retain update-history.jsonl, the image ID, backup locations, main CI run IDs, and a fresh live status. If the script reports an unverified stop or failed restore, follow [recovery](recovery.md) before resuming. Never infer health from the PR state.
 
-Compose now starts the existing queue coordinator as the Core command. Stdio clients continue through `docker compose exec -T mcp mcp-lab server run`. The coordinator drains submitted work and respects Beads readiness. It does not claim arbitrary tasks. Parallelism depends on actual budgets and the job profile. Lightweight worker counts are not a capacity promise for full test suites.
+The Rust preview starts Core in observer mode, Broker and a separate integration
+service. Connect with `docker compose exec -T mcp mcp-lab server run --live-read-only`.
+The observer cannot claim tasks or drain the execution queue.
 
 ## Automatic project integration in the Rust preview
 
@@ -124,7 +126,7 @@ Compose starts the `integration` service with the same image as Core. It reads
 the operator's schema-12 registry and registered Git projects every 30 seconds.
 It has no network or Docker socket. No chat needs to copy run IDs or patches.
 The source registry must already contain approved Worker receipts. A new
-preview installation waits for that registry and does not fabricate runs.
+preview installation creates an empty registry and waits for approved results.
 
 One workspace corresponds to one integration group. The service selects
 two to eight unpublished, approved, verified runs at the current HEAD with

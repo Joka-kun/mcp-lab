@@ -28,30 +28,19 @@ GitHub Issues is an optional channel for bug reports and feature requests. For a
 
 ## Local validation
 
-### Python runtime and packaging
-
-Run these checks when changing the Python runtime or package.
+Use the Rust toolchain pinned in [CI](.github/workflows/ci.yml). The
+[engineering guide](docs/mcp-lab-engineering.md) explains the test boundaries.
 
 ~~~bash
-uv sync --locked --no-dev
-. .venv/bin/activate
-python scripts/validate_components.py
-python -m unittest discover -s tests -t . -v
-python -m compileall -q src tests scripts
-uv pip check
+manifest=experiments/core-rs/Cargo.toml
+cargo +1.99.1 fmt --manifest-path "$manifest" --all -- --check
+cargo +1.99.1 clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings
+cargo +1.99.1 test --manifest-path "$manifest" --locked
+bash scripts/ci/docker_e2e.sh
 git diff --check
 ~~~
 
-### Rust Core and Worker
-
-For Rust changes, run the checks for each affected crate from the checkout root on Linux. Use the toolchain pinned in the [Core parity workflow](.github/workflows/core-rs-parity.yml).
-
-~~~bash
-(cd experiments/core-rs && cargo fmt --all -- --check && cargo test --locked)
-(cd experiments/worker-rs && cargo fmt --all -- --check && cargo test --locked)
-git diff --check
-~~~
-
-Cargo checks do not replace Python validation for changes that affect both runtimes. For parity and native fixtures, follow the prerequisites in the [Rust Core guide](experiments/core-rs/README.md).
+Some independent native and parity checks in `scripts/ci/run-checks.sh` use
+Python. The application and Docker installation do not depend on it.
 
 Record the exact revision and successful checks before merge. When hosted jobs do not start, use an isolated runner and report the checks it actually executed. Production deployment is a separate, explicitly approved operation.

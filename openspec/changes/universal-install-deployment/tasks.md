@@ -23,3 +23,4 @@
   (evidence: clean-clone run, see verification.md)
 - [ ] 10. Qualify paired Core/Broker update and rollback on a disposable two-service
   deployment, including rollback compatibility of the selected Compose configuration.
+- [ ] 11. From base d5e88b802, bootstrap schema 12 in Rust. Check empty live lists, permissions, refusal to overwrite, Compose and CI.

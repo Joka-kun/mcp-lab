@@ -8,21 +8,26 @@ MCP Lab — самостоятельная платформа для ИИ-аге
 
 ## Быстрый старт
 
-Нужны Docker Engine с Compose и закреплённая версия `uv`. Укажите адрес
-доверенного репозитория или своего форка в `MCP_LAB_REPOSITORY_URL`.
+Нужны Git, Docker Engine и Compose v2 на Linux. Укажите адрес доверенного репозитория в `MCP_LAB_REPOSITORY_URL`.
 
 ```bash
 git clone "$MCP_LAB_REPOSITORY_URL" mcp-lab
 cd mcp-lab
 ./mcp-lab install
-./mcp-lab status
+docker compose ps
+docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
-Установка подготавливает состояние, проверяет контрольные суммы компонентов и
-запускает Core и Broker. Подключите доверенный MCP-клиент по stdio командой
-`docker compose exec -T mcp mcp-lab server run`.
+Установщик создаёт пустой реестр SQLite и запускает Core, Broker и сервис
+объединения. Приложение написано на Rust. Для установки не нужны Python,
+uv и Cargo на хосте. Часть проверок CI по-прежнему использует Python.
 
-## Возможности
+В режиме чтения доступны `lab_status`, `workspace_list` и `project_list`.
+Сервис каждые 30 секунд собирает общий патч из 2–8 одобренных результатов
+одного проекта. Для общего дерева нужны отдельные тесты и ревью.
+[Шаблон AGENTS.md для других проектов](../templates/AGENTS.md).
+
+## Запланированные возможности
 
 - Контекст рабочей области, связи задач и поиск по проверенному индексу кода.
 - Контрольные точки и восстановление работы агента в другом чате.

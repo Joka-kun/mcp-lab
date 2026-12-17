@@ -30,7 +30,7 @@ docker compose ps
 ```
 
 Installation prepares local state, builds checksum-verified components and starts
-Core and Broker. Review the [installation guide](INSTALL.md) before installing.
+Core, Broker and the integration service. Review the [installation guide](INSTALL.md) before installing.
 For an existing deployment, follow the [upgrade guide](UPGRADE.md).
 
 Connect a trusted stdio MCP client to the following command.
@@ -40,7 +40,18 @@ docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
 Only lab_status, workspace_list and project_list are available in live mode.
-The lists require an existing registry. The full workflow below remains a migration target.
+A fresh install creates a private SQLite registry. Both lists start empty.
+The application runs on Rust. Shell scripts bootstrap Docker and independent
+CI checks still use Python.
+
+The [integration service](docs/mcp-workflow.md#automatic-project-integration-in-the-rust-preview)
+combines two to eight approved Worker results on a common project HEAD.
+It checks the proposed Git tree every 30 seconds. Running the project's
+test profile and approving the combined result remain separate steps.
+
+Use [AGENTS.md](AGENTS.md) for this repository or the
+[portable agent template](docs/templates/AGENTS.md) in other projects.
+The full workflow below remains a migration target.
 
 ## Platform scope
 

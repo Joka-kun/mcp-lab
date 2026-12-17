@@ -35,25 +35,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -m 700 -p "$state/run" "$state/broker" "$state/projects"
-# Cleanup must cover helpers that fail after partially changing state.
+docker run --rm --network none --read-only --cap-drop ALL --user "$(id -u):$(id -g)" \
+    -v "$state:/state" "$image" registry init
 # Two independent approved Beads attempts on the same registered HEAD.
 # Preserve a dirty worktree to detect accidental application to the source.
 export MCP_LAB_PROJECTS_ROOT="$state/projects"
 workspace=a0000000-0000-4000-8000-000000000001
 repo="$state/projects/batch"
 db="$state/registry/state.sqlite3"
-mkdir -m 700 "$state/registry"
-touch "$state/registry.maintenance.lock" "$db"
-chmod 600 "$state/registry.maintenance.lock" "$db"
 git init -q "$repo"
 git -C "$repo" -c user.name=Smoke -c user.email=smoke@example.invalid commit --allow-empty -qm base
 base=$(git -C "$repo" rev-parse HEAD)
 sqlite3 "$db" <<SQL
-PRAGMA user_version=12;
-CREATE TABLE workspaces(id TEXT PRIMARY KEY, root_path TEXT, name_key TEXT, name TEXT, created_at TEXT);
-INSERT INTO workspaces VALUES('$workspace','$repo','batch','batch','2026-01-01');
-CREATE TABLE workflow_runs(id TEXT PRIMARY KEY, status TEXT, payload TEXT, attempt_id TEXT);
+INSERT INTO workspaces(id, root_path, name_key, name, created_at)
+VALUES('$workspace','$repo','batch','batch','2026-01-01');
 SQL
 for n in 1 2; do
     rid=$(printf '%032x' "$n")
@@ -67,7 +62,7 @@ for n in 1 2; do
     digest=$(sha256sum "$folder/candidate.patch" | cut -d' ' -f1)
     git -C "$repo" reset -q HEAD -- "file-$n"
     sqlite3 "$db" <<SQL
-INSERT INTO workflow_runs VALUES('$rid','verified',json_object(
+INSERT INTO workflow_runs(id,status,payload,attempt_id) VALUES('$rid','verified',json_object(
 'id','$rid','workspace_id','$workspace','workspace_path','$repo','base_commit','$base',
 'beads_task','lab-$n','status','verified','result_sha256','$digest',
 'review',json_object('decision','approved','verified_tree','$tree'),

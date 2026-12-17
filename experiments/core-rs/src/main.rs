@@ -32,6 +32,7 @@ mod projects_cli;
 mod python_text;
 mod queue_ledger;
 mod registry_cli;
+mod registry_init;
 mod resource_report;
 mod scoped_queue;
 mod sessions;
@@ -2271,6 +2272,9 @@ impl ServerHandler for Spike {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
     let argv: Vec<std::ffi::OsString> = env::args_os().skip(1).collect();
+    if argv == ["registry", "init"] {
+        return registry_init::initialize(std::path::Path::new("/state"));
+    }
     // The checkout-only launcher promises these two exact invocations.
     // Keep them on their established paths before broader CLI dispatch.
     match argv.as_slice() {

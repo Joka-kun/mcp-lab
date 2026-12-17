@@ -30,7 +30,7 @@ docker run --rm --pull=never --network none --read-only --user 0:0 \
     --mount "type=bind,src=$state,dst=/state" --entrypoint chown "$image" 65532:65532 /state
 docker run --rm --pull=never --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges --mount "type=bind,src=$state,dst=/state" \
-    --entrypoint mkdir "$image" -m 700 /state/run /state/broker /state/projects
+    "$image" registry init
 # Noclobber protects a competing installer. Compose reads these settings on later calls.
 set -C
 printf '%s\n' "COMPOSE_PROJECT_NAME=$project" "MCP_LAB_IMAGE=$image" \
@@ -41,4 +41,5 @@ compose() {
 }
 compose up --no-build --wait --wait-timeout 90
 compose exec -T mcp mcp-lab --version
+compose exec -T mcp mcp-lab workspace list
 compose ps

@@ -29,7 +29,8 @@ configuration, inspect `docker compose logs` before retrying with
 - Connect via `docker compose exec -T mcp mcp-lab server run --live-read-only`.
 - Stop the project with `docker compose down`. External state survives.
 
-The observer reads an existing operator registry. The preview does not
+Rust creates a private schema-12 SQLite registry for a fresh installation.
+The observer reads that registry without changing it. The preview does not
 migrate live data or provide the full write workflow. Keep production and
 its recovery images separate until migration and rollback are qualified.
 
