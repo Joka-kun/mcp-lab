@@ -8,6 +8,8 @@
 
 ### Текущая проверка
 
+**Queue freshness · `029c710b` / `9a512b2f`:** удалён пятисекундный Python HEAD cache, который принимал cursor после смены Git HEAD и сохранял устаревшие stale_base. Python остаётся независимым oracle для Rust. Regression на реальном Git и SQLite: RED на `06622bdc` → GREEN, ещё три scoped queue tests PASS. Отдельный test_candidate_cursor_survives_old_scoped_activity... падает на SQLite VM-step budget и до, и после патча; не ослаблялся. CI `1c7f5676` также выявил ошибки access oracle, Git status, project import; шесть ImportError discovery уже исправлены параллельным изменением scripts/ci/run-checks.sh. Полный differential CI новой ветки не квалифицирован. Без новых файлов/зависимостей; production не изменён.
+
 **Rust Beads fixture · `2be68dc7`:** индекс заимствованных ID и HashSet для проверки циклов зависимостей вместо повторного линейного поиска; ленивый поиск задач без промежуточного массива совпадений и клонирования ID. Регрессия на цепочке 4096 задач, отказ цикла без мутаций и положительный контроль. Mini-PC, изолированный checkout: 164 PASS, 10 ignored, Clippy и diff check PASS. Асимптотика обхода O(N+E) в среднем, production CPU/RSS и native Beads owner не квалифицированы этим изменением.
 
 
