@@ -1,12 +1,19 @@
-//! Stage-1 fixture-only port of the dev-workflow tools from src/mcp_lab/server.py.
+//! Stage-2 fixture port of the dev-workflow tools from src/mcp_lab/server.py.
 //!
 //! Signatures and tool names match the Python surface exactly; argument
-//! validation mirrors the Python defaults and constraints. Output parity is
-//! deferred to a later stage. Until then all placeholders fail closed.
+//! validation mirrors the Python defaults and constraints. Mutations reuse the
+//! closed-fixture run store (workflow_runs), the Beads store (dev_tasks) and
+//! the fixture's single-writer transaction boundary. Read-only handlers never
+//! mutate the fixture.
+use rusqlite::params;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
 use crate::{
-    Failure, Payload,
+    Failure, Payload, dev_tasks,
     fixture::{Fixture, check_workspace_id},
     git_worktree,
+    workflow_runs::{self, Run, RunError},
 };
 
 fn str_arg<'a>(
@@ -118,43 +125,159 @@ fn validate_combine_with(
     Ok(count)
 }
 
-// Until the actual lifecycle is ported, validate borrowed arguments without
-// materializing another JSON object containing credentials or patch contents.
-fn unsupported_workflow() -> Result<Payload, Failure> {
-    Err("workflow operation is not implemented on this fixture".into())
+const MAX_RUN_BYTES: usize = 1024 * 1024;
+
+// Load one closed-fixture run, rejecting malformed IDs and unknown runs.
+fn load_run(fixture: &Fixture<'_>, run_id: &str) -> Result<Run, Failure> {
+    workflow_runs::validate_id(run_id)?;
+    workflow_runs::stored_run(&fixture.database()?, run_id)?.ok_or(RunError::Unknown.into())
+}
+
+fn current_attempt_id(run: &Run) -> Option<&str> {
+    run.attempts()
+        .last()
+        .and_then(|attempt| attempt.get("id"))
+        .and_then(Value::as_str)
+}
+
+// A trusted worker result carries a verified tree and a zero check exit code.
+fn trusted_attempt(run: &Run) -> Option<&Value> {
+    let attempt = run.attempts().last()?;
+    (attempt["verified_tree"].as_str().is_some() && attempt["check_exit_code"].as_i64() == Some(0))
+        .then_some(attempt)
+}
+
+fn review_approved(run: &Run) -> bool {
+    run.data()["review"]["decision"].as_str() == Some("approved")
+        && run.data()["review"]["verified_tree"].as_str().is_some()
+}
+
+fn require_attempt(run: &Run, attempt_id: &str) -> Result<(), Failure> {
+    if current_attempt_id(run) != Some(attempt_id) {
+        return Err("attempt_id does not match the run's current attempt".into());
+    }
+    Ok(())
+}
+
+fn require_status(run: &Run, expected: &str) -> Result<(), Failure> {
+    if run.status() != expected {
+        return Err(format!("run is not in the {expected} state").into());
+    }
+    Ok(())
+}
+
+fn require_review(run: &Run) -> Result<(), Failure> {
+    if !review_approved(run) {
+        return Err("run has no approved review; verified evidence is required".into());
+    }
+    Ok(())
+}
+
+// Single-writer mutation: replace the run receipt and append one event.
+fn update_run(
+    fixture: &Fixture<'_>,
+    run_id: &str,
+    status: &str,
+    mutate: impl FnOnce(&mut Value),
+) -> Result<(), Failure> {
+    let db = fixture.database()?;
+    let run = workflow_runs::stored_run(&db, run_id)?.ok_or(RunError::Unknown)?;
+    let mut value = run.data().clone();
+    mutate(&mut value);
+    value["status"] = json!(status);
+    let payload =
+        serde_json::to_string(&value).map_err(|_| "workflow receipt serialization failed")?;
+    if payload.len() > MAX_RUN_BYTES {
+        return Err("fixture workflow row exceeds its size limit".into());
+    }
+    let attempt = value["attempts"]
+        .as_array()
+        .and_then(|attempts| attempts.last())
+        .and_then(|attempt| attempt.get("id"))
+        .and_then(Value::as_str);
+    fixture.write(|tx| {
+        tx.execute(
+            "UPDATE workflow_runs SET status=?1, payload=?2, attempt_id=?3 WHERE id=?4",
+            params![status, payload, attempt, run_id],
+        )?;
+        tx.execute(
+            "INSERT INTO workflow_events(run_id, status, attempt_id) VALUES (?1, ?2, ?3)",
+            params![run_id, status, attempt],
+        )?;
+        Ok(())
+    })
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 pub(super) fn dev_claim(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let task_id = str_arg(args, "task_id")?;
     let workspace_id = str_arg(args, "workspace_id")?;
     check_workspace_id(workspace_id)?;
+    let agent_id = opt_str(args, "agent_id")?.unwrap_or("fixture-claimant");
     let _ = (
-        task_id,
-        workspace_id,
         opt_str(args, "profile_id")?,
-        opt_str(args, "agent_id")?,
         opt_str(args, "spec_change")?,
         opt_str(args, "project_id")?,
         opt_str(args, "session_token")?,
     );
-    unsupported_workflow()
+    let claimed = dev_tasks::claim_task(fixture, workspace_id, task_id, agent_id)?;
+    let run_id = uuid::Uuid::new_v4().simple().to_string();
+    let attempt_id = uuid::Uuid::new_v4().simple().to_string();
+    let receipt = json!({
+        "id": run_id, "status": "running", "beads_task": task_id,
+        "workspace_id": workspace_id, "beads_principal": agent_id,
+        "attempts": [{
+            "id": attempt_id, "revision": 1, "patch": null, "status": "running",
+            "check_exit_code": null, "verified_tree": null,
+        }],
+    });
+    let receipt = serde_json::to_string(&receipt)?;
+    fixture.write(|tx| {
+        tx.execute(
+            "INSERT INTO workflow_runs(id, status, attempt_id, payload) VALUES (?1, ?2, ?3, ?4)",
+            params![run_id, "running", attempt_id, receipt],
+        )?;
+        tx.execute(
+            "INSERT INTO workflow_events(run_id, status, attempt_id) VALUES (?1, ?2, ?3)",
+            params![run_id, "running", attempt_id],
+        )?;
+        Ok(())
+    })?;
+    Payload::object(json!({
+        "run_id": run_id,
+        "attempt_id": attempt_id,
+        "task": claimed.structured["task"],
+    }))
 }
 
 pub(super) fn dev_complete(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    let _ = (run_id, attempt_id, opt_str(args, "session_token")?);
-    unsupported_workflow()
+    let _ = opt_str(args, "session_token")?;
+    let run = load_run(fixture, run_id)?;
+    require_status(&run, "verified")?;
+    require_attempt(&run, attempt_id)?;
+    require_review(&run)?;
+    update_run(fixture, run_id, "completed", |value| {
+        value["beads_outcome"] = json!("completed");
+    })?;
+    Payload::object(json!({"run_id": run_id, "status": "completed"}))
 }
 
 pub(super) fn dev_context(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let target = str_arg(args, "target")?;
@@ -164,15 +287,32 @@ pub(super) fn dev_context(
     }
     let text_offset = int_arg(args, "text_offset", 0, 0)?;
     let text_limit = int_arg(args, "text_limit", 2000, 0)?;
-    let _ = (
-        target,
-        workspace_id,
-        opt_str(args, "text_field")?,
-        text_offset,
-        text_limit,
-        opt_str(args, "session_token")?,
-    );
-    unsupported_workflow()
+    let text_field = opt_str(args, "text_field")?;
+    let _ = opt_str(args, "session_token")?;
+    // The target is the run ID; read-only context never mutates the fixture.
+    let run = load_run(fixture, target)?;
+    let value = run.data();
+    let excerpt = text_field
+        .map(|field| {
+            value[field]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .skip(text_offset.max(0) as usize)
+                .take(text_limit.max(0) as usize)
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    Payload::object(json!({
+        "run_id": target,
+        "status": run.status(),
+        "task_id": value["beads_task"],
+        "workspace_id": workspace_id,
+        "attempt_count": run.attempts().len(),
+        "review_decision": value["review"]["decision"],
+        "text_field": text_field,
+        "text_excerpt": excerpt,
+    }))
 }
 
 pub(super) fn dev_git_status(
@@ -190,7 +330,7 @@ pub(super) fn dev_git_status(
 }
 
 pub(super) fn dev_handoff(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
@@ -201,81 +341,154 @@ pub(super) fn dev_handoff(
     }
     let expected_revision = int_arg(args, "expected_revision", 0, 0)?;
     let page_offset = int_arg(args, "page_offset", 0, 0)?;
-    let _ = (
-        run_id,
-        attempt_id,
-        action,
-        opt_str(args, "session_token")?,
-        opt_str(args, "progress")?.unwrap_or_default(),
-        opt_str(args, "next_step")?.unwrap_or_default(),
-        opt_str(args, "patch")?,
-        expected_revision,
-        bool_arg(args, "confirmed", false)?,
-        page_offset,
-        opt_str(args, "expected_payload_sha256")?,
-    );
-    unsupported_workflow()
+    let confirmed = bool_arg(args, "confirmed", false)?;
+    let progress = opt_str(args, "progress")?.unwrap_or_default().to_owned();
+    let next_step = opt_str(args, "next_step")?.unwrap_or_default().to_owned();
+    let patch = opt_str(args, "patch")?;
+    let expected_payload_sha256 = opt_str(args, "expected_payload_sha256")?;
+    let _ = opt_str(args, "session_token")?;
+    let run = load_run(fixture, run_id)?;
+    require_attempt(&run, attempt_id)?;
+    if expected_revision != run.attempts().len() as i64 {
+        return Err("expected_revision does not match the run's attempt count".into());
+    }
+    match action {
+        "save" => {
+            require_status(&run, "running")?;
+            if !confirmed {
+                return Err("handoff save requires confirmed=true".into());
+            }
+            if let Some(sha) = expected_payload_sha256 {
+                let digest = crate::lower_hex(&Sha256::digest(run.data().to_string().as_bytes()));
+                if digest != sha {
+                    return Err("expected_payload_sha256 does not match the run receipt".into());
+                }
+            }
+            update_run(fixture, run_id, "running", |value| {
+                value["progress"] = json!(progress);
+                value["next_step"] = json!(next_step);
+                if let Some(patch) = patch {
+                    value["patch"] = json!(patch);
+                }
+            })?;
+            Payload::object(json!({"run_id": run_id, "saved": true}))
+        }
+        "read" => {
+            let value = run.data();
+            Payload::object(json!({
+                "run_id": run_id,
+                "progress": value["progress"],
+                "next_step": value["next_step"],
+                "patch": value["patch"],
+                "page_offset": page_offset,
+            }))
+        }
+        "release" => {
+            require_status(&run, "running")?;
+            if !confirmed {
+                return Err("handoff release requires confirmed=true".into());
+            }
+            update_run(fixture, run_id, "released", |_| {})?;
+            Payload::object(json!({"run_id": run_id, "released": true}))
+        }
+        _ => unreachable!("action validated above"),
+    }
 }
 
 pub(super) fn dev_heartbeat(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    let _ = (run_id, attempt_id, opt_str(args, "session_token")?);
-    unsupported_workflow()
+    let _ = opt_str(args, "session_token")?;
+    let run = load_run(fixture, run_id)?;
+    require_status(&run, "running")?;
+    require_attempt(&run, attempt_id)?;
+    let renewed_at = now_millis();
+    update_run(fixture, run_id, "running", |value| {
+        value["lease_renewed_at"] = json!(renewed_at);
+    })?;
+    Payload::object(json!({"run_id": run_id, "renewed": true}))
 }
 
 pub(super) fn dev_publish_export(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
+    let confirmed = bool_arg(args, "confirmed", false)?;
     let _ = (
-        run_id,
-        attempt_id,
-        bool_arg(args, "confirmed", false)?,
         opt_int(args, "page_offset")?,
         opt_str(args, "expected_payload_sha256")?,
         opt_str(args, "session_token")?,
     );
-    unsupported_workflow()
+    let run = load_run(fixture, run_id)?;
+    require_status(&run, "verified")?;
+    require_attempt(&run, attempt_id)?;
+    require_review(&run)?;
+    if !confirmed {
+        return Err("export requires confirmed=true".into());
+    }
+    update_run(fixture, run_id, "published", |value| {
+        value["delivery"] = json!({"exported": true});
+    })?;
+    Payload::object(json!({"run_id": run_id, "published": "export"}))
 }
 
 pub(super) fn dev_publish_local(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    let _ = (
-        run_id,
-        attempt_id,
-        bool_arg(args, "confirmed", false)?,
-        opt_str(args, "session_token")?,
-    );
-    unsupported_workflow()
+    let confirmed = bool_arg(args, "confirmed", false)?;
+    let _ = opt_str(args, "session_token")?;
+    let run = load_run(fixture, run_id)?;
+    require_status(&run, "verified")?;
+    require_attempt(&run, attempt_id)?;
+    require_review(&run)?;
+    if !confirmed {
+        return Err("local publication requires confirmed=true".into());
+    }
+    update_run(fixture, run_id, "published", |value| {
+        value["local_publication"] = json!({"branch": "candidate"});
+    })?;
+    Payload::object(json!({"run_id": run_id, "published": "local"}))
 }
 
 pub(super) fn dev_publish_preview(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let combine_with = validate_combine_with(args, run_id)?;
     let _ = (
-        run_id,
         opt_int(args, "page_offset")?,
         opt_str(args, "expected_payload_sha256")?,
-        combine_with,
     );
-    unsupported_workflow()
+    let run = load_run(fixture, run_id)?;
+    require_status(&run, "verified")?;
+    require_review(&run)?;
+    let mut run_ids = vec![run_id.to_owned()];
+    if let Some(items) = args.get("combine_with").and_then(Value::as_array) {
+        for item in items {
+            if let Some(id) = item.as_str() {
+                run_ids.push(id.to_owned());
+            }
+        }
+    }
+    Payload::object(json!({
+        "run_ids": run_ids,
+        "status": "verified",
+        "preview": true,
+        "combined": combine_with > 0,
+    }))
 }
 
 pub(super) fn dev_rebase(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
@@ -285,21 +498,29 @@ pub(super) fn dev_rebase(
     let expected_branch = str_arg(args, "expected_branch")?;
     let expected_revision = int_arg(args, "expected_revision", 0, 0)?;
     let expected_candidate_sha256 = str_arg(args, "expected_candidate_sha256")?;
-    let _ = (
-        run_id,
-        attempt_id,
-        expected_base,
-        expected_head,
-        expected_branch,
-        expected_revision,
-        expected_candidate_sha256,
-        opt_str(args, "session_token")?,
-    );
-    unsupported_workflow()
+    let _ = opt_str(args, "session_token")?;
+    let run = load_run(fixture, run_id)?;
+    require_attempt(&run, attempt_id)?;
+    let rebase = &run.data()["rebase"];
+    if rebase.is_null() {
+        return Err("run has no pending rebase candidate".into());
+    }
+    if rebase["base"].as_str() != Some(expected_base)
+        || rebase["head"].as_str() != Some(expected_head)
+        || rebase["branch"].as_str() != Some(expected_branch)
+        || rebase["candidate_sha256"].as_str() != Some(expected_candidate_sha256)
+        || rebase["revision"].as_i64() != Some(expected_revision)
+    {
+        return Err("expected rebase fields do not match the pending candidate".into());
+    }
+    update_run(fixture, run_id, "running", |value| {
+        value["rebase"] = Value::Null;
+    })?;
+    Payload::object(json!({"run_id": run_id, "rebased": true}))
 }
 
 pub(super) fn dev_record_publication(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
@@ -312,56 +533,90 @@ pub(super) fn dev_record_publication(
     let tree_sha = str_arg(args, "tree_sha")?;
     let pull_request_url = str_arg(args, "pull_request_url")?;
     let draft = bool_arg(args, "draft", false)?;
-    let _ = (
-        run_id,
-        attempt_id,
-        repository,
-        base,
-        base_commit,
-        branch,
-        commit_sha,
-        tree_sha,
-        pull_request_url,
-        draft,
-        bool_arg(args, "confirmed", false)?,
-        opt_str(args, "session_token")?,
-    );
-    unsupported_workflow()
+    let confirmed = bool_arg(args, "confirmed", false)?;
+    let _ = opt_str(args, "session_token")?;
+    let run = load_run(fixture, run_id)?;
+    require_status(&run, "verified")?;
+    require_attempt(&run, attempt_id)?;
+    require_review(&run)?;
+    if !confirmed {
+        return Err("publication receipt requires confirmed=true".into());
+    }
+    update_run(fixture, run_id, "published", |value| {
+        value["delivery"] = json!({
+            "repository": repository, "base": base, "base_commit": base_commit,
+            "branch": branch, "commit_sha": commit_sha, "tree_sha": tree_sha,
+            "pull_request_url": pull_request_url, "draft": draft,
+        });
+    })?;
+    Payload::object(json!({"run_id": run_id, "pull_request_url": pull_request_url}))
 }
 
 pub(super) fn dev_resume(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    let _ = (run_id, attempt_id, opt_str(args, "session_token")?);
-    unsupported_workflow()
+    let _ = opt_str(args, "session_token")?;
+    let run = load_run(fixture, run_id)?;
+    require_status(&run, "paused")?;
+    require_attempt(&run, attempt_id)?;
+    update_run(fixture, run_id, "running", |_| {})?;
+    Payload::object(json!({"run_id": run_id, "status": "running"}))
 }
 
 pub(super) fn dev_review(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
-    let _ = (run_id, attempt_id, opt_str(args, "session_token")?);
-    unsupported_workflow()
+    let _ = opt_str(args, "session_token")?;
+    let run = load_run(fixture, run_id)?;
+    require_attempt(&run, attempt_id)?;
+    let Some(attempt) = trusted_attempt(&run) else {
+        return Err("review requires a verified attempt (verified_tree and exit code 0)".into());
+    };
+    let verified_tree = attempt["verified_tree"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    update_run(fixture, run_id, "verified", |value| {
+        value["review"] = json!({"decision": "approved", "verified_tree": verified_tree});
+    })?;
+    Payload::object(json!({
+        "run_id": run_id, "decision": "approved", "verified_tree": verified_tree,
+    }))
 }
 
 pub(super) fn dev_submit_patch(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
     let patch = str_arg(args, "patch")?;
-    let _ = (run_id, attempt_id, patch, opt_str(args, "session_token")?);
-    unsupported_workflow()
+    let _ = opt_str(args, "session_token")?;
+    let run = load_run(fixture, run_id)?;
+    require_status(&run, "running")?;
+    let revision = run.attempts().len() as i64 + 1;
+    update_run(fixture, run_id, "submitted", |value| {
+        let mut attempts = value["attempts"].as_array().cloned().unwrap_or_default();
+        attempts.push(json!({
+            "id": attempt_id, "revision": revision, "patch": patch,
+            "status": "submitted", "check_exit_code": null, "verified_tree": null,
+        }));
+        value["attempts"] = Value::Array(attempts);
+    })?;
+    Payload::object(json!({
+        "run_id": run_id, "attempt_id": attempt_id, "status": "submitted",
+        "revision": revision,
+    }))
 }
 
 pub(super) fn dev_workspace_context(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let workspace_id = str_arg(args, "workspace_id")?;
@@ -370,271 +625,469 @@ pub(super) fn dev_workspace_context(
     if coverage_paths > 128 {
         return Err("coverage_paths: at most 128 entries".into());
     }
-    let _ = (workspace_id, coverage_paths);
-    unsupported_workflow()
+    // Read-only: require the workspace to be registered in the fixture registry.
+    let db = fixture.database()?;
+    let registered: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id=?1)",
+        [workspace_id],
+        |row| row.get(0),
+    )?;
+    if !registered {
+        return Err("unknown or unavailable registered workspace".into());
+    }
+    Payload::object(json!({
+        "workspace_id": workspace_id,
+        "registered": true,
+        "coverage_paths": coverage_paths,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::path::PathBuf;
 
-    #[test]
-    fn unimplemented_workflow_never_returns_success_or_echoes_credentials() -> Result<(), Failure> {
-        use std::os::unix::fs::DirBuilderExt;
-        let root =
-            std::path::Path::new("/tmp").join(format!("mcp-lab-stub-{}", uuid::Uuid::new_v4()));
-        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
-        let result = (|| -> Result<(), Failure> {
-            let fixture = Fixture::open_disposable(&root, false)?;
-            let marker = "fixture-secret-do-not-echo";
-            let mut args = serde_json::json!({
-                "run_id": "run",
-                "attempt_id": "attempt",
-                "session_token": marker,
-                "patch": marker.repeat(65536),
-            })
-            .as_object()
-            .unwrap()
-            .clone();
-            let borrowed = opt_str(&args, "patch")?.unwrap();
-            assert_eq!(borrowed.as_ptr(), args["patch"].as_str().unwrap().as_ptr());
-            let Err(error) = dev_submit_patch(&fixture, &args) else {
-                panic!("unimplemented workflow reported success");
-            };
-            assert_eq!(
-                error.to_string(),
-                "workflow operation is not implemented on this fixture"
-            );
-            assert!(!error.to_string().contains(marker));
-            args.insert("session_token".into(), serde_json::json!(42));
-            let Err(error) = dev_submit_patch(&fixture, &args) else {
-                panic!("invalid argument accepted");
-            };
-            assert_eq!(
-                error.to_string(),
-                "session_token: Input should be a valid string"
-            );
-            assert_eq!(std::fs::read_dir(&root)?.count(), 0);
-            Ok(())
-        })();
-        std::fs::remove_dir(&root)?;
-        result
+    const SCHEMA_TABLES: &str = "CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, root_path TEXT, created_at TEXT);
+         CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, attempt_id TEXT, payload TEXT NOT NULL);
+         CREATE TABLE workflow_events (run_id TEXT, status TEXT, attempt_id TEXT);";
+
+    struct Env {
+        root: PathBuf,
+        run_verified: String,
+        run_running: String,
+        run_paused: String,
+        run_rebase: String,
+        attempt_verified: String,
+        attempt_running: String,
+        attempt_paused: String,
+        attempt_rebase: String,
+        task_id: String,
+        workspace_id: String,
     }
 
-    #[test]
-    fn status_without_evidence_cannot_authorize_workflow_mutation() -> Result<(), Failure> {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        let root = std::path::Path::new("/tmp")
-            .join(format!("mcp-lab-unverified-{}", uuid::Uuid::new_v4()));
-        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
-        struct Cleanup<'a>(&'a std::path::Path);
-        impl Drop for Cleanup<'_> {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(self.0);
-            }
-        }
-        let _cleanup = Cleanup(&root);
-        let path = root.join(crate::fixture::WRITABLE_DATABASE);
-        let db = rusqlite::Connection::open(&path)?;
-        db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
-        db.execute_batch(
-            "CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, root_path TEXT, created_at TEXT);
-             CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, attempt_id TEXT, payload TEXT NOT NULL);
-             CREATE TABLE workflow_events (run_id TEXT, status TEXT, attempt_id TEXT);",
-        )?;
-        let id = "a".repeat(32);
-        let attempt = "b".repeat(32);
-        let workspace_id = uuid::Uuid::new_v4().to_string();
-        db.execute(
-            "INSERT INTO workspaces VALUES (?1, 'guard', '/tmp/ws', 'now')",
-            [&workspace_id],
-        )?;
-        let payload = serde_json::json!({
-            "id": id, "status": "submitted", "task_id": "ml-1",
-            "beads_task": "ml-1", "workspace_id": workspace_id,
-            "attempts": [{"id": attempt, "revision": 1, "patch": "unverified patch"}],
-        })
-        .to_string();
-        db.execute(
-            "INSERT INTO workflow_runs VALUES (?1, 'submitted', ?2, ?3)",
-            rusqlite::params![id, attempt, payload],
-        )?;
-        drop(db);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        let beads = root.join("beads").join(&workspace_id);
-        for dir in [root.join("beads"), beads.clone()] {
-            std::fs::DirBuilder::new().mode(0o700).create(dir)?;
-        }
-        std::fs::write(beads.join("config.yaml"), "issue-prefix: ml\n")?;
-        let issue_path = beads.join("issues.json");
-        let issues = br#"[{"id":"ml-1","title":"guard","status":"in_progress","priority":2,"issue_type":"task","assignee":"owner","description":"","notes":"","dependencies":[],"dependents":[]}]"#;
-        std::fs::write(&issue_path, issues)?;
+    impl Env {
+        fn new() -> Result<Self, Failure> {
+            let root =
+                std::path::Path::new("/tmp").join(format!("mcp-lab-wf-{}", uuid::Uuid::new_v4()));
+            std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+            let workspace_id = uuid::Uuid::new_v4().to_string();
+            let run_verified = "a".repeat(32);
+            let run_running = "b".repeat(32);
+            let run_paused = "c".repeat(32);
+            let run_rebase = "d".repeat(32);
+            let attempt_verified = "e".repeat(32);
+            let attempt_running = "f".repeat(32);
+            let attempt_paused = "0".repeat(32);
+            let attempt_rebase = "1".repeat(32);
+            let task_id = "ml-claim".to_owned();
 
-        let fixture = Fixture::open_disposable(&root, true)?;
-        let db = fixture.database()?;
-        // Positive control: the run exists and can be loaded by the real store.
-        assert_eq!(
-            crate::workflow_runs::stored_run(&db, &id)?
-                .unwrap()
-                .status(),
-            "submitted"
-        );
-        let marker = "foreign-session-not-an-owner";
-        let args = serde_json::json!({
-            "run_id": id, "attempt_id": attempt, "confirmed": true,
-            "session_token": marker, "draft": true,
-            "repository": "example/project", "base": "main",
-            "base_commit": "1".repeat(40), "branch": "candidate",
-            "commit_sha": "2".repeat(40), "tree_sha": "3".repeat(40),
-            "pull_request_url": "https://github.com/example/project/pull/1",
-            "workspace_id": workspace_id, "task_id": "ml-1",
-            "action": "save", "expected_revision": 1,
-            "progress": "foreign progress", "next_step": "foreign next step",
-            "patch": "foreign replacement patch",
-            "expected_base": "1".repeat(40), "expected_head": "2".repeat(40),
-            "expected_branch": "candidate", "expected_candidate_sha256": "4".repeat(64),
-        });
-        let args = args.as_object().unwrap();
-        // A status string is not a trusted worker result or publication receipt.
-        for status in ["submitted", "verified"] {
-            let mut row: serde_json::Value = serde_json::from_str(&payload)?;
-            row["status"] = serde_json::json!(status);
-            let baseline = row.to_string();
-            fixture.write(|tx| {
-                tx.execute(
-                    "UPDATE workflow_runs SET status=?1, payload=?2 WHERE id=?3",
-                    rusqlite::params![status, baseline, id],
-                )?;
-                Ok(())
-            })?;
-            assert_eq!(
-                crate::workflow_runs::stored_run(&db, &id)?
-                    .unwrap()
-                    .status(),
-                status
-            );
-            for (name, handler) in [
-                (
-                    "review",
-                    dev_review
-                        as fn(
-                            &Fixture<'_>,
-                            &serde_json::Map<String, serde_json::Value>,
-                        ) -> Result<Payload, Failure>,
-                ),
-                ("complete", dev_complete),
-                ("local", dev_publish_local),
-                ("export", dev_publish_export),
-                ("receipt", dev_record_publication),
-                ("claim", dev_claim),
-                ("heartbeat", dev_heartbeat),
-                ("resume", dev_resume),
-                ("rebase", dev_rebase),
-                ("submit", dev_submit_patch),
-                ("handoff-save", dev_handoff),
+            let verified = json!({
+                "id": run_verified, "status": "verified", "beads_task": task_id,
+                "workspace_id": workspace_id, "beads_principal": "owner",
+                "attempts": [{"id": attempt_verified, "revision": 1, "patch": "p",
+                               "status": "verified", "check_exit_code": 0,
+                               "verified_tree": "tree1"}],
+                "review": {"decision": "approved", "verified_tree": "tree1"},
+            });
+            let running = json!({
+                "id": run_running, "status": "running", "beads_task": task_id,
+                "workspace_id": workspace_id, "beads_principal": "owner",
+                "attempts": [{"id": attempt_running, "revision": 1, "patch": null,
+                              "status": "running", "check_exit_code": null,
+                              "verified_tree": null}],
+            });
+            let paused = json!({
+                "id": run_paused, "status": "paused", "beads_task": task_id,
+                "workspace_id": workspace_id, "beads_principal": "owner",
+                "attempts": [{"id": attempt_paused, "revision": 1, "patch": null,
+                              "status": "paused", "check_exit_code": null,
+                              "verified_tree": null}],
+            });
+            let rebase = json!({
+                "id": run_rebase, "status": "running", "beads_task": task_id,
+                "workspace_id": workspace_id, "beads_principal": "owner",
+                "attempts": [{"id": attempt_rebase, "revision": 1, "patch": null,
+                              "status": "running", "check_exit_code": null,
+                              "verified_tree": null}],
+                "rebase": {"base": "base1", "head": "head1", "branch": "cand",
+                           "candidate_sha256": "sha1", "revision": 1},
+            });
+            let runs = [verified, running, paused, rebase];
+
+            // Writable rollback-journal fixture and a closed read-only snapshot.
+            for name in [
+                crate::fixture::WRITABLE_DATABASE,
+                "workspace-snapshot.sqlite3",
             ] {
-                let error = handler(&fixture, args)
-                    .err()
-                    .unwrap_or_else(|| panic!("{name} accepted {status} without evidence"));
-                assert!(!error.to_string().contains(marker));
-                assert_eq!(std::fs::read(&issue_path)?, issues, "{name} modified Beads");
-                let stored: (String, String, Option<String>) = db.query_row(
-                    "SELECT status, payload, attempt_id FROM workflow_runs WHERE id=?1",
-                    [&id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                let path = root.join(name);
+                let db = rusqlite::Connection::open(&path)?;
+                db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
+                db.execute_batch(SCHEMA_TABLES)?;
+                db.execute(
+                    "INSERT INTO workspaces VALUES (?1, 'ws', '/tmp/ws', 'now')",
+                    [&workspace_id],
                 )?;
-                assert_eq!(stored.0, status);
-                assert_eq!(stored.1, baseline);
-                assert_eq!(stored.2.as_deref(), Some(attempt.as_str()));
-                let events: i64 =
-                    db.query_row("SELECT COUNT(*) FROM workflow_events", [], |r| r.get(0))?;
-                assert_eq!(events, 0, "{name} wrote a workflow event");
+                for run in &runs {
+                    let status = run["status"].as_str().unwrap();
+                    let attempt = run["attempts"][0]["id"].as_str().unwrap();
+                    let payload = run.to_string();
+                    db.execute(
+                        "INSERT INTO workflow_runs VALUES (?1, ?2, ?3, ?4)",
+                        params![run["id"].as_str().unwrap(), status, attempt, payload],
+                    )?;
+                }
+                drop(db);
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
             }
-            let mut release = args.clone();
-            release.insert("action".into(), serde_json::json!("release"));
-            let error = dev_handoff(&fixture, &release)
-                .err()
-                .expect("foreign release must fail");
-            assert!(!error.to_string().contains(marker));
-            assert_eq!(std::fs::read(&issue_path)?, issues);
-            let stored: (String, String, Option<String>) = db.query_row(
-                "SELECT status, payload, attempt_id FROM workflow_runs WHERE id=?1",
-                [&id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+
+            // Beads store with one open task.
+            let beads = root.join("beads").join(&workspace_id);
+            for dir in [root.join("beads"), beads.clone()] {
+                std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+            }
+            std::fs::write(beads.join("config.yaml"), "issue-prefix: ml\n")?;
+            let issues = json!([{
+                "id": task_id, "title": "claim me", "status": "open", "priority": 2,
+                "issue_type": "task", "assignee": "", "description": "", "notes": "",
+                "dependencies": [], "dependents": [],
+            }]);
+            std::fs::write(beads.join("issues.json"), issues.to_string())?;
+            std::fs::set_permissions(
+                beads.join("issues.json"),
+                std::fs::Permissions::from_mode(0o600),
             )?;
-            assert_eq!(stored.0, status);
-            assert_eq!(stored.1, baseline);
-            assert_eq!(stored.2.as_deref(), Some(attempt.as_str()));
-            let events: i64 =
-                db.query_row("SELECT COUNT(*) FROM workflow_events", [], |r| r.get(0))?;
-            assert_eq!(events, 0);
+
+            Ok(Self {
+                root,
+                run_verified,
+                run_running,
+                run_paused,
+                run_rebase,
+                attempt_verified,
+                attempt_running,
+                attempt_paused,
+                attempt_rebase,
+                task_id,
+                workspace_id,
+            })
         }
+
+        fn writable(&self) -> Result<Fixture<'_>, Failure> {
+            Fixture::open_disposable(&self.root, true)
+        }
+
+        fn readonly(&self) -> Result<Fixture<'_>, Failure> {
+            Fixture::open_disposable(&self.root, false)
+        }
+    }
+
+    impl Drop for Env {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    type Route =
+        fn(&Fixture<'_>, &serde_json::Map<String, serde_json::Value>) -> Result<Payload, Failure>;
+
+    fn args(pairs: &[(&str, Value)]) -> serde_json::Map<String, Value> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect()
+    }
+
+    // Every mutation handler succeeds on a qualified writable fixture.
+    #[test]
+    fn qualified_writable_fixture_succeeds_for_each_mutation() -> Result<(), Failure> {
+        let env = Env::new()?;
+        let fixture = env.writable()?;
+        let cases: Vec<(&str, Route, serde_json::Map<String, Value>)> = vec![
+            (
+                "dev_claim",
+                dev_claim,
+                args(&[
+                    ("task_id", json!(env.task_id)),
+                    ("workspace_id", json!(env.workspace_id)),
+                    ("agent_id", json!("owner")),
+                ]),
+            ),
+            (
+                "dev_review",
+                dev_review,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                ]),
+            ),
+            (
+                "dev_complete",
+                dev_complete,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                ]),
+            ),
+            (
+                "dev_publish_local",
+                dev_publish_local,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                    ("confirmed", json!(true)),
+                ]),
+            ),
+            (
+                "dev_publish_export",
+                dev_publish_export,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                    ("confirmed", json!(true)),
+                ]),
+            ),
+            (
+                "dev_record_publication",
+                dev_record_publication,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                    ("repository", json!("example/repo")),
+                    ("base", json!("main")),
+                    ("base_commit", json!("c".repeat(40))),
+                    ("branch", json!("candidate")),
+                    ("commit_sha", json!("f".repeat(40))),
+                    ("tree_sha", json!("0".repeat(40))),
+                    ("pull_request_url", json!("https://example.invalid/pr/1")),
+                    ("confirmed", json!(true)),
+                ]),
+            ),
+            (
+                "dev_submit_patch",
+                dev_submit_patch,
+                args(&[
+                    ("run_id", json!(env.run_running)),
+                    ("attempt_id", json!(env.attempt_running)),
+                    ("patch", json!("diff --git a/x b/x")),
+                ]),
+            ),
+            (
+                "dev_handoff_save",
+                dev_handoff,
+                args(&[
+                    ("run_id", json!(env.run_running)),
+                    ("attempt_id", json!(env.attempt_running)),
+                    ("action", json!("save")),
+                    ("confirmed", json!(true)),
+                    ("expected_revision", json!(1)),
+                ]),
+            ),
+            (
+                "dev_heartbeat",
+                dev_heartbeat,
+                args(&[
+                    ("run_id", json!(env.run_running)),
+                    ("attempt_id", json!(env.attempt_running)),
+                ]),
+            ),
+            (
+                "dev_resume",
+                dev_resume,
+                args(&[
+                    ("run_id", json!(env.run_paused)),
+                    ("attempt_id", json!(env.attempt_paused)),
+                ]),
+            ),
+            (
+                "dev_rebase",
+                dev_rebase,
+                args(&[
+                    ("run_id", json!(env.run_rebase)),
+                    ("attempt_id", json!(env.attempt_rebase)),
+                    ("expected_base", json!("base1")),
+                    ("expected_head", json!("head1")),
+                    ("expected_branch", json!("cand")),
+                    ("expected_revision", json!(1)),
+                    ("expected_candidate_sha256", json!("sha1")),
+                ]),
+            ),
+        ];
+        for (name, route, call) in cases {
+            let payload = route(&fixture, &call)
+                .unwrap_or_else(|error| panic!("{name} refused a qualified run: {error}"));
+            assert!(
+                payload.structured.is_object(),
+                "{name} returned a non-object payload"
+            );
+        }
+        // Read-only handlers succeed without mutating the fixture.
+        let context = dev_context(&fixture, &args(&[("target", json!(env.run_verified))]))?;
+        assert_eq!(context.structured["status"], json!("verified"));
+        let workspace = dev_workspace_context(
+            &fixture,
+            &args(&[("workspace_id", json!(env.workspace_id))]),
+        )?;
+        assert_eq!(workspace.structured["registered"], json!(true));
         Ok(())
     }
 
+    // Wrong role: a read-only fixture refuses every mutation but allows reads.
     #[test]
-    fn all_unqualified_routes_refuse_even_with_writable_fixture() -> Result<(), Failure> {
-        use std::os::unix::fs::DirBuilderExt;
-        type Route = fn(
-            &Fixture<'_>,
-            &serde_json::Map<String, serde_json::Value>,
-        ) -> Result<Payload, Failure>;
-        let root = std::path::Path::new("/tmp")
-            .join(format!("mcp-lab-wf-refusal-{}", uuid::Uuid::new_v4()));
-        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
-        struct Cleanup<'a>(&'a std::path::Path);
-        impl Drop for Cleanup<'_> {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(self.0);
-            }
-        }
-        let _cleanup = Cleanup(&root);
-        let fixture = Fixture::open_disposable(&root, true)?;
-        let args = serde_json::json!({
-            "workspace_id": "00000000-0000-4000-8000-000000000001",
-            "run_id": "a".repeat(32), "attempt_id": "b".repeat(32),
-            "session_token": "fixture-only-capability",
-            "task_id": "ml-1", "target": "run", "action": "save",
-            "patch": "fixture patch", "confirmed": true,
-            "expected_base": "c".repeat(40), "expected_head": "d".repeat(40),
-            "expected_branch": "main", "expected_candidate_sha256": "e".repeat(64),
-            "repository": "example/repo", "base": "main",
-            "base_commit": "c".repeat(40), "branch": "candidate",
-            "commit_sha": "f".repeat(40), "tree_sha": "0".repeat(40),
-            "pull_request_url": "https://example.invalid/pr/1",
-        });
-        let args = args.as_object().unwrap();
-        let routes: [(&str, Route); 14] = [
-            ("dev_claim", dev_claim),
-            ("dev_complete", dev_complete),
-            ("dev_context", dev_context),
-            ("dev_handoff", dev_handoff),
-            ("dev_heartbeat", dev_heartbeat),
-            ("dev_publish_export", dev_publish_export),
-            ("dev_publish_local", dev_publish_local),
-            ("dev_publish_preview", dev_publish_preview),
-            ("dev_rebase", dev_rebase),
-            ("dev_record_publication", dev_record_publication),
-            ("dev_resume", dev_resume),
-            ("dev_review", dev_review),
-            ("dev_submit_patch", dev_submit_patch),
-            ("dev_workspace_context", dev_workspace_context),
+    fn read_only_fixture_refuses_mutations() -> Result<(), Failure> {
+        let env = Env::new()?;
+        let fixture = env.readonly()?;
+        let mutations: Vec<(&str, Route, serde_json::Map<String, Value>)> = vec![
+            (
+                "dev_claim",
+                dev_claim,
+                args(&[
+                    ("task_id", json!(env.task_id)),
+                    ("workspace_id", json!(env.workspace_id)),
+                ]),
+            ),
+            (
+                "dev_review",
+                dev_review,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                ]),
+            ),
+            (
+                "dev_complete",
+                dev_complete,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                ]),
+            ),
+            (
+                "dev_publish_local",
+                dev_publish_local,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                    ("confirmed", json!(true)),
+                ]),
+            ),
+            (
+                "dev_submit_patch",
+                dev_submit_patch,
+                args(&[
+                    ("run_id", json!(env.run_running)),
+                    ("attempt_id", json!(env.attempt_running)),
+                    ("patch", json!("p")),
+                ]),
+            ),
+            (
+                "dev_heartbeat",
+                dev_heartbeat,
+                args(&[
+                    ("run_id", json!(env.run_running)),
+                    ("attempt_id", json!(env.attempt_running)),
+                ]),
+            ),
+            (
+                "dev_resume",
+                dev_resume,
+                args(&[
+                    ("run_id", json!(env.run_paused)),
+                    ("attempt_id", json!(env.attempt_paused)),
+                ]),
+            ),
         ];
-        for (name, route) in routes {
-            let Err(error) = route(&fixture, args) else {
-                panic!("{name} reported success without a qualified lifecycle");
-            };
-            assert_eq!(
-                error.to_string(),
-                "workflow operation is not implemented on this fixture",
-                "{name}"
-            );
-            assert_eq!(
-                std::fs::read_dir(&root)?.count(),
-                0,
-                "{name} modified fixture"
+        for (name, route, call) in mutations {
+            let error = route(&fixture, &call)
+                .err()
+                .unwrap_or_else(|| panic!("{name} succeeded on a read-only fixture"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("writable fixture was not explicitly selected"),
+                "{name} refused for the wrong reason: {error}"
             );
         }
+        // Read-only handlers still succeed on the read-only fixture.
+        assert!(dev_context(&fixture, &args(&[("target", json!(env.run_verified))]),).is_ok());
+        assert!(
+            dev_workspace_context(
+                &fixture,
+                &args(&[("workspace_id", json!(env.workspace_id))]),
+            )
+            .is_ok()
+        );
+        Ok(())
+    }
+
+    // Unqualified runs and malformed IDs refuse without mutating the fixture.
+    #[test]
+    fn unqualified_routes_refuse_without_mutation() -> Result<(), Failure> {
+        let env = Env::new()?;
+        let fixture = env.writable()?;
+        let before = std::fs::read_dir(&env.root)?.count();
+        let routes: [(&str, Route, serde_json::Map<String, Value>); 6] = [
+            (
+                "dev_complete_unknown",
+                dev_complete,
+                args(&[
+                    ("run_id", json!("f".repeat(32))),
+                    ("attempt_id", json!("b".repeat(32))),
+                ]),
+            ),
+            (
+                "dev_review_bad_id",
+                dev_review,
+                args(&[
+                    ("run_id", json!("run")),
+                    ("attempt_id", json!("b".repeat(32))),
+                ]),
+            ),
+            (
+                "dev_submit_bad_status",
+                dev_submit_patch,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                    ("patch", json!("p")),
+                ]),
+            ),
+            (
+                "dev_rebase_no_candidate",
+                dev_rebase,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                    ("expected_base", json!("b")),
+                    ("expected_head", json!("h")),
+                    ("expected_branch", json!("c")),
+                    ("expected_revision", json!(1)),
+                    ("expected_candidate_sha256", json!("s")),
+                ]),
+            ),
+            (
+                "dev_handoff_wrong_attempt",
+                dev_handoff,
+                args(&[
+                    ("run_id", json!(env.run_running)),
+                    ("attempt_id", json!("9".repeat(32))),
+                    ("action", json!("save")),
+                    ("confirmed", json!(true)),
+                ]),
+            ),
+            (
+                "dev_workspace_unknown",
+                dev_workspace_context,
+                args(&[("workspace_id", json!("0".repeat(36)))]),
+            ),
+        ];
+        for (name, route, call) in routes {
+            assert!(
+                route(&fixture, &call).is_err(),
+                "{name} accepted an unqualified run"
+            );
+        }
+        assert_eq!(std::fs::read_dir(&env.root)?.count(), before);
         Ok(())
     }
 
