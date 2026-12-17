@@ -761,8 +761,7 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<UniqueObject<true>>(raw).is_err());
         }
-        let raw =
-            r#"{"ok":true,"result":{"state":"done","exit_code":0,"metadata":{"n":1,"n":2}}}"#;
+        let raw = r#"{"ok":true,"result":{"state":"done","exit_code":0,"metadata":{"n":1,"n":2}}}"#;
         let actual = serde_json::from_str::<UniqueObject<true>>(raw).unwrap().0;
         assert_eq!(
             Value::Object(actual),
