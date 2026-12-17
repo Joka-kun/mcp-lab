@@ -10,7 +10,7 @@
 use std::os::unix::fs::MetadataExt;
 use std::{
     collections::BTreeMap,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, Read, Write},
     net::Shutdown,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -268,12 +268,36 @@ fn exchange(path: &str, payload: &Value, timeout: Duration) -> Result<Value, Hos
     parse_reply(&response)
 }
 
-fn read_host_frame(reader: impl Read) -> Result<Vec<u8>, HostError> {
+fn read_host_frame(mut reader: impl Read) -> Result<Vec<u8>, HostError> {
+    // One sentinel byte distinguishes a full frame from an oversized one.
+    // Bound capacity as well as length, and avoid a second heap read buffer.
+    const CAP: usize = REPLY_LIMIT + 1;
     let mut response = Vec::new();
-    BufReader::new(reader)
-        .take((REPLY_LIMIT + 1) as u64)
-        .read_until(b'\n', &mut response)
-        .map_err(|_| HOST_UNAVAILABLE)?;
+    let mut chunk = [0_u8; 8192];
+    while response.len() < CAP {
+        let remaining = (CAP - response.len()).min(chunk.len());
+        let count = match reader.read(&mut chunk[..remaining]) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(HOST_UNAVAILABLE),
+        };
+        let newline = chunk[..count].iter().position(|byte| *byte == b'\n');
+        let used = newline.map_or(count, |index| index + 1);
+        let needed = response.len() + used;
+        if needed > response.capacity() {
+            let capacity = needed
+                .max(response.capacity().saturating_mul(2))
+                .clamp(256, CAP);
+            response
+                .try_reserve_exact(capacity - response.len())
+                .map_err(|_| HOST_UNAVAILABLE)?;
+        }
+        response.extend_from_slice(&chunk[..used]);
+        if newline.is_some() {
+            break;
+        }
+    }
     if response.len() > REPLY_LIMIT && !response.ends_with(b"\n") {
         return Err(HostError("invalid or oversized host response"));
     }
@@ -3444,6 +3468,46 @@ mod host_frame_tests {
     }
 
     #[test]
+    fn fragmented_host_frames_bound_allocated_capacity() {
+        struct Fragmented {
+            remaining: usize,
+            interrupted: bool,
+        }
+        impl Read for Fragmented {
+            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+                if !self.interrupted {
+                    self.interrupted = true;
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let count = self.remaining.min(out.len()).min(3001);
+                out[..count].fill(b'x');
+                self.remaining -= count;
+                if self.remaining == 0 && count != 0 {
+                    out[count - 1] = b'\n';
+                }
+                Ok(count)
+            }
+        }
+        for size in [17, 8193, REPLY_LIMIT - 1, REPLY_LIMIT, REPLY_LIMIT + 1] {
+            let frame = read_host_frame(Fragmented {
+                remaining: size,
+                interrupted: false,
+            })
+            .unwrap();
+            assert_eq!(frame.len(), size);
+            assert!(frame.ends_with(b"\n"));
+            assert!(frame.capacity() <= REPLY_LIMIT + 1);
+        }
+        assert!(
+            read_host_frame(Fragmented {
+                remaining: REPLY_LIMIT + 2,
+                interrupted: false
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
     fn buffered_frame_preserves_boundaries_and_errors() {
         for size in [
             0,
@@ -3467,6 +3531,7 @@ mod host_frame_tests {
                 } else {
                     let frame = actual.unwrap();
                     assert_eq!(frame.len(), size + usize::from(newline));
+                    assert!(frame.capacity() <= REPLY_LIMIT + 1);
                     assert_eq!(frame.ends_with(b"\n"), newline);
                 }
             }
