@@ -6,12 +6,15 @@
 use crate::check::{Operation, Refusal, Reply, Target, Ticket, WorkerId, WorkerState};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
+    fs::{AtFlags, FileType, Mode, OFlags, Stat, open, statat},
     io::Errno,
     net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with, sockopt},
+    process::geteuid,
 };
 use serde_json::{Map, Value};
 use std::io::{self, Read, Write};
 use std::num::NonZeroI32;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -263,6 +266,24 @@ fn remaining_timeout(started: Instant, timeout: Duration) -> Result<Duration, Br
     Ok(remaining)
 }
 
+// Match the existing Broker's owner-only socket contract. This is endpoint
+// validation, not authentication of a particular process with the same UID.
+fn socket_stat(dir: impl AsFd, name: &Path) -> Result<Stat, BrokerError> {
+    let stat = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(|error| BrokerError::io("socket metadata", error.into()))?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::Socket
+        || stat.st_mode & 0o7777 != 0o600
+        || stat.st_uid != geteuid().as_raw()
+        || stat.st_nlink != 1
+    {
+        return Err(BrokerError::new(
+            "endpoint",
+            "broker socket is not owner-private",
+        ));
+    }
+    Ok(stat)
+}
+
 // Linux Unix-socket connect can block when the accept backlog is full.
 // Use a nonblocking descriptor; a full backlog is an uncertain transport
 // failure, never an authoritative worker admission refusal.
@@ -272,7 +293,24 @@ fn connect_broker(
     timeout: Duration,
 ) -> Result<UnixStream, BrokerError> {
     remaining_timeout(started, timeout)?;
-    let address = SocketAddrUnix::new(path)
+    let parent = path
+        .parent()
+        .ok_or_else(|| BrokerError::new("endpoint", "broker socket has no parent"))?;
+    let name = Path::new(
+        path.file_name()
+            .ok_or_else(|| BrokerError::new("endpoint", "broker socket has no filename"))?,
+    );
+    let dir = open(
+        parent,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| BrokerError::io("socket directory", error.into()))?;
+    let before = socket_stat(&dir, name)?;
+    // Linux connect has no dirfd variant. Anchor the socket name to the
+    // opened directory, just as Core's existing Broker health probe does.
+    let anchored = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name);
+    let address = SocketAddrUnix::new(&anchored)
         .map_err(|error| BrokerError::io("socket address", error.into()))?;
     let fd = socket_with(
         AddressFamily::UNIX,
@@ -308,6 +346,13 @@ fn connect_broker(
                 .map_err(|error| BrokerError::io("connect", error.into()))?;
         }
         Err(error) => return Err(BrokerError::io("connect", error.into())),
+    }
+    let after = socket_stat(&dir, name)?;
+    if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) {
+        return Err(BrokerError::new(
+            "endpoint",
+            "broker socket changed during connect",
+        ));
     }
     remaining_timeout(started, timeout)?;
     let stream = UnixStream::from(fd);
@@ -504,6 +549,11 @@ mod tests {
 
     fn serve_once(directory: &SocketDir, response: Vec<u8>) -> thread::JoinHandle<Value> {
         let listener = UnixListener::bind(directory.socket()).unwrap();
+        std::fs::set_permissions(
+            directory.socket(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )
+        .unwrap();
         thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream);
@@ -737,6 +787,39 @@ mod tests {
     }
 
     #[test]
+    fn rejects_nonprivate_and_symlink_endpoints_before_connect() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let directory = SocketDir::new();
+        let path = directory.socket();
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+        let client = BrokerClient::new(&path, Duration::from_secs(1)).unwrap();
+        assert_eq!(
+            client
+                .call(&json!({"operation":"health"}))
+                .unwrap_err()
+                .code(),
+            "endpoint"
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let alias = path.with_file_name("alias.sock");
+        symlink(&path, &alias).unwrap();
+        let client = BrokerClient::new(alias, Duration::from_secs(1)).unwrap();
+        assert_eq!(
+            client
+                .call(&json!({"operation":"health"}))
+                .unwrap_err()
+                .code(),
+            "endpoint"
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
     fn full_accept_backlog_never_blocks_connect() {
         use rustix::net::{bind, listen};
         let directory = SocketDir::new();
@@ -749,6 +832,8 @@ mod tests {
         )
         .unwrap();
         bind(&listener, &SocketAddrUnix::new(&path).unwrap()).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         listen(&listener, 0).unwrap();
         let _pending = UnixStream::connect(&path).unwrap();
         let started = Instant::now();

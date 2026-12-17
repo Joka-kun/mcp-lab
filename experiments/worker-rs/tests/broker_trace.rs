@@ -90,6 +90,11 @@ fn replay_disposable_broker_trace() {
     assert_eq!(traces.as_object().unwrap().len(), cases.len());
     let directory = SocketDir::new();
     let listener = UnixListener::bind(directory.socket()).unwrap();
+    std::fs::set_permissions(
+        directory.socket(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
     let client = BrokerClient::new(directory.socket(), Duration::from_secs(2)).unwrap();
     for (name, attempt, expected) in cases {
         let mut dispatcher = Supervisor::new(1.try_into().unwrap());
