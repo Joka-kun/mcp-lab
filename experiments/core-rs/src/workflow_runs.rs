@@ -139,7 +139,7 @@ fn parse_receipt(bytes: &[u8]) -> Result<Value, RunError> {
         .map_err(|_| RunError::InvalidReceipt)
 }
 
-fn validate(run: &Value, id: &str) -> Result<(), RunError> {
+fn validate<'a>(run: &'a Value, id: &str) -> Result<Option<&'a str>, RunError> {
     if !run.is_object() || run["id"].as_str() != Some(id) {
         return Err(RunError::WrongReceiptId);
     }
@@ -150,8 +150,7 @@ fn validate(run: &Value, id: &str) -> Result<(), RunError> {
     {
         return Err(RunError::InvalidReceipt);
     }
-    current_attempt(run)?;
-    Ok(())
+    current_attempt(run)
 }
 
 // The SQLite attempt index is also used for compare-and-swap completion.
@@ -178,22 +177,21 @@ pub(super) fn stored_run(db: &Connection, run_id: &str) -> Result<Option<Run>, F
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
-    // SQLite owns these column buffers until the next step. Parse in place
-    // instead of copying the entire receipt into a temporary Rust String.
+    // SQLite owns these column buffers until the next step. Parse the TEXT
+    // bytes in place: the JSON decoder checks UTF-8 while decoding strings,
+    // so a separate whole-receipt UTF-8 pass is unnecessary.
     let status = row.get_ref(0)?.as_str()?;
     let payload = match row.get_ref(1)? {
         ValueRef::Null => return Err("fixture workflow row exceeds its size limit".into()),
-        value => value.as_str()?,
+        ValueRef::Text(bytes) => bytes,
+        _ => return Err(RunError::InvalidReceipt.into()),
     };
-    let run = parse_receipt(payload.as_bytes())?;
+    let run = parse_receipt(payload)?;
     let attempt = match row.get_ref(2)? {
         ValueRef::Null => None,
         value => Some(value.as_str()?),
     };
-    if validate(&run, run_id).is_err()
-        || run["status"].as_str() != Some(status)
-        || current_attempt(&run)? != attempt
-    {
+    if validate(&run, run_id).ok() != Some(attempt) || run["status"].as_str() != Some(status) {
         return Err("inconsistent workflow identity in closed fixture".into());
     }
     Ok(Some(Run(run)))
@@ -222,7 +220,7 @@ fn legacy_run(directory: Option<&Directory>, run_id: &str) -> Result<Run, Failur
         .map_err(|_| RunError::UnavailableReceipt)?
         .ok_or(RunError::Unknown)?;
     let run = parse_receipt(&receipt)?;
-    validate(&run, run_id)?;
+    let _ = validate(&run, run_id)?;
     Ok(Run(run))
 }
 
@@ -391,6 +389,44 @@ mod tests {
             stored_run(&db, &id).err().unwrap().to_string(),
             "inconsistent workflow identity in closed fixture"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn stored_receipt_text_bytes_still_require_valid_utf8() -> Result<(), Failure> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT, payload TEXT, attempt_id TEXT);",
+        )?;
+        let id = "d".repeat(32);
+        let valid = serde_json::json!({
+            "id": id, "status": "running", "attempts": [{"id":"current"}],
+            "evidence": "日本語🙂"
+        })
+        .to_string();
+        db.execute(
+            "INSERT INTO workflow_runs VALUES (?1, 'running', ?2, 'current')",
+            params![id, valid],
+        )?;
+        assert_eq!(
+            stored_run(&db, &id)?.unwrap().data()["evidence"],
+            "日本語🙂"
+        );
+        let mut invalid = valid.into_bytes();
+        let index = invalid.iter().position(|byte| !byte.is_ascii()).unwrap();
+        invalid[index] = 0xff;
+        db.execute(
+            "UPDATE workflow_runs SET payload=CAST(?1 AS TEXT)",
+            [&invalid],
+        )?;
+        assert!(stored_run(&db, &id).is_err());
+        let blob = serde_json::json!({
+            "id": id, "status": "running", "attempts": [{"id":"current"}]
+        })
+        .to_string()
+        .into_bytes();
+        db.execute("UPDATE workflow_runs SET payload=?1", [&blob])?;
+        assert!(stored_run(&db, &id).is_err());
         Ok(())
     }
 
