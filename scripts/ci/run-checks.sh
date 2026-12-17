@@ -232,7 +232,7 @@ if stamp()["git_sha"] != sys.argv[1]:
     sys.exit("Unexpected image build SHA")
 ' "$sha"
 fi
-check "unit-and-mcp-tests" env MCP_LAB_CI_WORKER_IMAGE="$worker_image" "$py" -m unittest discover -s tests
+check "unit-and-mcp-tests" env MCP_LAB_CI_WORKER_IMAGE="$worker_image" "$py" -m unittest discover -s tests -t .
 if [[ "$mode" != --all ]]; then
     check "docker-build" docker build -q --build-arg "MCP_LAB_GIT_SHA=$sha" -t "$candidate" .
 fi
@@ -275,7 +275,7 @@ check "private-metadata"    "$py" scripts/ci/smoke_private_metadata.py
 check "beads-lifecycle"     bash scripts/ci/smoke_beads.sh
 check "beads-bootstrap"     bash scripts/ci/smoke_beads_bootstrap.sh
 check "beads-mcp-integration" env MCP_LAB_TEST_BEADS_BIN="$BEADS_BIN" "$py" \
-    -m unittest discover -s tests -p test_integration_beads.py
+    -m unittest discover -s tests -t . -p test_integration_beads.py
 check "codebase-memory"     "$py" scripts/ci/smoke_codebase_memory.py
 maybe "gitleaks" gitleaks git --log-opts=HEAD --redact --exit-code 1 --no-banner "$root"
 
