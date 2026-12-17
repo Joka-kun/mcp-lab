@@ -153,6 +153,12 @@ class LocalTransport(unittest.TestCase):
                 self.assertEqual(http.post(url, headers={**headers, key: value},
                                            json=INITIALIZE).status_code, 403)
             self.assertEqual(http.post(url, headers=headers, content=b"x" * 65537).status_code, 413)
+            # Rejected initialization requests must not consume a session slot.
+            for _ in range(4):
+                duplicate_version = [*headers.items(), ("Mcp-Protocol-Version", PROTOCOL),
+                                     ("Mcp-Protocol-Version", PROTOCOL)]
+                self.assertEqual(http.post(url, headers=duplicate_version,
+                                           json=INITIALIZE).status_code, 400)
             first = http.post(url, headers=headers, json=INITIALIZE)
             self.assertEqual(first.status_code, 200)
             self.assertIn("text/event-stream", first.headers["content-type"])
