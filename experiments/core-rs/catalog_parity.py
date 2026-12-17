@@ -80,6 +80,19 @@ NOT_EXERCISED = {
     ),
 }
 
+def verify_registry_schema():
+    """Reject Python/Rust registry ABI drift before the expensive Rust build."""
+    from mcp_lab.state import _SCHEMA_VERSION
+
+    source = (HERE / "src" / "fixture.rs").read_text(encoding="utf-8")
+    match = re.search(r"^pub\(super\) const SCHEMA: i32 = (\d+);$", source, re.MULTILINE)
+    require(match is not None, "Rust registry schema declaration is missing")
+    rust_schema = int(match.group(1))
+    require(rust_schema == _SCHEMA_VERSION,
+            f"registry schema mismatch: Python v{_SCHEMA_VERSION}, Rust v{rust_schema}")
+    return rust_schema
+
+
 def workflow_implementation_blockers():
     """Report fail-closed Rust workflow handlers so descriptor parity cannot hide stubs."""
     source = (HERE / "src" / "dev_workflow.rs").read_text(encoding="utf-8")
@@ -437,6 +450,7 @@ def main():
             if args.check_descriptors:
                 label = "checked-in descriptors"
                 verify_descriptor_files(reference)
+                verify_registry_schema()
                 print(json.dumps({"descriptor_count": len(PORTED_TOOLS), "python_tool_count": len(reference)}))
                 return 0
 
