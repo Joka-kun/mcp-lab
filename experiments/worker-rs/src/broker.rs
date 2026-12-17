@@ -730,6 +730,28 @@ mod tests {
     }
 
     #[test]
+    fn full_call_keeps_logs_and_exchange_uses_only_validated_receipt() {
+        let wire = b"{\"ok\":true,\"result\":{\"worker_id\":\"0000000000000000000000000000000a\",\"state\":\"done\",\"exit_code\":0,\"stdout\":\"log\",\"stderr\":\"error log\"}}\n";
+        let directory = SocketDir::new();
+        let server = serve_once(&directory, wire.to_vec());
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+        let result = client.call(&json!({"operation":"worker.result"})).unwrap();
+        assert_eq!(result["stdout"], "log");
+        assert_eq!(result["stderr"], "error log");
+        server.join().unwrap();
+
+        let directory = SocketDir::new();
+        let server = serve_once(&directory, wire.to_vec());
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+        let (_supervisor, _check, ticket) = start_ticket();
+        assert_eq!(
+            client.exchange(&ticket, Some(&start_fields())).unwrap(),
+            Reply::Report(10, WorkerState::Done)
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
     fn start_uses_ticket_identity_and_translates_running_receipt() {
         let directory = SocketDir::new();
         let worker = "0000000000000000000000000000000a";
