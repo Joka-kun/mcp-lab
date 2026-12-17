@@ -284,16 +284,8 @@ fn read_host_frame(mut reader: impl Read) -> Result<Vec<u8>, HostError> {
         };
         let newline = chunk[..count].iter().position(|byte| *byte == b'\n');
         let used = newline.map_or(count, |index| index + 1);
-        let needed = response.len() + used;
-        if needed > response.capacity() {
-            let capacity = needed
-                .max(response.capacity().saturating_mul(2))
-                .clamp(256, CAP);
-            response
-                .try_reserve_exact(capacity - response.len())
-                .map_err(|_| HOST_UNAVAILABLE)?;
-        }
-        response.extend_from_slice(&chunk[..used]);
+        crate::extend_bounded(&mut response, &chunk[..used], CAP, 0)
+            .map_err(|_| HOST_UNAVAILABLE)?;
         if newline.is_some() {
             break;
         }

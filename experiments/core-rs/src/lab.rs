@@ -678,14 +678,7 @@ async fn read_update_frame(mut reader: impl AsyncRead + Unpin) -> Result<Vec<u8>
         }
         let newline = chunk[..count].iter().position(|byte| *byte == b'\n');
         let used = newline.map_or(count, |index| index + 1);
-        let needed = line.len() + used;
-        if needed > line.capacity() {
-            let capacity = needed
-                .max(line.capacity().saturating_mul(2))
-                .clamp(256, REPLY_LIMIT);
-            line.try_reserve_exact(capacity - line.len())?;
-        }
-        line.extend_from_slice(&chunk[..used]);
+        crate::extend_bounded(&mut line, &chunk[..used], REPLY_LIMIT, 0)?;
         if newline.is_some() {
             return Ok(line);
         }

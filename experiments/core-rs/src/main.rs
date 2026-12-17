@@ -182,6 +182,34 @@ fn write_json_bounded(
     )
 }
 
+/// Extend a wire buffer without exceeding its allocation budget. The reserved
+/// suffix is counted before any allocation or mutation (e.g. a final newline).
+fn extend_bounded(
+    bytes: &mut Vec<u8>,
+    data: &[u8],
+    limit: usize,
+    suffix: usize,
+) -> std::io::Result<()> {
+    use std::io;
+    let needed = bytes
+        .len()
+        .checked_add(data.len())
+        .and_then(|len| len.checked_add(suffix))
+        .filter(|&len| len <= limit)
+        .ok_or(io::ErrorKind::FileTooLarge)?;
+    if needed > bytes.capacity() {
+        let capacity = needed
+            .max(bytes.capacity().saturating_mul(2))
+            .max(256)
+            .min(limit);
+        bytes
+            .try_reserve_exact(capacity - bytes.len())
+            .map_err(io::Error::other)?;
+    }
+    bytes.extend_from_slice(data);
+    Ok(())
+}
+
 /// Serialize a bounded in-memory frame; reserve the delimiter before encoding.
 fn json_bytes_bounded(
     value: &(impl Serialize + ?Sized),
@@ -196,20 +224,7 @@ fn json_bytes_bounded(
     }
     impl Write for Buffer {
         fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            let needed = self.bytes.len() + data.len() + self.suffix;
-            if needed > self.limit {
-                return Err(io::ErrorKind::FileTooLarge.into());
-            }
-            if needed > self.bytes.capacity() {
-                let capacity = needed
-                    .max(self.bytes.capacity().saturating_mul(2))
-                    .max(256)
-                    .min(self.limit);
-                self.bytes
-                    .try_reserve_exact(capacity - self.bytes.len())
-                    .map_err(io::Error::other)?;
-            }
-            self.bytes.extend_from_slice(data);
+            extend_bounded(&mut self.bytes, data, self.limit, self.suffix)?;
             Ok(data.len())
         }
         fn flush(&mut self) -> io::Result<()> {
@@ -227,6 +242,34 @@ fn json_bytes_bounded(
         buffer.bytes.push(b'\n');
     }
     Ok(buffer.bytes)
+}
+
+#[test]
+fn shared_wire_buffer_rejects_overflow_without_mutation() {
+    for limit in [0, 1, 17, 256, 8193] {
+        let mut bytes = Vec::new();
+        if limit != 0 {
+            extend_bounded(&mut bytes, &vec![b'x'; limit - 1], limit, 1).unwrap();
+            assert!(bytes.capacity() <= limit);
+            let before = bytes.clone();
+            let capacity = bytes.capacity();
+            assert!(extend_bounded(&mut bytes, b"y", limit, 1).is_err());
+            assert_eq!(bytes, before);
+            assert_eq!(bytes.capacity(), capacity);
+            extend_bounded(&mut bytes, b"\n", limit, 0).unwrap();
+            assert_eq!(bytes.len(), limit);
+        }
+        let before = bytes.clone();
+        let capacity = bytes.capacity();
+        assert_eq!(
+            extend_bounded(&mut bytes, b"x", limit, usize::MAX)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::FileTooLarge
+        );
+        assert_eq!(bytes, before);
+        assert_eq!(bytes.capacity(), capacity);
+    }
 }
 
 #[test]
