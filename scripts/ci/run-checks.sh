@@ -333,7 +333,10 @@ check "rust-components-list" component_cli components list
 check "openspec-validate"   "$OPENSPEC_BIN" validate --all --strict --json --no-interactive
 check "openspec-archived"   "$OPENSPEC_BIN" validate --archived --strict --json --no-interactive
 check "beads-lifecycle"     bash scripts/ci/smoke_beads.sh
-check "beads-bootstrap"     bash scripts/ci/smoke_beads_bootstrap.sh
+checked_cli_dir="$(cd -- "$(dirname -- "$rust_bin")" && pwd -P)"
+check "beads-bootstrap"     env -u MCP_LAB_BUNDLED_COMPONENTS_DIR \
+    MCP_LAB_BIN="$checked_cli_dir" MCP_LAB_COMPONENTS_ROOT="$probe_root" \
+    MCP_LAB_STATE_DIR="$probe_root/component-registry" bash scripts/ci/smoke_beads_bootstrap.sh
 maybe "gitleaks" gitleaks git --log-opts=HEAD --redact --exit-code 1 --no-banner "$root"
 
 if [[ "$mode" == --qualify || "$mode" == --all ]]; then
