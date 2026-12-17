@@ -717,35 +717,52 @@ pub(super) fn copy_tree_path(
         return Err("migration target has an invalid name".into());
     }
     let parent = ensure_private_chain(fixture, parent_relative)?;
-    mkdirat(parent.fd(), name, Mode::from_raw_mode(0o700))?;
-
-    let result = (|| -> Result<(), Failure> {
-        let fd = openat2(
-            parent.fd(),
-            Path::new(name),
-            READ_DIRECTORY,
-            Mode::empty(),
-            CLOSED_TREE,
-        )?;
-        let destination = Directory::from_fd(fd);
+    with_staged_copy(&parent, name, |pinned, destination| {
         let mut copy_budget = Budget::default();
-        copy_directory(&source_fd, &destination, "", 0, &mut copy_budget)?;
+        copy_directory(&source_fd, destination, "", 0, &mut copy_budget)?;
 
-        let staged_fd = pin(parent.fd(), Path::new(name))?;
         let mut staged_budget = Budget::default();
-        let staged_digest = tree_digest(&staged_fd, beads, &mut staged_budget)?;
+        let staged_digest = tree_digest(pinned, beads, &mut staged_budget)?;
         let mut after_budget = Budget::default();
         let source_digest = tree_digest(&source_fd, beads, &mut after_budget)?;
         if staged_digest != expected_digest || source_digest != expected_digest {
             return Err("migration source changed or staged copy differs from preview".into());
         }
+        Ok(())
+    })
+}
+
+fn with_staged_copy(
+    parent: &Directory,
+    name: &str,
+    operation: impl FnOnce(&OwnedFd, &Directory) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    mkdirat(parent.fd(), name, Mode::from_raw_mode(0o700))?;
+    let pinned = pin(parent.fd(), Path::new(name))?;
+    let before = fstat(&pinned)?;
+    if !owned_directory(&before) || before.st_mode & 0o077 != 0 {
+        return Err("migration staging directory is unsafe".into());
+    }
+    let result = (|| -> Result<(), Failure> {
+        let fd = openat(&pinned, ".", READ_DIRECTORY, Mode::empty())?;
+        let destination = Directory::from_fd(fd);
+        operation(&pinned, &destination)?;
+        let current = pin(parent.fd(), Path::new(name))?;
+        let after = fstat(&current)?;
+        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) {
+            return Err("migration staging directory changed identity".into());
+        }
         fsync(parent.fd())?;
         Ok(())
     })();
-    if result.is_err() {
-        let _ = remove_tree_path(fixture, target);
+    if let Err(error) = result {
+        // A competing directory must never become our cleanup target.
+        if let Err(cleanup) = remove_pinned_directory(parent, name, &pinned, 0) {
+            return Err(format!("{error}; staging cleanup refused or failed: {cleanup}").into());
+        }
+        return Err(error);
     }
-    result
+    Ok(())
 }
 
 // Match json.dumps(..., sort_keys=True) for the canonical Python plan digest.
@@ -1074,6 +1091,57 @@ mod tests {
         })();
         let _ = std::fs::remove_dir_all(&root);
         result
+    }
+
+    #[test]
+    fn staged_copy_preserves_replacement_on_failure_and_refuses_false_success()
+    -> Result<(), Failure> {
+        use std::os::unix::fs::DirBuilderExt;
+        let root = std::env::temp_dir().join(format!(
+            "mcp-lab-staged-copy-race-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let fixture = Fixture::open(&root, true)?;
+        let parent = fixture.root();
+        for (name, fail) in [("failed", true), ("success", false)] {
+            let target = root.join(name);
+            let retired = root.join(format!("{name}-retired"));
+            let result = with_staged_copy(parent, name, |_, _| {
+                std::fs::write(target.join("original"), b"owned")?;
+                std::fs::rename(&target, &retired)?;
+                std::fs::create_dir(&target)?;
+                std::fs::write(target.join("sentinel"), b"unrelated")?;
+                if fail {
+                    Err("injected copy failure".into())
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(
+                result.is_err(),
+                "replacement must not be reported as staged"
+            );
+            assert_eq!(std::fs::read(target.join("sentinel"))?, b"unrelated");
+            assert_eq!(std::fs::read(retired.join("original"))?, b"owned");
+        }
+        let target = root.join("ordinary");
+        assert!(
+            with_staged_copy(parent, "ordinary", |_, _| {
+                std::fs::write(target.join("partial"), b"partial")?;
+                Err("injected ordinary failure".into())
+            })
+            .is_err()
+        );
+        assert!(!target.exists());
+        Ok(())
     }
 
     #[test]
