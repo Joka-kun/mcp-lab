@@ -982,7 +982,8 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "openspec_archive"
         | "openspec_create_change"
         | "openspec_write_artifact"
-        | "codebase_index"         | "workspace_repair"
+        | "codebase_index"
+        | "workspace_repair"
         | "workspace_unregister"
         | "project_import"
         | "project_move"
@@ -991,8 +992,7 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "dev_task_create"
         | "dev_task_update"
         | "dev_task_complete"
-        | "dev_task_dependency"
-=> FixtureWrite,
+        | "dev_task_dependency" => FixtureWrite,
         "lab_update_status"
         | "lab_update_preview"
         | "lab_update_apply"
