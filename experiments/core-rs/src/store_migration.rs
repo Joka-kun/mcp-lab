@@ -403,7 +403,7 @@ fn copy_directory(
         let name = entry
             .file_name()
             .to_str()
-            .ok_or("migration path is not valid UTF-8")?;
+            .map_err(|_| "migration path is not valid UTF-8")?;
         if matches!(name, "." | "..") {
             continue;
         }
