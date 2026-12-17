@@ -12,7 +12,7 @@ SM, Dev, QA), фазами (ideation → solutioning → implementation → QA) 
 
 ## Сопоставление с локальным процессом MCP Lab
 
-| BMad Loop | MCP Lab v9 | Статус |
+| BMad Loop | MCP Lab 0.3.0 | Статус |
 | --- | --- | --- |
 | Analyst/PM фаза, PRD | OpenSpec change (proposal/design/tasks/spec delta) | эквивалент, нативный CLI |
 | Architect фаза | OpenSpec design + ADR | эквивалент |
@@ -24,7 +24,7 @@ SM, Dev, QA), фазами (ideation → solutioning → implementation → QA) 
 
 ## Вывод
 
-BMad Loop не добавляет Kapacитетов, которых нет в v9: его фазы покрывают
+BMad Loop не добавляет Kapacитетов, которых нет в 0.3.0: его фазы покрывают
 OpenSpec+Beads, его роли — профиль Worker и независимый Reviewer, его артефакты —
 реceipts прогона. Deux уникальные идеи BMad — (1) явная ролевая ротация
 внутри одной задачи и (2) фаза QA как отдельная агентная сессия — уже
