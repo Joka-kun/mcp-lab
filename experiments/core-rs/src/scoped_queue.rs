@@ -1,5 +1,10 @@
 //! Fixture-only scoped queue read. No global overview, capacity or MCP route.
-use std::{collections::BTreeMap, path::Path, sync::LazyLock};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
 use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
@@ -268,6 +273,10 @@ pub(super) fn read_registered(
     limit: i64,
 ) -> Result<Value, Failure> {
     let mut db = snapshot.database()?;
+    // Match the global queue's bounded SQLite scan. The Git probe has its
+    // own process timeout; its elapsed time also consumes this page budget.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    install_page_deadline(&mut db, deadline)?;
     // The registry anchor, watermark and results refer to the same closed v10
     // DB. Git itself is a separate fixed read from the pinned directory.
     let tx = db.transaction()?;
@@ -280,7 +289,19 @@ pub(super) fn read_registered(
     }
     let path = checked_path(path).map_err(|_| UNKNOWN)?;
     let head = fixture_git_head(checkout_root, Path::new(&path))?;
-    read_page(&tx, view, view.scope(&canonical_id, &head), token, limit)
+    if Instant::now() >= deadline {
+        return Err("queue fixture read exceeded its deadline".into());
+    }
+    let page = read_page(&tx, view, view.scope(&canonical_id, &head), token, limit)?;
+    if Instant::now() >= deadline {
+        return Err("queue fixture read exceeded its deadline".into());
+    }
+    Ok(page)
+}
+
+fn install_page_deadline(db: &mut Connection, deadline: Instant) -> Result<(), Failure> {
+    db.progress_handler(512, Some(move || Instant::now() >= deadline))?;
+    Ok(())
 }
 
 fn read_page(
@@ -417,6 +438,32 @@ fn rejects_unscoped_or_unbounded_cursors() {
 #[cfg(test)]
 mod view_tests {
     use super::*;
+
+    #[test]
+    fn page_deadline_interrupts_sql_inside_transaction() -> Result<(), Failure> {
+        let mut db = Connection::open_in_memory()?;
+        install_page_deadline(&mut db, Instant::now() + Duration::from_secs(2))?;
+        {
+            let tx = db.transaction()?;
+            let value: i64 = tx.query_row("SELECT 1", [], |row| row.get(0))?;
+            assert_eq!(value, 1);
+        }
+        install_page_deadline(&mut db, Instant::now())?;
+        let tx = db.transaction()?;
+        let error = tx
+            .query_row::<i64, _, _>(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000000)
+                 SELECT SUM(i) FROM n",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::OperationInterrupted)
+        );
+        Ok(())
+    }
 
     #[test]
     fn candidate_watermark_uses_partial_index_when_available() {
