@@ -4,11 +4,16 @@
 //! resource admission and execution. This client only transports one validated
 //! request and translates its receipt into the worker check state machine.
 use crate::check::{Operation, Refusal, Reply, Target, Ticket, WorkerId, WorkerState};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::Errno,
+    net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with, sockopt},
+};
 use serde_json::{Map, Value};
 use std::io::{self, Read, Write};
 use std::num::NonZeroI32;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const MAX_LINE_BYTES: usize = 4 << 20;
@@ -93,12 +98,9 @@ impl BrokerClient {
         }
         let encoded = encode_request(request)?;
 
-        let mut stream = UnixStream::connect(&self.socket_path)
-            .map_err(|error| BrokerError::io("connect", error))?;
-        // A socket timeout alone applies to each syscall. Share one elapsed
-        // budget across partial writes and reads so a trickling peer cannot
-        // indefinitely retain a worker slot. Connect remains a separate step.
+        // One budget for connect, partial writes and partial reads.
         let started = Instant::now();
+        let mut stream = connect_broker(&self.socket_path, started, self.timeout)?;
         write_frame(&mut stream, &encoded, started, self.timeout)?;
         let frame = read_frame(&mut stream, started, self.timeout)?;
         let mut payload: Value = serde_json::from_slice(&frame)
@@ -248,6 +250,60 @@ fn remaining_timeout(started: Instant, timeout: Duration) -> Result<Duration, Br
         return Err(BrokerError::new("timeout", "broker I/O deadline exceeded"));
     }
     Ok(remaining)
+}
+
+// Linux Unix-socket connect can block when the accept backlog is full.
+// Use a nonblocking descriptor; a full backlog is an uncertain transport
+// failure, never an authoritative worker admission refusal.
+fn connect_broker(
+    path: &Path,
+    started: Instant,
+    timeout: Duration,
+) -> Result<UnixStream, BrokerError> {
+    remaining_timeout(started, timeout)?;
+    let address = SocketAddrUnix::new(path)
+        .map_err(|error| BrokerError::io("socket address", error.into()))?;
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        None,
+    )
+    .map_err(|error| BrokerError::io("socket creation", error.into()))?;
+    match connect(&fd, &address) {
+        Ok(()) => (),
+        Err(Errno::INPROGRESS | Errno::ALREADY | Errno::INTR) => {
+            loop {
+                let left = remaining_timeout(started, timeout)?;
+                let interval = Timespec {
+                    tv_sec: i64::try_from(left.as_secs()).unwrap_or(i64::MAX),
+                    tv_nsec: left.subsec_nanos().into(),
+                };
+                let mut fds = [PollFd::new(&fd, PollFlags::OUT)];
+                match poll(&mut fds, Some(&interval)) {
+                    Ok(0) => {
+                        return Err(BrokerError::new(
+                            "timeout",
+                            "broker connect deadline exceeded",
+                        ));
+                    }
+                    Ok(_) => break,
+                    Err(Errno::INTR) => continue,
+                    Err(error) => return Err(BrokerError::io("connect poll", error.into())),
+                }
+            }
+            sockopt::socket_error(&fd)
+                .and_then(|result| result)
+                .map_err(|error| BrokerError::io("connect", error.into()))?;
+        }
+        Err(error) => return Err(BrokerError::io("connect", error.into())),
+    }
+    remaining_timeout(started, timeout)?;
+    let stream = UnixStream::from(fd);
+    stream
+        .set_nonblocking(false)
+        .map_err(|error| BrokerError::io("socket mode", error))?;
+    Ok(stream)
 }
 
 fn write_frame(
@@ -645,6 +701,35 @@ mod tests {
             assert_eq!(error.code(), "protocol");
             let _ = server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn full_accept_backlog_never_blocks_connect() {
+        use rustix::net::{bind, listen};
+        let directory = SocketDir::new();
+        let path = directory.socket();
+        let listener = socket_with(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        bind(&listener, &SocketAddrUnix::new(&path).unwrap()).unwrap();
+        listen(&listener, 0).unwrap();
+        let _pending = UnixStream::connect(&path).unwrap();
+        let started = Instant::now();
+        let error = connect_broker(&path, started, Duration::from_millis(100)).unwrap_err();
+        assert_eq!(error.code(), "timeout");
+    }
+
+    #[test]
+    fn expired_budget_refuses_connect_before_opening_socket() {
+        let directory = SocketDir::new();
+        let started = Instant::now() - Duration::from_secs(2);
+        let error =
+            connect_broker(&directory.socket(), started, Duration::from_secs(1)).unwrap_err();
+        assert_eq!(error.code(), "timeout");
     }
 
     #[test]
