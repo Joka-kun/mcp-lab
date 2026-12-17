@@ -240,36 +240,43 @@ fn send_health(fd: &OwnedFd, deadline: Instant) -> Result<(), HealthError> {
 
 fn read_frame(fd: &OwnedFd, deadline: Instant) -> Result<Vec<u8>, HealthError> {
     let mut frame = Vec::new();
-    let mut chunk = [0; HEALTH_FRAME + 1];
+    // Health replies are usually small. Keep the temporary read buffer small
+    // and cap geometric growth, including the newline in the wire budget.
+    let mut chunk = [0; 1024];
     loop {
         ready(fd, PollFlags::IN, deadline)?;
-        let size = chunk
-            .len()
-            .min(HEALTH_FRAME.saturating_sub(frame.len()) + 1);
+        let size = chunk.len().min(HEALTH_FRAME - frame.len());
         let count = match recv(fd, &mut chunk[..size], RecvFlags::empty()) {
             Ok((0, _)) => return Err(HealthError::Malformed),
             Ok((count, _)) => count,
             Err(Errno::AGAIN | Errno::INTR) => continue,
             Err(_) => return Err(HealthError::Unavailable),
         };
-        let bytes = &chunk[..count];
-        if let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') {
-            if frame.len() + newline + 1 > HEALTH_FRAME {
-                return Err(HealthError::Oversize);
-            }
-            if bytes[newline + 1..]
-                .iter()
-                .any(|byte| !byte.is_ascii_whitespace())
-            {
-                return Err(HealthError::Malformed);
-            }
-            frame.extend_from_slice(&bytes[..newline]);
-            return Ok(frame);
+        if Instant::now() >= deadline {
+            return Err(HealthError::Timeout);
         }
-        if frame.len() + count >= HEALTH_FRAME {
+        let bytes = &chunk[..count];
+        let newline = bytes.iter().position(|byte| *byte == b'\n');
+        if newline.is_some_and(|index| index + 1 != count) {
+            return Err(HealthError::Malformed);
+        }
+        let payload = &bytes[..newline.unwrap_or(count)];
+        let needed = frame.len() + payload.len();
+        if needed >= HEALTH_FRAME {
             return Err(HealthError::Oversize);
         }
-        frame.extend_from_slice(bytes);
+        if needed > frame.capacity() {
+            let capacity = needed
+                .max(frame.capacity().saturating_mul(2))
+                .min(HEALTH_FRAME - 1);
+            frame
+                .try_reserve_exact(capacity - frame.len())
+                .map_err(|_| HealthError::Unavailable)?;
+        }
+        frame.extend_from_slice(payload);
+        if newline.is_some() {
+            return Ok(frame);
+        }
     }
 }
 
@@ -379,6 +386,37 @@ fn rejects_malformed_or_unbounded_frames_on_one_deadline() {
         read_frame(&reader, Instant::now() + Duration::from_millis(100)),
         Err(HealthError::Oversize),
     );
+}
+
+#[test]
+fn health_frames_preserve_exact_payload_and_wire_limit() {
+    fn read(data: &[u8]) -> Result<Vec<u8>, HealthError> {
+        let (reader, writer) = rustix::net::socketpair(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            send(&writer, data, SendFlags::NOSIGNAL).unwrap(),
+            data.len()
+        );
+        read_frame(&reader, Instant::now() + Duration::from_secs(1))
+    }
+
+    for length in [1, 1023, 1024, 1025, HEALTH_FRAME - 1] {
+        let mut wire = vec![b'x'; length];
+        wire.push(b'\n');
+        let frame = read(&wire).unwrap();
+        assert_eq!(frame, &wire[..length]);
+        assert!(frame.capacity() < HEALTH_FRAME);
+    }
+    let mut oversize = vec![b'x'; HEALTH_FRAME];
+    oversize.push(b'\n');
+    assert_eq!(read(&oversize), Err(HealthError::Oversize));
+    assert_eq!(read(b"{}\n{}\n"), Err(HealthError::Malformed));
+    assert_eq!(read(b"{}\n "), Err(HealthError::Malformed));
 }
 
 #[test]
