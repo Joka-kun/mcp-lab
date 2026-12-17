@@ -22,7 +22,7 @@ permissions:
   contents: read
 concurrency:
   group: core-rs-parity-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   parity:
     name: Rust catalog vs Python oracles

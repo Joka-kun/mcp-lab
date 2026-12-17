@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: mcp-lab-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   test:
     name: MCP Core and upstream contracts
