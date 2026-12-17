@@ -125,10 +125,8 @@ private operator journal holds deployment receipts and rollback details.
   Keep Beads 1.3.4 as the default until the one-way 1.4.0 store migration is
   rehearsed. MCP SDK 2.3.0 is current, but the complete SDK/tunnel matrix remains
   unqualified.
-- Keep Rust Core PR #281 experimental until native Beads ownership, the complete
-  permission matrix, atomic backup/restore, Broker/Docker/Compose and tunnel
-  end-to-end checks pass the release gate. Keep Docker Bake PR #299 unmerged
-  until real image builds show a measurable benefit.
+- Rust Core PR #281 current: 89/89 descriptors; prompts/resources empty-catalog and unknown-item errors verified in all three profiles; explicit `AccessClass` map covers every descriptor. A one-off AST-derived comparison against Python `require_write`/helper wrappers reports 53/53 protected tools with no missing/extra entries, but this oracle is not yet a committed CI regression test. Rust `host_sudo` is fail-closed until trusted MCP approval round-trip exists.
+- Keep Rust Core PR #281 experimental until native Beads/Dolt lifecycle and single task-state owner; independent Python permission oracle in CI; fixture write/path confinement for `dev_tasks` and project Git import/move/merge; atomic backup/restore across registry, Beads and Codebase Memory; canonical Codebase Memory receipt publication; Broker/Docker/Compose/Tunnel E2E; mixed-load admission/fairness and p95/p99 all pass the release gate. Keep Docker Bake PR #299 unmerged until real image builds show a measurable benefit.
 - Reconcile the 15 active OpenSpec changes and the live Beads store before opening
   new work. Three active change folders have all task checkboxes complete but
   remain unarchived; do not duplicate their scope.
