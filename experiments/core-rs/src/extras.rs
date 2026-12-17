@@ -1246,6 +1246,54 @@ fn head() -> String {
     "HEAD".into()
 }
 
+fn comparison_counts(output: &str) -> Result<(i64, i64), Failure> {
+    let mut fields = output.split_whitespace();
+    let mut count = || -> Result<i64, Failure> {
+        let field = fields
+            .next()
+            .ok_or("Git did not return both revision counts")?;
+        if !field.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err("Git returned an invalid revision count".into());
+        }
+        Ok(field.parse()?)
+    };
+    let pair = (count()?, count()?);
+    if fields.next().is_some() {
+        return Err("Git returned extra revision counts".into());
+    }
+    Ok(pair)
+}
+
+fn comparison_paths(output: &str) -> Vec<serde_json::Value> {
+    python_git_lines(output)
+        .filter_map(|line| {
+            // Match Python's first/last tab fields (including rename/copy
+            // records), without allocating a temporary Vec for each path.
+            if line.trim().is_empty() {
+                return None;
+            }
+            let (status, rest) = line.split_once('\t')?;
+            let path = rest.rsplit('\t').next()?;
+            Some(serde_json::json!({"status": status, "path": path}))
+        })
+        .take(MAX_PATHS)
+        .collect()
+}
+
+fn comparison_trees(output: &str) -> Result<(&str, &str), Failure> {
+    let mut fields = output.split_whitespace();
+    let target = fields.next().ok_or("missing target tree")?;
+    let source = fields.next().ok_or("missing source tree")?;
+    if fields.next().is_some()
+        || !git_oid(target)
+        || !git_oid(source)
+        || target.len() != source.len()
+    {
+        return Err("Git returned invalid comparison trees".into());
+    }
+    Ok((target, source))
+}
+
 pub(super) fn project_git_compare(
     fixture: &Fixture<'_>,
     request: &CompareRequest,
@@ -1279,59 +1327,36 @@ pub(super) fn project_git_compare(
             format!("{target_ref}...{source_ref}").as_str(),
         ],
     )?;
-    let mut count_iter = counts.split_whitespace();
-    let (ahead, behind) = (
-        count_iter
-            .next()
-            .and_then(|v| v.parse::<i64>().ok())
-            .ok_or("Git did not return both revision counts")?,
-        count_iter
-            .next()
-            .and_then(|v| v.parse::<i64>().ok())
-            .ok_or("Git did not return both revision counts")?,
-    );
+    let (ahead, behind) = comparison_counts(&counts)?;
     let differences = scratch_checked(
         &scratch.path,
         &scratch.gitdir,
         &["diff", "--name-status", &target_ref, &source_ref],
     )?;
-    let changed_files: Vec<serde_json::Value> = python_git_lines(&differences)
-        .filter_map(|line| {
-            let fields: Vec<&str> = line.split('\t').collect();
-            let status = fields.first()?;
-            let path = fields.last()?;
-            (!fields.is_empty() && !path.is_empty())
-                .then(|| serde_json::json!({"status": status, "path": path}))
-        })
-        .take(MAX_PATHS)
-        .collect();
-    let target_tree = sha(&scratch_checked(
+    let changed_files = comparison_paths(&differences);
+    let trees = scratch_checked(
         &scratch.path,
         &scratch.gitdir,
-        &["rev-parse", format!("{target_ref}^{{tree}}").as_str()],
-    )?)?;
-    let source_tree = sha(&scratch_checked(
-        &scratch.path,
-        &scratch.gitdir,
-        &["rev-parse", format!("{source_ref}^{{tree}}").as_str()],
-    )?)?;
-    let target_roots: std::collections::BTreeSet<String> = scratch_checked(
+        &[
+            "rev-parse",
+            &format!("{target_ref}^{{tree}}"),
+            &format!("{source_ref}^{{tree}}"),
+        ],
+    )?;
+    let (target_tree, source_tree) = comparison_trees(&trees)?;
+    let target_roots = scratch_checked(
         &scratch.path,
         &scratch.gitdir,
         &["rev-list", "--max-parents=0", &target_ref],
-    )?
-    .split_whitespace()
-    .map(str::to_owned)
-    .collect();
-    let source_roots: std::collections::BTreeSet<String> = scratch_checked(
+    )?;
+    let source_roots = scratch_checked(
         &scratch.path,
         &scratch.gitdir,
         &["rev-list", "--max-parents=0", &source_ref],
-    )?
-    .split_whitespace()
-    .map(str::to_owned)
-    .collect();
-    let shared: Vec<String> = target_roots.intersection(&source_roots).cloned().collect();
+    )?;
+    let target_roots: std::collections::BTreeSet<&str> = target_roots.split_whitespace().collect();
+    let source_roots: std::collections::BTreeSet<&str> = source_roots.split_whitespace().collect();
+    let shared: Vec<&str> = target_roots.intersection(&source_roots).copied().collect();
     Payload::object(serde_json::json!({
         "target_workspace_id": target.id,
         "source_workspace_id": source.id,
@@ -3655,6 +3680,37 @@ mod tests {
                 "{code}: {output:?}"
             );
         }
+    }
+
+    #[test]
+    fn comparison_parsing_matches_python_fields_and_rejects_bad_counts() {
+        assert_eq!(comparison_counts("0\t42\n").unwrap(), (0, 42));
+        for malformed in ["1", "1 2 3", "-1 2", "+1 2", "1 x", "9223372036854775808 0"] {
+            assert!(comparison_counts(malformed).is_err(), "{malformed}");
+        }
+        assert_eq!(
+            comparison_paths("M\tfile\nR100\told\tnew\ninvalid\n\nA\tquoted path\n"),
+            vec![
+                serde_json::json!({"status": "M", "path": "file"}),
+                serde_json::json!({"status": "R100", "path": "new"}),
+                serde_json::json!({"status": "A", "path": "quoted path"})
+            ]
+        );
+        assert_eq!(
+            comparison_paths(&"M\tfile\n".repeat(MAX_PATHS + 2)).len(),
+            MAX_PATHS
+        );
+        for size in [40, 64] {
+            let one = "a".repeat(size);
+            let two = "b".repeat(size);
+            let output = format!("{one}\n{two}\n");
+            assert_eq!(
+                comparison_trees(&output).unwrap(),
+                (one.as_str(), two.as_str())
+            );
+            assert!(comparison_trees(&format!("{output}{one}")).is_err());
+        }
+        assert!(comparison_trees(&format!("{} {}", "a".repeat(40), "b".repeat(64))).is_err());
     }
 
     #[test]
