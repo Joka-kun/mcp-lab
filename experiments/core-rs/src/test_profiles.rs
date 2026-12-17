@@ -156,6 +156,13 @@ fn positive_integer(raw: &str) -> bool {
     raw.len() <= 4300 && raw != "0" && raw.bytes().all(|b| b.is_ascii_digit())
 }
 
+// ASCII and short UTF-8 fit by byte length; oversized input cannot fit even
+// at four bytes per scalar. Only the bounded middle requires decoding.
+fn within_scalar_limit(value: &str, limit: usize) -> bool {
+    value.len() <= limit
+        || (value.len() <= limit.saturating_mul(4) && value.chars().nth(limit).is_none())
+}
+
 // Count Unicode scalar values and reject controls in one bounded pass.
 fn bounded_profile_text(value: &str, limit: usize) -> bool {
     !value.is_empty()
@@ -265,7 +272,7 @@ fn uuid_shaped(id: &str) -> bool {
 pub(super) fn load(config: &Config, workspace_id: Option<&str>) -> Result<Approved, ProfileError> {
     let raw = config
         .get(PROFILES)
-        .filter(|s| !s.is_empty() && s.chars().count() <= LIMIT)
+        .filter(|s| !s.is_empty() && within_scalar_limit(s, LIMIT))
         .ok_or("MCP_LAB_TEST_PROFILES_JSON must define bounded operator-approved profiles")?;
     const PROFILE_SHAPE: &str = "MCP_LAB_TEST_PROFILES_JSON must be a non-empty profile object";
     let configured = object(
@@ -328,7 +335,7 @@ pub(super) fn load(config: &Config, workspace_id: Option<&str>) -> Result<Approv
     }
     let mut default_id = default.cloned();
     if let Some(raw) = config.get(OVERRIDES).filter(|map| !map.is_empty()) {
-        if raw.chars().count() > LIMIT {
+        if !within_scalar_limit(raw, LIMIT) {
             return Err("workspace test profile map exceeds its configuration limit".into());
         }
         let items = object(
@@ -452,6 +459,26 @@ mod helper_tests {
         assert!(uuid_shaped("caeab876-ff96-4586-84f3-b3c28580ba17"));
         assert!(uuid_shaped("caeab876ff96458684f3b3c28580ba17"));
         assert!(!uuid_shaped("caeab876ff96458684f3b3c28580ba1"));
+    }
+
+    #[test]
+    fn config_scalar_limit_matches_previous_count() {
+        for limit in [0, 1, 32, LIMIT] {
+            for scalar in ["a", "é", "界", "🙂", "\t", "\u{2003}"] {
+                for length in [0, limit, limit + 1] {
+                    let value = scalar.repeat(length);
+                    assert_eq!(
+                        within_scalar_limit(&value, limit),
+                        value.chars().count() <= limit
+                    );
+                }
+            }
+        }
+        let mixed = format!("{}{}", "a".repeat(LIMIT / 2), "🙂".repeat(LIMIT / 2));
+        assert!(within_scalar_limit(&mixed, LIMIT));
+        assert!(!within_scalar_limit(&format!("{mixed}a"), LIMIT));
+        assert!(!within_scalar_limit(&"🙂".repeat(262_144), LIMIT));
+        assert!(!within_scalar_limit(&" ".repeat(1_048_576), LIMIT));
     }
 
     #[test]
