@@ -1,6 +1,5 @@
 //! Fixture-only scoped queue read. No global overview, capacity or MCP route.
 use std::{
-    collections::BTreeMap,
     path::Path,
     sync::LazyLock,
     time::{Duration, Instant},
@@ -134,33 +133,62 @@ fn nonnegative_integer(raw: &RawValue) -> Result<Option<i64>, &'static str> {
     Ok(decimal.parse().ok())
 }
 
+// Keep the fixed wire schema instead of allocating a map and four owned
+// keys per request. Raw integer tokens preserve Python's large sequence
+// semantics; an explicit null view is not the same as an absent view.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CursorFields<'a> {
+    #[serde(borrow)]
+    workspace_id: &'a RawValue,
+    #[serde(borrow)]
+    head_sha: &'a RawValue,
+    #[serde(borrow)]
+    sequence: &'a RawValue,
+    #[serde(borrow)]
+    offset: &'a RawValue,
+    #[serde(borrow, default, deserialize_with = "present_raw")]
+    view: Option<&'a RawValue>,
+}
+
+fn present_raw<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<&'de RawValue>, D::Error> {
+    <&RawValue>::deserialize(deserializer).map(Some)
+}
+
 fn decode_cursor(token: &str, scope: Scope<'_>) -> Result<Cursor, &'static str> {
     let bytes = decode_base64_url(token)?;
-    // Single-pass object parse. The error path distinguishes invalid JSON
-    // (BAD_CURSOR) from valid-but-not-an-object (BAD_SCOPE) without paying a
-    // second happy-path parse of the same bytes.
-    let object: BTreeMap<String, &RawValue> = serde_json::from_slice(&bytes).map_err(|_| {
+    let bad_shape = || {
         if serde_json::from_slice::<Value>(&bytes).is_ok() {
             BAD_SCOPE
         } else {
             BAD_CURSOR
         }
-    })?;
-    let text = |key| serde_json::from_str::<String>(object.get(key)?.get()).ok();
-    let matches_view = match scope.view {
-        None => !object.contains_key("view"),
-        Some(view) => text("view").as_deref() == Some(view),
     };
-    if object.len() != 4 + usize::from(scope.view.is_some())
-        || text("workspace_id").as_deref() != Some(scope.workspace_id)
-        || text("head_sha").as_deref() != Some(scope.head_sha)
+    // Serde structs also accept positional arrays; this protocol is an
+    // object only. The error-path parse preserves the existing diagnostics.
+    if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(bad_shape());
+    }
+    let fields: CursorFields<'_> = serde_json::from_slice(&bytes).map_err(|_| bad_shape())?;
+    let text_matches = |raw: &RawValue, expected: &str| {
+        serde_json::from_str::<String>(raw.get()).is_ok_and(|text| text == expected)
+    };
+    let matches_view = match (scope.view, fields.view) {
+        (None, None) => true,
+        (Some(view), Some(raw)) => text_matches(raw, view),
+        _ => false,
+    };
+    if !text_matches(fields.workspace_id, scope.workspace_id)
+        || !text_matches(fields.head_sha, scope.head_sha)
         || !matches_view
     {
         return Err(BAD_SCOPE);
     }
     Ok(Cursor {
-        sequence: nonnegative_integer(object.get("sequence").ok_or(BAD_SCOPE)?)?,
-        offset: nonnegative_integer(object.get("offset").ok_or(BAD_SCOPE)?)?.ok_or(BAD_SCOPE)?,
+        sequence: nonnegative_integer(fields.sequence)?,
+        offset: nonnegative_integer(fields.offset)?.ok_or(BAD_SCOPE)?,
     })
 }
 
@@ -563,6 +591,53 @@ mod view_tests {
         let decoded = decode_cursor(&token, scope).unwrap();
         assert_eq!(decoded.sequence, Some(7));
         assert_eq!(decoded.offset, 3);
+    }
+
+    #[test]
+    fn ambiguous_cursor_fields_are_rejected() {
+        let scope = View::Candidates.scope("w", "h");
+        for raw in [
+            r#"{"workspace_id":"other","workspace_id":"w","head_sha":"h","sequence":0,"offset":0}"#,
+            r#"{"workspace_id":"w","head_sha":"other","head_sha":"h","sequence":0,"offset":0}"#,
+            r#"{"workspace_id":"w","head_sha":"h","sequence":9,"sequence":0,"offset":0}"#,
+            r#"{"workspace_id":"w","head_sha":"h","sequence":0,"offset":9,"off\u0073et":0}"#,
+        ] {
+            assert_eq!(
+                decode_cursor(&base64_url(raw.as_bytes()), scope).unwrap_err(),
+                BAD_SCOPE,
+                "{raw}"
+            );
+        }
+        for raw in [
+            r#"{"workspace_id":"w","head_sha":"h","sequence":0,"offset":0,"view":null}"#,
+            r#"["w","h",0,0]"#,
+            r#"{"workspace_id":"w","head_sha":"h","sequence":0}"#,
+        ] {
+            assert_eq!(
+                decode_cursor(&base64_url(raw.as_bytes()), scope).unwrap_err(),
+                BAD_SCOPE
+            );
+        }
+        let unfinished = View::Unfinished.scope("w", "h");
+        let raw = r#"{"workspace_id":"w","head_sha":"h","sequence":0,"offset":0,"view":"unfinished","view":"unfinished"}"#;
+        assert_eq!(
+            decode_cursor(&base64_url(raw.as_bytes()), unfinished).unwrap_err(),
+            BAD_SCOPE
+        );
+        let raw = r#"{"workspace_id":"w","head_sha":"h","sequence":9999999999999999999999999999,"offset":0}"#;
+        assert_eq!(
+            decode_cursor(&base64_url(raw.as_bytes()), scope)
+                .unwrap()
+                .sequence,
+            None
+        );
+        let valid = r#"{"workspace_id":"w","head_sha":"h","sequence":0,"offset":0}"#;
+        assert_eq!(
+            decode_cursor(&base64_url(valid.as_bytes()), scope)
+                .unwrap()
+                .offset,
+            0
+        );
     }
 
     #[test]
