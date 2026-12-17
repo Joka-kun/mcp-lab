@@ -34,7 +34,8 @@ failure, not a definitive admission refusal. The client derives operation and
 worker identity from the current state-machine ticket, maps only typed start
 refusals to definitive outcomes, and rejects inconsistent worker receipts. The Python step runs the
 otherwise ignored test against eleven disposable traces from the actual in-process
-Python BrokerService. The cancellation/launch-error trace checks that an acknowledged
+Python BrokerService, replayed through a private Unix socket by the actual Rust
+BrokerClient instead of a separate receipt parser. The cancellation/launch-error trace checks that an acknowledged
 cancellation followed by a launcher exception can commit a failed receipt and release
 its reservation. A private Git workspace, staging, reservation records, deduplication
 and audit are real. Docker and the launcher are mocked. Exit 124 models a timeout;
