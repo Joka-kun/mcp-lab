@@ -14,6 +14,7 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 
@@ -24,6 +25,41 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{Failure, Payload};
+
+// Compile fixed validation patterns once, retaining the exact accepted inputs.
+static HOST_ALIAS_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[^\W_][\w .-]{0,63}$").unwrap());
+static SSH_USERNAME_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").unwrap());
+static SSH_HOSTNAME_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,253}$").unwrap());
+static DOCKER_CONTEXT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$").unwrap());
+static DOCKER_ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{12,64}$").unwrap());
+static DOCKER_RESOURCE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$").unwrap());
+static IMAGE_REF_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[A-Za-z0-9.-]+(?::[0-9]{1,5})?/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$").unwrap()
+});
+static IMAGE_DIGEST_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^sha256:[0-9a-f]{64}$").unwrap());
+static SYSTEMD_UNIT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Za-z0-9_@:.\-]{1,255}\.(?:service|timer|socket|target|path|mount|slice)$")
+        .unwrap()
+});
+static NETWORK_ADDRESS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]{2,45}|[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)$").unwrap()
+});
+static NETWORK_CIDR_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$").unwrap());
+static PROJECT_REF_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$").unwrap());
+static INTERFACE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9]{1,15}$").unwrap());
+static IDEMPOTENCY_KEY_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$").unwrap());
+static CONFIRMATION_TOKEN_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9a-f]{64}$").unwrap());
 
 const REQUEST_LIMIT: usize = 64 * 1024;
 const REPLY_LIMIT: usize = 512 * 1024;
@@ -77,8 +113,7 @@ impl std::error::Error for TargetError {}
 // ---------------------------------------------------------------------------
 
 fn host_name(value: &str) -> Result<String, HostError> {
-    let NAME = Regex::new(r"^[^\W_][\w .-]{0,63}$").unwrap();
-    if !NAME.is_match(value) || value != value.trim() {
+    if !HOST_ALIAS_RE.is_match(value) || value != value.trim() {
         return Err(HostError("invalid host alias"));
     }
     Ok(value.to_string())
@@ -771,16 +806,14 @@ fn docker_context_endpoint(binary: &str, context: &str) -> Option<String> {
     }
     let parsed = ssh_endpoint_parts(endpoint)?;
     let (hostname, port, username, password) = parsed;
-    if username.is_some_and(|u| !Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").unwrap().is_match(u)) {
+    if username.is_some_and(|u| !SSH_USERNAME_RE.is_match(u)) {
         return None;
     }
     if password.is_some() {
         return None;
     }
-    let valid_host = hostname.parse::<std::net::IpAddr>().is_ok()
-        || Regex::new(r"^[A-Za-z0-9_.-]{1,253}$")
-            .unwrap()
-            .is_match(hostname);
+    let valid_host =
+        hostname.parse::<std::net::IpAddr>().is_ok() || SSH_HOSTNAME_RE.is_match(hostname);
     if !valid_host || port.is_some_and(|p| !(1..=65535).contains(&p)) {
         return None;
     }
@@ -816,8 +849,7 @@ fn configured_docker_contexts() -> Value {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let name = Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$").unwrap();
-    if contexts.iter().any(|c| !name.is_match(c)) || {
+    if contexts.iter().any(|c| !DOCKER_CONTEXT_RE.is_match(c)) || {
         let mut set: Vec<&String> = contexts.iter().collect();
         set.sort();
         set.dedup();
@@ -905,10 +937,9 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
         return Payload::object(docker_unavailable("ssh_context_unavailable"));
     };
     let mut containers = Vec::new();
-    let id = Regex::new(r"^[0-9a-f]{12,64}$").unwrap();
     for row in container_output.lines() {
         let fields: Vec<&str> = row.split('\t').collect();
-        if fields.len() != 6 || !id.is_match(fields[0]) {
+        if fields.len() != 6 || !DOCKER_ID_RE.is_match(fields[0]) {
             return Payload::object(docker_unavailable("docker_response_invalid"));
         }
         let values = [&fields[1], &fields[2], &fields[3], &fields[4], &fields[5]];
@@ -939,7 +970,10 @@ pub(super) fn docker_inventory() -> Result<Payload, Failure> {
     let mut networks = Vec::new();
     for row in network_output.lines() {
         let fields: Vec<&str> = row.split('\t').collect();
-        if fields.len() != 5 || !id.is_match(fields[0]) || !matches!(fields[4], "true" | "false") {
+        if fields.len() != 5
+            || !DOCKER_ID_RE.is_match(fields[0])
+            || !matches!(fields[4], "true" | "false")
+        {
             return Payload::object(docker_unavailable("docker_response_invalid"));
         }
         if [&fields[1], &fields[2], &fields[3]]
@@ -1448,7 +1482,7 @@ fn container_id(args: &Value) -> Result<String, OperationError> {
         .ok_or(OperationError(
             "container_id must be a full or abbreviated hexadecimal Docker ID",
         ))?;
-    if !Regex::new(r"^[0-9a-f]{12,64}$").unwrap().is_match(value) {
+    if !DOCKER_ID_RE.is_match(value) {
         return Err(OperationError(
             "container_id must be a full or abbreviated hexadecimal Docker ID",
         ));
@@ -1461,12 +1495,7 @@ fn resource_name(args: &Value, key: &str) -> Result<String, OperationError> {
         .get(key)
         .and_then(Value::as_str)
         .ok_or(OperationError("safe Docker resource name required"))?;
-    if value == "."
-        || value == ".."
-        || !Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-            .unwrap()
-            .is_match(value)
-    {
+    if value == "." || value == ".." || !DOCKER_RESOURCE_RE.is_match(value) {
         return Err(OperationError("safe Docker resource name required"));
     }
     Ok(value.to_string())
@@ -1479,8 +1508,7 @@ fn image_ref(args: &Value) -> Result<String, OperationError> {
         .ok_or(OperationError(
             "image must be a valid bounded image reference",
         ))?;
-    let ok = Regex::new(r"^(?:[A-Za-z0-9.-]+(?::[0-9]{1,5})?/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$").unwrap().is_match(value)
-        || Regex::new(r"^sha256:[0-9a-f]{64}$").unwrap().is_match(value);
+    let ok = IMAGE_REF_RE.is_match(value) || IMAGE_DIGEST_RE.is_match(value);
     if !ok {
         return Err(OperationError(
             "image must be a valid bounded image reference",
@@ -1514,10 +1542,7 @@ fn linux_unit(args: &Value) -> Result<String, OperationError> {
         .get("unit")
         .and_then(Value::as_str)
         .ok_or(OperationError("unit must be a systemd unit name"))?;
-    if !Regex::new(r"^[A-Za-z0-9_@:.\-]{1,255}\.(?:service|timer|socket|target|path|mount|slice)$")
-        .unwrap()
-        .is_match(value)
-    {
+    if !SYSTEMD_UNIT_RE.is_match(value) {
         return Err(OperationError(
             "unit must be a systemd unit name ending in .service, .timer, .socket, .target, .path, .mount or .slice",
         ));
@@ -1529,8 +1554,10 @@ fn network_address(args: &Value, key: &str) -> Result<String, OperationError> {
     let value = args.get(key).and_then(Value::as_str).ok_or(OperationError(
         "address must be one literal IPv4/IPv6 address or hostname",
     ))?;
-    if !Regex::new(r"^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]{2,45}|[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)$").unwrap().is_match(value) {
-        return Err(OperationError("address must be one literal IPv4/IPv6 address or hostname"));
+    if !NETWORK_ADDRESS_RE.is_match(value) {
+        return Err(OperationError(
+            "address must be one literal IPv4/IPv6 address or hostname",
+        ));
     }
     if value.contains(':') && value.parse::<std::net::IpAddr>().is_err() {
         return Err(OperationError(
@@ -1555,10 +1582,7 @@ fn network_cidr(args: &Value, key: &str) -> Result<String, OperationError> {
         .get(key)
         .and_then(Value::as_str)
         .ok_or(OperationError("destination must be an IPv4 CIDR prefix"))?;
-    if !Regex::new(r"^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$")
-        .unwrap()
-        .is_match(value)
-    {
+    if !NETWORK_CIDR_RE.is_match(value) {
         return Err(OperationError("destination must be an IPv4 CIDR prefix"));
     }
     Ok(value.to_string())
@@ -1571,10 +1595,7 @@ fn project_ref(args: &Value) -> Result<String, OperationError> {
         .ok_or(OperationError(
             "project must be a registered project reference",
         ))?;
-    if !Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
-        .unwrap()
-        .is_match(value)
-    {
+    if !PROJECT_REF_RE.is_match(value) {
         return Err(OperationError(
             "project must be a registered project reference",
         ));
@@ -1755,7 +1776,7 @@ fn build_argv(def: &OperationDefinition, args: &Value) -> Result<Vec<String>, Op
             argv.push("via".to_string());
             argv.push(network_address(args, "gateway")?);
             if let Some(device) = args.get("device").and_then(Value::as_str) {
-                if !Regex::new(r"^[A-Za-z0-9]{1,15}$").unwrap().is_match(device) {
+                if !INTERFACE_RE.is_match(device) {
                     return Err(OperationError("device must be a bounded interface name"));
                 }
                 argv.extend(s(vec!["dev", device]));
@@ -2187,10 +2208,7 @@ fn default_ttl() -> i64 {
 }
 
 pub(super) fn infrastructure_plan(request: &PlanRequest) -> Result<Payload, Failure> {
-    if !Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$")
-        .unwrap()
-        .is_match(&request.idempotency_key)
-    {
+    if !IDEMPOTENCY_KEY_RE.is_match(&request.idempotency_key) {
         return Err(OperationError("idempotency_key must contain 8-128 safe characters").into());
     }
     if !(30..=900).contains(&request.ttl_seconds) {
@@ -2329,10 +2347,7 @@ pub(super) fn infrastructure_confirm(request: &ConfirmRequest) -> Result<Payload
     if request.plan_id.trim().is_empty() {
         return Err(OperationError("plan_id is required").into());
     }
-    if !Regex::new(r"^[0-9a-f]{64}$")
-        .unwrap()
-        .is_match(&request.confirmation_token)
-    {
+    if !CONFIRMATION_TOKEN_RE.is_match(&request.confirmation_token) {
         return Err(OperationError("confirmation token is invalid").into());
     }
     let digest = sha256_hex(&request.confirmation_token);
