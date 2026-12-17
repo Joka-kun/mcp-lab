@@ -6,6 +6,10 @@
 
 Текущее состояние подтверждено исходниками: production Core/Broker/CLI и Docker build остаются Python/uv; Rust Core в `experiments/core-rs` пока экспериментальный, release gate сообщает 27/89 реализованных инструментов и `release_ready=false`; Rust Worker — отдельный in-memory прототип, не подключённый к Broker; отдельного Rust Broker runtime пока нет.
 
+### Текущая проверка
+
+В PR #281 добавлены hardening-изменения для Codebase Memory receipt, fixture write-capability/path confinement, Superpowers skill file traversal/size bound и action-level backup permissions. Они остаются **неподтверждёнными до успешного CI на актуальном HEAD**; не отмечать P0 закрытыми только по факту коммита.
+
 ### Этапы перехода
 
 - [ ] P0 безопасность: независимая permission oracle, write capability, path/symlink confinement, атомарные receipts, транзакционные Git/registry операции и fault-injection.
