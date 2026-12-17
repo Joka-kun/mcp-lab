@@ -981,12 +981,13 @@ fn hash_component_binary(path: &Path) -> Result<String, Failure> {
 
 fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String), Failure> {
     let manifest = product.join("versions").join("components.lock.json");
-    let manifest: Value = std::fs::read_to_string(&manifest)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .ok_or_else(|| {
-            fail("Codebase Memory is not installed; run mcp-lab components install codebase-memory")
-        })?;
+    let manifest = crate::developer_components::read_component_json(
+        &manifest,
+        crate::developer_components::MAX_COMPONENT_MANIFEST,
+    )
+    .map_err(|_| {
+        fail("Codebase Memory is not installed; run mcp-lab components install codebase-memory")
+    })?;
     let components = manifest["components"]
         .as_array()
         .ok_or_else(|| fail("Codebase Memory is not installed"))?;
@@ -996,6 +997,14 @@ fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String),
         .ok_or_else(|| fail("Codebase Memory is not installed"))?;
     let version = component["version"]
         .as_str()
+        .filter(|value| {
+            let bytes = value.as_bytes();
+            (1..=64).contains(&bytes.len())
+                && bytes[0].is_ascii_alphanumeric()
+                && bytes
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-'))
+        })
         .ok_or_else(|| fail("Codebase Memory is not installed"))?;
     let arch = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => "linux/amd64",
@@ -1019,10 +1028,11 @@ fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String),
         .join(arch.replace('/', "_"));
     let binary = target.join("bin").join("codebase-memory-mcp");
     let receipt = target.join("install.json");
-    let receipt: Value = std::fs::read_to_string(&receipt)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .ok_or_else(|| fail("Codebase Memory is not installed"))?;
+    let receipt = crate::developer_components::read_component_json(
+        &receipt,
+        crate::developer_components::MAX_COMPONENT_RECEIPT,
+    )
+    .map_err(|_| fail("Codebase Memory is not installed"))?;
     let expected = json!({
         "schema_version": 2,
         "component_id": "codebase-memory",

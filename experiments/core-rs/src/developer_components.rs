@@ -30,6 +30,34 @@ const INTEGRITY_UNAVAILABLE: &str = "unavailable";
 // Keep a small upgrade margin and reject unexpectedly large files before allocation.
 const MAX_SKILL_BYTES: u64 = 32 * 1024;
 
+// The pinned component manifest is small (about 22 KiB). Keep ample
+// headroom for upgrades but never read an unbounded installed receipt.
+pub(super) const MAX_COMPONENT_MANIFEST: u64 = 1024 * 1024;
+pub(super) const MAX_COMPONENT_RECEIPT: u64 = 128 * 1024;
+
+pub(super) fn read_component_json(path: &Path, limit: u64) -> Result<Value, Failure> {
+    let fd = open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let before = fstat(&fd)?;
+    let size = u64::try_from(before.st_size)?;
+    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile
+        || before.st_nlink != 1
+        || size > limit
+    {
+        return Err("expected bounded regular component metadata".into());
+    }
+    let file = File::from(fd);
+    let mut bytes = Vec::with_capacity(usize::try_from(size + 1)?);
+    (&file).take(size + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size || !same_file_version(&before, &fstat(&file)?) {
+        return Err("component metadata changed during read".into());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
 #[derive(Serialize)]
 struct DeveloperComponent {
     id: String,
@@ -517,10 +545,7 @@ fn installed_binary(
     if !binary_dir.is_dir() || !receipt.is_file() {
         return Ok(None);
     }
-    let Ok(data) = fs::read_to_string(&receipt) else {
-        return Ok(None);
-    };
-    let Ok(data) = serde_json::from_str::<Value>(&data) else {
+    let Ok(data) = read_component_json(&receipt, MAX_COMPONENT_RECEIPT) else {
         return Ok(None);
     };
     let Some(data) = data.as_object() else {
@@ -696,9 +721,7 @@ fn load_manifest() -> Result<Value, Failure> {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_string();
-    let data =
-        fs::read_to_string(&path).map_err(|_| format!("cannot read component manifest: {name}"))?;
-    let manifest: Value = serde_json::from_str(&data)
+    let manifest = read_component_json(&path, MAX_COMPONENT_MANIFEST)
         .map_err(|_| format!("cannot read component manifest: {name}"))?;
     validate_manifest(&manifest)?;
     Ok(manifest)
@@ -1039,6 +1062,29 @@ mod tests {
             .into_iter()
             .find(|row| row.id == "superpowers")
             .unwrap()
+    }
+
+    #[test]
+    fn component_metadata_is_bounded_and_never_follows_final_links() -> Result<(), Failure> {
+        use std::os::unix::fs::symlink;
+        let root = tree();
+        let path = root.0.join("install.json");
+        let body = br#"{"version":"1"}"#;
+        fs::write(&path, body)?;
+        assert_eq!(
+            read_component_json(&path, body.len() as u64)?,
+            json!({"version":"1"})
+        );
+        assert!(read_component_json(&path, body.len() as u64 - 1).is_err());
+        let alias = root.0.join("alias.json");
+        symlink(&path, &alias)?;
+        assert!(read_component_json(&alias, MAX_COMPONENT_RECEIPT).is_err());
+        fs::hard_link(&path, root.0.join("hard.json"))?;
+        assert!(read_component_json(&path, MAX_COMPONENT_RECEIPT).is_err());
+        fs::remove_file(root.0.join("hard.json"))?;
+        fs::write(&path, b"invalid json")?;
+        assert!(read_component_json(&path, MAX_COMPONENT_RECEIPT).is_err());
+        Ok(())
     }
 
     #[test]
