@@ -143,10 +143,17 @@ class UnittestCheckTests(unittest.TestCase):
                     (package / "__init__.py").touch()
                     package = package.parent
                 (tests / "helpers.py").write_text("MARKER = 42\n")
+                parent_import = ""
+                if tests.parent != root:
+                    (tests.parent / "helpers.py").write_text("PARENT_MARKER = 43\n")
+                    parent_import = "from ..helpers import PARENT_MARKER\n"
                 (tests / "test_fixture.py").write_text(
                     "import unittest\nfrom .helpers import MARKER\n"
-                    "class Test(unittest.TestCase):\n"
+                    + parent_import
+                    + "class Test(unittest.TestCase):\n"
                     "    def test_ok(self): self.assertEqual(MARKER, 42)\n"
+                    + ("    def test_parent(self): self.assertEqual(PARENT_MARKER, 43)\n"
+                       if parent_import else "")
                 )
                 source = Path(__file__).resolve().parents[1] / "src"
                 environment = dict(os.environ, PYTHONPATH=str(source), PYTHONDONTWRITEBYTECODE="1")
@@ -155,7 +162,7 @@ class UnittestCheckTests(unittest.TestCase):
                     cwd=root, env=environment, capture_output=True, text=True, timeout=10,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("Ran 1 test", result.stderr)
+                self.assertIn("Ran 2 tests" if parent_import else "Ran 1 test", result.stderr)
 
     def test_candidate_package_is_imported_from_temporary_root(self):
         result = self.run_check(
