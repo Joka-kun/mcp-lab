@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! MCP and operator CLI. Only observation and explicit inventory commands read live state.
+mod broker;
 mod broker_health;
 mod capacity;
 mod codebase_docs;
@@ -32,6 +33,7 @@ mod sessions;
 mod skills;
 mod store_migration;
 mod test_profiles;
+mod worker;
 mod workflow_results;
 mod workflow_runs;
 mod workspace_cli;

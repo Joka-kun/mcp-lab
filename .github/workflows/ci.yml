@@ -83,3 +83,26 @@ jobs:
           for operation, summary in report["mcp_stdio"]["steady_state"].items():
               print(f"PERF MCP {operation}: median={summary['median_ms']}ms p95={summary['p95_ms']}ms")
           PY
+
+  rust-parity:
+    name: Rust core parity (fmt, clippy, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format check
+        working-directory: experiments/core-rs
+        run: cargo fmt --check
+      - name: Clippy
+        working-directory: experiments/core-rs
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Unit tests
+        working-directory: experiments/core-rs
+        run: cargo test

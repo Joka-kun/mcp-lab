@@ -913,10 +913,7 @@ pub(super) fn dev_tasks(
     args: Map<String, Value>,
 ) -> Result<Payload, Failure> {
     let workspace = workspace_id(&args)?;
-    if std::env::var_os("MCP_LAB_SPIKE_BEADS").is_some() {
-        if args.len() != 1 {
-            return Err(err("unexpected task arguments"));
-        }
+    if native::available(fixture, &workspace) {
         return native::ready(fixture, &workspace);
     }
     let store = Store::load(fixture, &workspace)?;
@@ -942,14 +939,7 @@ pub(super) fn dev_task_search(
         ));
     }
     let brief = args.get("brief").is_some_and(|v| v == &Value::Bool(true));
-    if std::env::var_os("MCP_LAB_SPIKE_BEADS").is_some() {
-        if args
-            .keys()
-            .any(|k| !DEV_TASK_SEARCH_ARGUMENTS.contains(&k.as_str()))
-            || args.get("brief").is_some_and(|v| !v.is_boolean())
-        {
-            return Err(err("invalid search arguments"));
-        }
+    if native::available(fixture, &workspace) {
         return native::search(fixture, &workspace, query.trim(), limit, offset, brief);
     }
     let (_, raw, _, _) = Store::read_fixture(fixture, &workspace, false)?;
@@ -970,6 +960,10 @@ pub(super) fn dev_task_create(
         .ok_or_else(|| err("idempotency_key: Field required"))?;
     let priority = optional_int(&args, "priority", 2)?;
     let issue_type = optional_str(&args, "issue_type")?.unwrap_or_else(|| "task".to_owned());
+    if native::available(fixture, &workspace) {
+        let client = native::client(fixture, &workspace)?;
+        return native::create(&client, &title, &description, &key, priority, &issue_type);
+    }
     let mut store = Store::load_mut(fixture, &workspace)?;
     let payload = create(
         &mut store,
@@ -1006,6 +1000,22 @@ pub(super) fn dev_task_update(
     let expected_description = optional_str(&args, "expected_description_sha256")?;
     let append_notes = optional_str(&args, "append_notes")?;
     let expected_notes = optional_str(&args, "expected_notes_sha256")?;
+    if native::available(fixture, &workspace) {
+        let client = native::client(fixture, &workspace)?;
+        return native::edit(
+            &client,
+            &task_id,
+            &expected_status,
+            &expected_assignee,
+            status.as_deref(),
+            priority,
+            title.as_deref(),
+            description.as_deref(),
+            expected_description.as_deref(),
+            append_notes.as_deref(),
+            expected_notes.as_deref(),
+        );
+    }
     let mut store = Store::load_mut(fixture, &workspace)?;
     let payload = update(
         &mut store,
@@ -1037,6 +1047,22 @@ pub(super) fn dev_task_complete(
         .ok_or_else(|| err("expected_status: Field required"))?;
     let expected_assignee = optional_str(&args, "expected_assignee")?
         .ok_or_else(|| err("expected_assignee: Field required"))?;
+    if native::available(fixture, &workspace) {
+        let client = native::client(fixture, &workspace)?;
+        return native::edit(
+            &client,
+            &task_id,
+            &expected_status,
+            &expected_assignee,
+            Some("closed"),
+            None,
+            None,
+            None,
+            None,
+            Some(&reason),
+            None,
+        );
+    }
     let mut store = Store::load_mut(fixture, &workspace)?;
     let payload = close(
         &mut store,
@@ -1060,6 +1086,16 @@ pub(super) fn dev_task_dependency(
     let operation = optional_str(&args, "operation")?.unwrap_or_else(|| "add".to_owned());
     let dependency_type =
         optional_str(&args, "dependency_type")?.unwrap_or_else(|| "blocks".to_owned());
+    if native::available(fixture, &workspace) {
+        let client = native::client(fixture, &workspace)?;
+        return native::edge(
+            &client,
+            &task_id,
+            &depends_on,
+            &dependency_type,
+            operation == "add",
+        );
+    }
     let mut store = Store::load_mut(fixture, &workspace)?;
     let payload = dependency(
         &mut store,
@@ -1653,5 +1689,96 @@ mod tests {
         let store = store(vec![task("ml-a", "open", &[])]);
         assert!(search(&store.tasks, &"q".repeat(257), 10, 0, false).is_err());
         assert!(search(&store.tasks, "q\nx", 10, 0, false).is_err());
+    }
+
+    /// Locate the pinned Linux/amd64 `bd` binary for the native rehearsal:
+    /// MCP_LAB_TEST_BD first, then the session scratch tree's bead bundle.
+    fn pinned_bd_binary() -> Option<std::path::PathBuf> {
+        if let Ok(path) = std::env::var("MCP_LAB_TEST_BD") {
+            let candidate = std::path::PathBuf::from(path);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        let scratch = std::env::var_os("PI_SCRATCH_DIR")?;
+        let parent = std::path::Path::new(&scratch).parent()?;
+        for entry in std::fs::read_dir(parent).ok()?.flatten() {
+            let candidate = entry
+                .path()
+                .join("ghrun/bundle/beads/1.3.4/linux_amd64/bin/bd");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    /// The real native Beads adapter is the default. Provision a disposable
+    /// embedded Dolt store with the pinned `bd` and exercise create/search/
+    /// ready natively; when the binary is absent, fall back to the fixture.
+    #[test]
+    fn native_beads_is_the_default_path_with_a_disposable_dolt_store() -> Result<(), Failure> {
+        use std::os::unix::fs::PermissionsExt;
+        let binary = pinned_bd_binary();
+        let path = std::env::temp_dir().join(format!(
+            "mcp-lab-native-beads-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir(&path)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+        let result = (|| -> Result<(), Failure> {
+            let id = "11111111-2222-3333-4444-555555555555";
+            let db_path = path.join("workspace-snapshot.sqlite3");
+            let db = rusqlite::Connection::open(&db_path)?;
+            db.pragma_update(None, "user_version", 12)?;
+            db.execute_batch(
+                "CREATE TABLE workspaces(id TEXT PRIMARY KEY, root_path TEXT NOT NULL);",
+            )?;
+            db.execute(
+                "INSERT INTO workspaces(id, root_path) VALUES (?1, ?2)",
+                [id, path.to_str().unwrap()],
+            )?;
+            drop(db);
+            std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
+            let fixture = Fixture::open(&path, false)?;
+            match binary {
+                Some(binary) => {
+                    let native = path.join("native");
+                    std::fs::create_dir(&native)?;
+                    std::fs::set_permissions(&native, std::fs::Permissions::from_mode(0o700))?;
+                    std::fs::copy(&binary, native.join("bd"))?;
+                    std::fs::set_permissions(
+                        native.join("bd"),
+                        std::fs::Permissions::from_mode(0o500),
+                    )?;
+                    let client = native::provision_store(&fixture, id, "tst")?;
+                    assert!(native::available(&fixture, id));
+                    let created =
+                        native::create(&client, "Title", "Desc", "key-1234567", 2, "task")?;
+                    assert_eq!(created.structured["created"], json!(true));
+                    let again = native::create(&client, "Title", "Desc", "key-1234567", 2, "task")?;
+                    assert_eq!(again.structured["created"], json!(false));
+                    let rows = native::search(&fixture, id, "Title", 10, 0, false)?;
+                    assert_eq!(rows.structured["result"].as_array().unwrap().len(), 1);
+                    let ready = native::ready(&fixture, id)?;
+                    assert_eq!(ready.structured["result"].as_array().unwrap().len(), 1);
+                }
+                None => {
+                    let beads = path.join("beads").join(id);
+                    std::fs::create_dir_all(&beads)?;
+                    std::fs::set_permissions(&beads, std::fs::Permissions::from_mode(0o700))?;
+                    std::fs::write(beads.join("config.yaml"), "issue-prefix: tst\n")?;
+                    std::fs::write(beads.join("issues.json"), "[]")?;
+                    assert!(!native::available(&fixture, id));
+                    let mut args = Map::new();
+                    args.insert("workspace_id".to_owned(), json!(id));
+                    let rows = dev_task_search(&fixture, args)?;
+                    assert_eq!(rows.structured["result"].as_array().unwrap().len(), 0);
+                }
+            }
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&path);
+        result
     }
 }

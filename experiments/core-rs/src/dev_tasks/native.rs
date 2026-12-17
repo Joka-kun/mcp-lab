@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Pinned Beads in an isolated sandbox. Snapshots never receive writable binds.
 use super::{PREVIEW_CHARS, digest, task_id_valid};
 use crate::{
@@ -409,6 +410,323 @@ pub(super) fn text_value<'a>(row: &'a Value, field: &str) -> Result<&'a str, Fai
 
 pub(super) fn detail(row: &Value) -> Result<Value, Failure> {
     project(row, false, true)
+}
+/// Cheap availability probe: the pinned `bd` binary and a native embedded
+/// Dolt store must both be present before the real adapter is preferred
+/// over the fixture ledger. Never runs `bd` and never mutates the fixture.
+pub(super) fn available(root: &Fixture<'_>, id: &str) -> bool {
+    let binary = root
+        .root()
+        .subdir("native")
+        .and_then(|dir| dir.open_file(BD.name, BD.size))
+        .is_ok();
+    let store = root
+        .root()
+        .optional_private_subdir("beads")
+        .ok()
+        .flatten()
+        .and_then(|parent| parent.optional_private_subdir(id).ok().flatten())
+        .map(|store| {
+            store.open_file("metadata.json", 65536).is_ok() && store.subdir("embeddeddolt").is_ok()
+        })
+        .unwrap_or(false);
+    binary && store
+}
+
+/// Open the native client for a registered workspace whose store exists.
+pub(super) fn client<'a>(root: &'a Fixture<'a>, id: &str) -> Result<Client<'a>, Failure> {
+    Client::open(root, id)
+}
+
+/// Provision a disposable embedded Dolt store for `id` by running the pinned
+/// `bd init` inside the sandbox, then return the live client. Test-only entry
+/// point mirroring the owner path's initialization without backup/publish.
+pub(super) fn provision_store<'a>(
+    root: &'a Fixture<'a>,
+    id: &str,
+    prefix: &str,
+) -> Result<Client<'a>, Failure> {
+    use std::os::unix::fs::PermissionsExt;
+    let beads = root.path().join("beads");
+    std::fs::create_dir_all(&beads)?;
+    std::fs::set_permissions(&beads, std::fs::Permissions::from_mode(0o700))?;
+    let store = beads.join(id);
+    std::fs::create_dir(&store)?;
+    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o700))?;
+    let store_dir = root
+        .root()
+        .optional_private_subdir("beads")?
+        .and_then(|parent| parent.optional_private_subdir(id).ok().flatten())
+        .ok_or("missing Beads store")?;
+    let client = Client {
+        root,
+        store: store_dir,
+    };
+    let init = client.run(
+        &[
+            "init",
+            "--quiet",
+            "--stealth",
+            "--skip-agents",
+            "--skip-hooks",
+            "--non-interactive",
+            "--init-if-missing",
+            "--prefix",
+            prefix,
+        ],
+        Access::Write,
+    )?;
+    if init.returncode != 0 {
+        return Err("native Beads initialization failed".into());
+    }
+    // bd 1.3.4 does not persist --prefix in config.yaml. Touch only this
+    // freshly initialized, unpublished store, mirroring the owner path.
+    let config = String::from_utf8(client.store.read_file("config.yaml", 16_384)?)?;
+    if !config
+        .lines()
+        .any(|line| line.trim_start().starts_with("issue-prefix:"))
+    {
+        use rustix::fs::{Mode, OFlags, openat};
+        use std::io::Write;
+        let mut file = std::fs::File::from(openat(
+            client.store.fd(),
+            "config.yaml",
+            OFlags::APPEND | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )?);
+        writeln!(file, "\nissue-prefix: \"{prefix}\"")?;
+        file.sync_all()?;
+    }
+    Ok(client)
+}
+
+const ACTOR: &str = "mcp-lab";
+
+fn show(client: &Client<'_>, task: &str) -> Result<Value, Failure> {
+    let mut rows = client.read(&["show", task, "--json", "--brief-deps"])?;
+    if rows.len() != 1 || rows[0]["id"] != task {
+        return Err("Beads did not confirm the exact task ID".into());
+    }
+    Ok(rows.remove(0))
+}
+
+pub(super) fn create(
+    client: &Client<'_>,
+    title: &str,
+    description: &str,
+    key: &str,
+    priority: i64,
+    kind: &str,
+) -> Result<Payload, Failure> {
+    let task = format!(
+        "{}-{}",
+        super::Store::read_prefix(&client.store)?,
+        &digest(key)[..16]
+    );
+    let matches = |row: &Value| {
+        row["title"] == title
+            && row["description"] == description
+            && row["priority"] == priority
+            && row["issue_type"] == kind
+    };
+    let found = client.read(&[
+        "list", "--all", "--id", &task, "--json", "--flat", "--limit", "0",
+    ])?;
+    if found.len() > 1 || found.first().is_some_and(|r| r["id"] != task) {
+        return Err("ambiguous Beads task ID".into());
+    }
+    let created = if found.is_empty() {
+        let result = client.run(
+            &[
+                "--actor",
+                ACTOR,
+                "create",
+                &format!("--title={title}"),
+                "--id",
+                &task,
+                "--type",
+                kind,
+                "--priority",
+                &priority.to_string(),
+                &format!("--description={description}"),
+                "--json",
+            ],
+            Access::Write,
+        )?;
+        result.returncode == 0
+    } else {
+        false
+    };
+    let row = show(client, &task)?;
+    if !matches(&row) {
+        return Err("idempotency key already belongs to a different Beads task".into());
+    }
+    Payload::object(json!({"created": created, "task": detail(&row)?}))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn edit(
+    client: &Client<'_>,
+    task: &str,
+    expected_status: &str,
+    assignee: &str,
+    status: Option<&str>,
+    priority: Option<i64>,
+    title: Option<&str>,
+    description: Option<&str>,
+    expected_description: Option<&str>,
+    append: Option<&str>,
+    expected_notes: Option<&str>,
+) -> Result<Payload, Failure> {
+    let current = show(client, task)?;
+    if current["status"] != expected_status || text_value(&current, "assignee")? != assignee {
+        return Err("status or assignee changed; refresh dev_context".into());
+    }
+    let description_now = text_value(&current, "description")?;
+    let notes_now = text_value(&current, "notes")?;
+    if expected_description.is_some_and(|sha| sha != digest(description_now))
+        || expected_notes.is_some_and(|sha| sha != digest(notes_now))
+    {
+        return Err("task text changed; refresh dev_context".into());
+    }
+    let mut joined = notes_now.to_owned();
+    if let Some(text) = append {
+        if !joined.is_empty() {
+            joined.push('\n');
+        }
+        joined.push_str(text);
+        if joined.chars().count() > super::MAX_TASK_TEXT {
+            return Err("task notes exceed bounded text limit".into());
+        }
+    }
+    let matches = |row: &Value| -> Result<bool, Failure> {
+        Ok(status.is_none_or(|s| row["status"] == s)
+            && priority.is_none_or(|p| row["priority"] == p)
+            && title.is_none_or(|t| row["title"] == t)
+            && text_value(row, "description")? == description.unwrap_or(description_now)
+            && text_value(row, "notes")? == joined)
+    };
+    if matches(&current)? {
+        return Payload::object(json!({"changed": false, "task": detail(&current)?}));
+    }
+    let mut words = vec![
+        "--actor",
+        ACTOR,
+        "update",
+        task,
+        "--if-status",
+        expected_status,
+        "--if-assignee",
+        assignee,
+        "--json",
+    ];
+    let priority_s = priority.map(|v| v.to_string());
+    for (flag, value) in [
+        ("--status", status),
+        ("--priority", priority_s.as_deref()),
+        ("--title", title),
+        ("--description", description),
+        ("--append-notes", append),
+    ] {
+        if let Some(value) = value {
+            words.extend([flag, value]);
+        }
+    }
+    match client.run(&words, Access::Write)?.returncode {
+        0 => (),
+        13 => return Err("Beads ownership or status changed before the update".into()),
+        _ => return Err("native Beads update failed".into()),
+    }
+    let after = show(client, task)?;
+    if !matches(&after)? {
+        return Err("Beads did not confirm the requested update".into());
+    }
+    Payload::object(json!({"changed": true, "task": detail(&after)?}))
+}
+
+fn dependencies(client: &Client<'_>, task: &str) -> Result<Vec<(String, String)>, Failure> {
+    let output = client.run(&["dep", "list", task, "--json"], Access::Read)?;
+    if output.returncode != 0 {
+        return Err("native dependency listing failed".into());
+    }
+    let data: Value = serde_json::from_str(&output.stdout)?;
+    let rows = data
+        .get("dependencies")
+        .or_else(|| data.get("items"))
+        .unwrap_or(&data)
+        .as_array()
+        .ok_or("invalid dependency list")?;
+    let mut edges = Vec::new();
+    for row in rows {
+        let issue = (&row["id"], &row["dependency_type"]);
+        let edge = (&row["depends_on_id"], &row["type"]);
+        if row.get("issue_id").is_some_and(|id| id != task) {
+            return Err("wrong dependency source".into());
+        }
+        let (target, kind) = if row.get("depends_on_id").is_some() || row.get("type").is_some() {
+            if (row.get("id").is_some() || row.get("dependency_type").is_some()) && issue != edge {
+                return Err("conflicting dependency fields".into());
+            }
+            edge
+        } else {
+            issue
+        };
+        let target = target
+            .as_str()
+            .filter(|id| task_id_valid(id))
+            .ok_or("invalid target")?;
+        let kind = kind
+            .as_str()
+            .filter(|kind| !kind.is_empty())
+            .ok_or("invalid dependency type")?;
+        edges.push((target.to_owned(), kind.to_owned()));
+    }
+    Ok(edges)
+}
+
+pub(super) fn edge(
+    client: &Client<'_>,
+    task: &str,
+    other: &str,
+    kind: &str,
+    add: bool,
+) -> Result<Payload, Failure> {
+    show(client, task)?;
+    show(client, other)?;
+    let rows = dependencies(client, task)?;
+    let receipt = |changed| {
+        Payload::object(
+            json!({"changed": changed, "task_id": task, "depends_on": other, "type": kind}),
+        )
+    };
+    let pair = (other.to_owned(), kind.to_owned());
+    if rows.contains(&pair) == add {
+        return receipt(false);
+    }
+    if !add && rows.iter().filter(|r| r.0 == other).count() != 1 {
+        return Err("ambiguous dependency removal".into());
+    }
+    let output = if add {
+        client.run(
+            &[
+                "--actor", ACTOR, "dep", "add", task, other, "--type", kind, "--json",
+            ],
+            Access::Write,
+        )?
+    } else {
+        client.run(
+            &["--actor", ACTOR, "dep", "remove", task, other],
+            Access::Write,
+        )?
+    };
+    let exists = dependencies(client, task)?.contains(&pair);
+    if add && output.returncode != 0 && exists {
+        return receipt(false);
+    }
+    if output.returncode != 0 || exists != add {
+        return Err("Beads did not confirm the requested edge".into());
+    }
+    receipt(true)
 }
 
 #[cfg(test)]
