@@ -10,6 +10,8 @@
 
 В PR #281 добавлены hardening-изменения для Codebase Memory receipt, fixture write-capability/path confinement, Superpowers skill traversal/size limits, action-level backup permissions и fixture Beads. Последние изменения также добавили descriptor-relative path confinement и traversal/symlink tests для project import/move, bounded descriptor-relative tree copy/digest для Beads/OpenSpec и invocation-level permission oracle. Последний полностью проверенный зелёный HEAD — `571e79c1c6c304b551689f514adc6546063f8b91c02e9496f94c969a972ffdb6` (Rust Core parity, основной CI и Secret Scan). Кодовый HEAD `7c8e4f25043a6dfbc7a76c20d4453eaa29a9f6d366771e5cac5ab24a2d40acdf` также включает последующие изменения: эксклюзивную блокировку fixture Beads на весь цикл read/modify/write с fsync каталога; единый bounded no-follow preview/digest/copy для Beads/OpenSpec; staging, advisory lock, очистку зависших staging-каталогов и rollback при ошибке регистрации в project_import. На этом HEAD Secret Scan прошёл; Rust Core parity выполняется, основной CI ожидает запуска. Это **не release qualification** и не закрывает P0 целиком.
 
+Дополнение Worker: в `2e19bab320431fd200e49273e8ccf5956d1bba4e6347a37f62bf7f83e730bc13` устранено зависание при отрицательном cancel acknowledgement и возврате worker в running после отката конкурентной отмены. Локально на мини-ПК: 15 Rust Worker tests passed, 1 Broker trace test ignored (отдельный oracle), Clippy без предупреждений. Это проверка прототипа, не Docker/Broker production E2E.
+
 ### Этапы перехода
 
 - [ ] P0 безопасность: независимая permission oracle, write capability, path/symlink confinement, атомарные receipts, транзакционные Git/registry операции и fault-injection.
