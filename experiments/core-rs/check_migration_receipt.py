@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from catalog_parity import PROFILES
-from check import CORE, call_params, inventory, server, successful_read
+from check import CORE, RUST, call_params, inventory, server, successful_read
 
 NAME = "workspace_migration_status"
 PRESENT, LEGACY_BOOL, LEGACY_FLOAT, STAGED, ABSENT, BAD_SCHEMA, BAD_JSON = (
@@ -91,7 +91,7 @@ class ReceiptContract(unittest.TestCase):
                     with server("core", env, [*CORE, *flags], stderr=subprocess.DEVNULL) as (session, _):
                         actual = {key: successful_read(session, NAME, {"workspace_id": key}) for key in records}
                         self.assertEqual({key: failure(session, {"workspace_id": key}) for key in rejected}, rejected)
-                    with server("rust", rust_env) as (session, _):
+                    with server("rust", rust_env, [RUST, "server", "run", *flags]) as (session, _):
                         for key, payload in records.items():
                             result = successful_read(session, NAME, {"workspace_id": key})
                             self.assertEqual(result, actual[key])
