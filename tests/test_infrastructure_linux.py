@@ -278,7 +278,7 @@ def _sudo_broker_available() -> bool:
     try:
         result = run_bounded_process(
             ["sudo", "-n", "true"],
-            cwd=Path.home(),
+            cwd=Path("/tmp"),
             environment={"PATH": "/usr/bin:/bin:/usr/local/bin:/sbin:/usr/sbin", "LC_ALL": "C.UTF-8"},
             timeout_seconds=10,
             max_total_output_bytes=1024,
@@ -322,7 +322,7 @@ class DisposableHostServiceChangeTests(unittest.TestCase):
     def _sudo(self, argv: list[str], input: bytes | None = None):
         result = run_bounded_process(
             ["sudo", "-n", *argv],
-            cwd=Path.home(),
+            cwd=Path("/tmp"),
             environment={"PATH": "/usr/bin:/bin:/usr/local/bin:/sbin:/usr/sbin", "LC_ALL": "C.UTF-8"},
             timeout_seconds=30,
             max_total_output_bytes=16 * 1024,
