@@ -1,5 +1,5 @@
 """The advertised start path must work over the actual MCP transport."""
-from .helpers import git
+from tests.helpers import git
 import os
 import subprocess
 import tempfile
