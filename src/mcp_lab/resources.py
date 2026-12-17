@@ -118,20 +118,31 @@ def _read_cpu_list(text: str | None) -> int | None:
     text = text.strip()
     if not text or text == "max":
         return None
-    total = 0
-    for entry in text.split(","):
-        bounds = entry.split("-")
-        if len(bounds) == 1:
-            if not bounds[0].isdigit():
-                return None
-            total += 1
-        elif len(bounds) == 2 and bounds[0].isdigit() and bounds[1].isdigit():
-            low, high = int(bounds[0]), int(bounds[1])
-            if high < low:
-                return None
-            total += high - low + 1
-        else:
+    maximum = (1 << 32) - 1
+
+    def index(value: str) -> int | None:
+        if not value.isascii() or not value.isdecimal():
             return None
+        # Avoid Python's large-integer conversion limit, including leading zeroes.
+        digits = value.lstrip("0") or "0"
+        if len(digits) > 10:
+            return None
+        number = int(digits)
+        return number if number <= maximum else None
+
+    total = 0
+    last_end = -1
+    for entry in text.split(","):
+        low, separator, high = entry.partition("-")
+        lo = index(low)
+        hi = index(high) if separator else lo
+        # Match the native parser: kernel ranges are sorted and disjoint.
+        if lo is None or hi is None or lo <= last_end or hi < lo:
+            return None
+        total += hi - lo + 1
+        if total > maximum:
+            return None
+        last_end = hi
     return total
 
 
