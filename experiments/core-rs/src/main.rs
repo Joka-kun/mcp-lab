@@ -2010,7 +2010,11 @@ impl ServerHandler for Spike {
             }
             FixtureTool::OneString { argument, read } => {
                 let mut args = params.arguments.unwrap_or_default();
-                if args.keys().any(|key| key != argument) {
+                // The Python receipt reader ignores unknown fields. They never
+                // select a path or change the read-only fixture capability.
+                if params.name != "workspace_migration_status"
+                    && args.keys().any(|key| key != argument)
+                {
                     return Err(ErrorData::invalid_params(
                         format!("{} accepts only {argument}", params.name),
                         None,

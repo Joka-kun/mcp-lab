@@ -120,8 +120,9 @@ class ReceiptContract(unittest.TestCase):
                         "isError": True,
                         "content": [{"type": "text", "text": f"{NAME} requires a string workspace_id"}],
                     })
-                response = session.rpc("tools/call", call_params(NAME, {**args, "path": "outside"}))
-                self.assertEqual(response["error"]["code"], -32602)
+                # Unknown fields are ignored by the Python read-only tool;
+                # neither runtime may interpret a caller-supplied path.
+                self.assertEqual(successful_read(session, NAME, {**args, "path": "outside"}), expected)
                 # Full-profile calls without writable fixture opt-in use the
                 # explicit static tool refusal, not an argument-validation error.
                 # Keep the no-side-effects assertion for each refused writer.
