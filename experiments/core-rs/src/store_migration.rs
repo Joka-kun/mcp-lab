@@ -437,7 +437,7 @@ fn rename_pinned_child(
             );
             let _ = fsync(source_parent.fd());
             let _ = fsync(target_parent.fd());
-            return Err(error);
+            return Err(error.into());
         }
     };
     let moved = fstat(&moved_fd)?;
@@ -523,7 +523,7 @@ pub(super) fn path_exists(fixture: &Fixture<'_>, path: &Path) -> Result<bool, Fa
         return Err("invalid migration path name".into());
     }
     let parent = open_relative_directory(fixture, parent_relative)?;
-    parent.lexists(Path::new(name))
+    parent.lexists(name)
 }
 
 fn remove_tree_contents(directory: &Directory, depth: usize) -> Result<(), Failure> {
@@ -537,6 +537,7 @@ fn remove_tree_contents(directory: &Directory, depth: usize) -> Result<(), Failu
         Mode::empty(),
     )?;
     for entry in Dir::read_from(&readable)? {
+        let entry = entry?;
         let name = entry
             .file_name()
             .to_str()
