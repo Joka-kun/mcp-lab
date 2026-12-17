@@ -2421,6 +2421,30 @@ class BrokerRegistryTests(_BrokerTestCase):
             self.assertNotIn(f"w{index}", service._workers)
         self.assertIn(f"w{4}", service._workers)
 
+    def test_pending_cancel_is_not_evicted_or_counted_as_retrieved(self):
+        service = self._service()
+        pending = _Worker(
+            worker_id="pending", idempotency_key="pending-key", request_digest="d",
+            container="c-pending", workspace_id=self.workspace_id,
+            image="fixture:latest", state="cancelled", started_at=-1,
+        )
+        service._workers[pending.worker_id] = pending
+        reply = service._result_payload(pending)
+        self.assertIsNone(reply["exit_code"])
+        for index in range(_MAX_RETAINED_TERMINAL_WORKERS + 1):
+            self._terminal(service, index, retrieved=False, started=float(index))
+        service._prune_terminal_workers()
+        self.assertTrue(pending.worker_id in service._workers, "pending cancellation was evicted")
+        self.assertFalse(pending.result_retrieved)
+        self.assertEqual(len(service._workers), _MAX_RETAINED_TERMINAL_WORKERS + 1)
+        with pending.lock:
+            pending.exit_code = 137
+        self.assertEqual(service._result_payload(pending)["exit_code"], 137)
+        self.assertTrue(pending.result_retrieved)
+        service._prune_terminal_workers()
+        self.assertNotIn(pending.worker_id, service._workers)
+        self.assertEqual(len(service._workers), _MAX_RETAINED_TERMINAL_WORKERS)
+
     def test_cancel_restores_state_when_removal_fails(self):
         service = self._service()
         worker = _Worker(

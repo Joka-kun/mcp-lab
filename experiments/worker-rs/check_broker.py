@@ -146,6 +146,12 @@ class Traces(test_broker._BrokerTestCase):
                 self.assertEqual(pending["reply"]["state"], "cancelled")
                 self.assertIsNone(pending["reply"]["exit_code"])
                 self.assertEqual(self.service._store.current_totals()["workers"], 1)
+                # Force retention pressure before the final launcher receipt.
+                # A pending cancellation must remain addressable by worker ID.
+                with patch.object(broker, "_MAX_RETAINED_TERMINAL_WORKERS", 0), self.service._lock:
+                    self.service._prune_terminal_workers()
+                    self.assertEqual(set(self.service._workers), {wid})
+                    self.assertFalse(self.service._workers[wid].result_retrieved)
             finally:
                 finish.set()
             self.assertEqual(in_flight.result(timeout=5)["reply"], {"error": "launch"})

@@ -1572,29 +1572,35 @@ class BrokerService:
 
     def _prune_terminal_workers(self) -> None:
         """Evict terminal workers beyond bounded retention, consumed results first."""
-        terminal = [
- (wid, worker) for wid, worker in self._workers.items()
-            if worker.state in _TERMINAL_STATES
-        ]
+        terminal = []
+        for wid, worker in self._workers.items():
+            with worker.lock:
+                # A cancel acknowledgement is provisional until the launcher
+                # returns an exit code (or records a terminal launch failure).
+                if worker.state in _TERMINAL_STATES and not (
+                    worker.state == "cancelled" and worker.exit_code is None
+                ):
+                    terminal.append((not worker.result_retrieved, worker.started_at, wid))
         excess = len(terminal) - _MAX_RETAINED_TERMINAL_WORKERS
         if excess <= 0:
             return
         # Evict already-consumed results first, then the oldest unretrieved.
-        terminal.sort(key=lambda item: (not item[1].result_retrieved, item[1].started_at))
-        for wid, _worker in terminal[:excess]:
+        terminal.sort(key=lambda item: item[:2])
+        for _, _, wid in terminal[:excess]:
             del self._workers[wid]
 
     def _result_payload(self, worker: _Worker) -> dict[str, Any]:
         with worker.lock:
             state, exit_code = worker.state, worker.exit_code
-            worker.result_retrieved = True
-        return {
-            "worker_id": worker.worker_id,
-            "state": state,
-            "exit_code": exit_code,
-            "stdout": worker.stdout[:_MAX_RESULT_BYTES],
-            "stderr": worker.stderr[:_MAX_RESULT_BYTES],
-        }
+            if state in _TERMINAL_STATES and not (state == "cancelled" and exit_code is None):
+                worker.result_retrieved = True
+            return {
+                "worker_id": worker.worker_id,
+                "state": state,
+                "exit_code": exit_code,
+                "stdout": worker.stdout[:_MAX_RESULT_BYTES],
+                "stderr": worker.stderr[:_MAX_RESULT_BYTES],
+            }
 
     def _cancel_worker(self, worker: _Worker) -> dict[str, Any]:
         with worker.lock:
