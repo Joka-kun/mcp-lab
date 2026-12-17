@@ -148,10 +148,8 @@ services:
         read_only: true
     healthcheck:
       test:
-        - CMD
-        - /opt/mcp-lab/.venv/bin/python
-        - -c
-        - "import socket; s=socket.socket(socket.AF_UNIX); s.connect('${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock'); s.close()"
+        - CMD-SHELL
+        - test -S "${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock"
       interval: 2s
       timeout: 1s
       retries: 30

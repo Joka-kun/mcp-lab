@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{Failure, Payload, native_process};
 
-const MAX_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_BINARY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RECEIPT_BYTES: u64 = 64 * 1024;
 const IO_CHUNK: usize = 1024 * 1024;
@@ -263,26 +263,60 @@ fn download_verified(url: &str, expected_size: u64, expected_sha256: &str, desti
                 continue;
             }
         };
-        let bytes = match response.into_string() {
-            Ok(text) => text.into_bytes(),
+        let mut reader = response.into_reader();
+        let mut out = match fs::File::create(destination) {
+            Ok(file) => file,
             Err(error) => {
-                last_error = Some(format!("could not download pinned artifact: {error}").into());
+                last_error = Some(format!("could not write pinned artifact: {error}").into());
                 continue;
             }
         };
-        if bytes.len() as u64 != expected_size {
+        let mut hasher = Sha256::new();
+        let mut written: u64 = 0;
+        let mut failed = false;
+        let mut chunk = vec![0_u8; IO_CHUNK];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    written += n as u64;
+                    if written > expected_size {
+                        last_error = Some(
+                            format!("artifact size mismatch: expected {expected_size}, received {written}")
+                                .into(),
+                        );
+                        failed = true;
+                        break;
+                    }
+                    hasher.update(&chunk[..n]);
+                    if let Err(error) = out.write_all(&chunk[..n]) {
+                        last_error = Some(format!("could not write pinned artifact: {error}").into());
+                        failed = true;
+                        break;
+                    }
+                }
+                Err(error) => {
+                    last_error = Some(format!("could not download pinned artifact: {error}").into());
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if failed {
+            let _ = fs::remove_file(destination);
+            continue;
+        }
+        if written != expected_size {
             last_error = Some(
-                format!("artifact size mismatch: expected {expected_size}, received {}", bytes.len())
-                    .into(),
+                format!("artifact size mismatch: expected {expected_size}, received {written}").into(),
             );
+            let _ = fs::remove_file(destination);
             continue;
         }
-        if sha256_hex(&bytes) != expected_sha256 {
+        let digest_hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if digest_hex != expected_sha256 {
             last_error = Some("artifact SHA-256 does not match the pinned digest".into());
-            continue;
-        }
-        if let Err(error) = fs::write(destination, &bytes) {
-            last_error = Some(format!("could not write pinned artifact: {error}").into());
+            let _ = fs::remove_file(destination);
             continue;
         }
         return Ok(());
@@ -314,11 +348,20 @@ fn extract_executable(archive: &Path, destination: &Path, allowed: &[&str]) -> R
         }
         let name = String::from_utf8_lossy(&header[..100]).trim_end_matches('\0').to_string();
         let size_field = &header[124..136];
-        let size = u64::from_str_radix(
-            String::from_utf8_lossy(size_field).trim().trim_matches('\0'),
-            8,
-        )
-        .map_err(|_| "archive header size is invalid".to_string())?;
+        let lossy = String::from_utf8_lossy(size_field);
+        let octal = lossy.trim().trim_matches('\0');
+        let size = match u64::from_str_radix(octal, 8) {
+            Ok(size) => size,
+            Err(_) if size_field.first() == Some(&0xFF) => {
+                // GNU base-256 big-endian size for entries too large for octal.
+                let mut value: u64 = 0;
+                for &byte in &size_field[1..12] {
+                    value = (value << 8) | u64::from(byte);
+                }
+                value
+            }
+            Err(_) => return Err("archive header size is invalid".into()),
+        };
         let typeflag = header[156];
         expanded += size;
         if expanded > 1024 * 1024 * 1024 {
@@ -335,6 +378,11 @@ fn extract_executable(archive: &Path, destination: &Path, allowed: &[&str]) -> R
                 remaining -= take as u64;
             }
             out.flush()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(destination, fs::Permissions::from_mode(0o755))?;
+            }
             return Ok(());
         }
         // Skip the member payload (padded to a 512-byte boundary).
@@ -342,10 +390,11 @@ fn extract_executable(archive: &Path, destination: &Path, allowed: &[&str]) -> R
         let mut chunk = vec![0_u8; 8192];
         while remaining > 0 {
             let take = chunk.len().min(remaining as usize);
-            if decoder.read(&mut chunk[..take])? == 0 {
+            let read = decoder.read(&mut chunk[..take])?;
+            if read == 0 {
                 break;
             }
-            remaining -= take as u64;
+            remaining -= read as u64;
         }
     }
     Err("archive does not contain the expected executable".into())

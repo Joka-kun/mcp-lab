@@ -15,30 +15,33 @@ FROM ${MCP_LAB_COMPONENTS_IMAGE} AS component-seed
 FROM ${RUST_BASE_IMAGE} AS build
 WORKDIR /build
 COPY experiments/core-rs ./experiments/core-rs
-RUN cargo build --release --frozen --manifest-path experiments/core-rs/Cargo.toml
+COPY versions ./versions
+RUN cargo build --release --locked --manifest-path experiments/core-rs/Cargo.toml
 
 # Native components use a separate cache layer so unrelated source changes do
 # not repeat release downloads. The Rust binary installs and receipts each
 # component; only binaries and receipts reach the final image.
 FROM ${RUST_BASE_IMAGE} AS native-components
-ENV MCP_LAB_STATE_DIR=/bundle/.state
+ENV MCP_LAB_STATE_DIR=/tmp/mcp-lab-bundle/.state
 WORKDIR /bundle
 COPY --from=build /build/experiments/core-rs/target/release/mcp-lab-core-spike ./mcp-lab
 COPY versions/components.lock.json ./versions/components.lock.json
 RUN --mount=type=bind,from=component-seed,target=/seed <<'SH'
 set -eu
+mkdir -p /tmp/mcp-lab-bundle && chmod 700 /tmp/mcp-lab-bundle
 mkdir -m 700 -p "$MCP_LAB_STATE_DIR"
+mkdir -p "$MCP_LAB_STATE_DIR/versions" && cp versions/components.lock.json "$MCP_LAB_STATE_DIR/versions/components.lock.json"
 if [ -d /seed/opt/mcp-lab/components ]; then
     export MCP_LAB_BUNDLED_COMPONENTS_DIR=/seed/opt/mcp-lab/components
 fi
 for component in beads openspec codebase-memory; do
     echo "Preparing $component"
-    ./mcp-lab components install "$component" >/dev/null
+    ./mcp-lab components install "$component"
 done
 # Copy each installed component (binary + receipt) into the bundle, preserving
 # the <component>/<version>/<arch>/{bin,install.json} layout the Core expects.
-find "$MCP_LAB_STATE_DIR/components" -mindepth 3 -maxdepth 3 -type d | while read -r arch_dir; do
-    rel=${arch_dir#"$MCP_LAB_STATE_DIR/components/"}
+find "$MCP_LAB_STATE_DIR/.state/components" -mindepth 3 -maxdepth 3 -type d | while read -r arch_dir; do
+    rel=${arch_dir#"$MCP_LAB_STATE_DIR/.state/components/"}
     mkdir -p "/bundle/components/$rel/bin"
     cp "$arch_dir"/bin/* "/bundle/components/$rel/bin/"
     cp "$arch_dir/install.json" "/bundle/components/$rel/install.json"

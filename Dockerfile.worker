@@ -9,9 +9,9 @@ FROM ${RUST_IMAGE} AS rust-source
 FROM ${LAB_IMAGE} AS common
 
 # Refresh only the installed MCP Lab runtime in an already qualified toolchain.
-# Use the same architecture, Python ABI, Debian release and component manifest.
+# The runtime is the Rust Core binary; copy it from the common image.
 FROM ${WORKER_IMAGE} AS refresh-worker
-COPY --from=common /opt/mcp-lab/.venv /opt/mcp-lab/.venv
+COPY --from=common /usr/local/bin/mcp-lab /usr/local/bin/mcp-lab
 COPY --from=common /opt/mcp-lab-review /opt/mcp-lab-review
 COPY --from=common /opt/mcp-lab/build.json /opt/mcp-lab/build.json
 USER 65532:65532
