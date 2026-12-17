@@ -195,6 +195,89 @@ fn dispatch_admits_spawns_and_audits_terminal_outcome() {
     );
 }
 
+fn verify_output_ceiling(fixture: &BrokerFixture, image: &str) {
+    // At the exact limit, a successful command must remain successful.
+    // One byte over either pipe must instead fail closed, retaining the
+    // other pipe and the real exit status. NUL exercises JSON escaping.
+    for (key, script, state, out_len, err_len) in [
+        (
+            "exact",
+            "head -c 262144 /dev/zero; printf ok >&2",
+            "done",
+            262144,
+            2,
+        ),
+        (
+            "stdout",
+            "head -c 262145 /dev/zero; printf ok >&2",
+            "failed",
+            262144,
+            2,
+        ),
+        (
+            "stderr",
+            "printf ok; head -c 262145 /dev/zero >&2",
+            "failed",
+            2,
+            262144,
+        ),
+        (
+            "both",
+            "head -c 524288 /dev/zero; head -c 524288 /dev/zero >&2",
+            "failed",
+            262144,
+            262144,
+        ),
+    ] {
+        let mut request = start_request(key, &["sh", "-ec", script]);
+        request["image"] = json!(image);
+        let started = fixture.call(&request);
+        assert_eq!(started["ok"], true, "{started}");
+        let id = started["result"]["worker_id"].as_str().unwrap();
+        let terminal = wait_for_state(fixture, id, state);
+        assert_eq!(terminal["result"]["exit_code"], 0);
+        let result = fixture.call(&json!({"operation":"worker.result","worker_id":id}));
+        assert_eq!(result["ok"], true);
+        let body = &result["result"];
+        assert_eq!(body["state"], state);
+        assert_eq!(body["exit_code"], 0);
+        assert_eq!(
+            body["output_truncated"].as_bool().unwrap_or(false),
+            state == "failed"
+        );
+        for (lane, length) in [("stdout", out_len), ("stderr", err_len)] {
+            let bytes = body[lane].as_str().unwrap().as_bytes();
+            assert_eq!(bytes.len(), length);
+            if length == 2 {
+                assert_eq!(bytes, b"ok");
+            } else {
+                assert!(bytes.iter().all(|&b| b == 0));
+            }
+        }
+        assert!(serde_json::to_vec(&result).unwrap().len() < 4 << 20);
+        let health = fixture.call(&json!({"operation":"health"}));
+        assert_eq!(health["result"]["current"]["workers"], 0);
+        if state == "done" {
+            let retry = fixture.call(&request);
+            assert_eq!(retry["result"]["duplicate"], true);
+            assert_eq!(retry["result"]["worker_id"], id);
+            assert_eq!(retry["result"]["stdout"], body["stdout"]);
+            assert_ne!(retry["result"]["output_truncated"], true);
+        }
+    }
+}
+
+#[test]
+fn output_ceiling_is_enforced_over_broker_socket() {
+    verify_output_ceiling(&BrokerFixture::spawn("1"), "mcp-lab:local");
+}
+
+#[test]
+#[ignore = "requires local Docker and Alpine 3.20"]
+fn real_docker_output_ceiling_is_enforced_over_broker_socket() {
+    verify_output_ceiling(&BrokerFixture::spawn_with_backend("1", true), "alpine:3.20");
+}
+
 // Run explicitly on a Docker host with a locally available Alpine image and cgroup v2.
 #[test]
 #[ignore = "requires local Docker, Alpine 3.20 and cgroup v2"]
