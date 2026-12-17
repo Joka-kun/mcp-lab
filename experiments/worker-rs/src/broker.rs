@@ -105,9 +105,14 @@ impl BrokerClient {
         let started = Instant::now();
         let mut stream = connect_broker(&self.socket_path, started, self.timeout)?;
         write_frame(&mut stream, &encoded, started, self.timeout)?;
-        let frame = read_frame(&mut stream, started, self.timeout)?;
-        let mut payload: Value = serde_json::from_slice(&frame)
-            .map_err(|_| BrokerError::protocol("broker sent invalid JSON"))?;
+        // Do not retain up to one wire budget of request bytes while waiting
+        // for the reply. The original request remains owned by the caller.
+        drop(encoded);
+        let mut payload: Value = {
+            let frame = read_frame(&mut stream, started, self.timeout)?;
+            serde_json::from_slice(&frame)
+                .map_err(|_| BrokerError::protocol("broker sent invalid JSON"))?
+        };
         let object = payload
             .as_object_mut()
             .ok_or_else(|| BrokerError::protocol("broker response must be a JSON object"))?;
@@ -916,6 +921,20 @@ mod tests {
         let mut writer = RequestFrame(Vec::new());
         assert!(writer.write(&vec![0; MAX_LINE_BYTES]).is_err());
         assert!(writer.0.is_empty());
+    }
+
+    #[test]
+    fn large_request_and_response_fit_the_same_io_budget() {
+        let directory = SocketDir::new();
+        let data = "x".repeat(MAX_LINE_BYTES * 3 / 4);
+        let mut reply = serde_json::to_vec(&json!({"ok":true,"result":{"payload":data}})).unwrap();
+        reply.push(b'\n');
+        let server = serve_once(&directory, reply);
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(5)).unwrap();
+        let request = json!({"operation":"health","payload":data});
+        let result = client.call(&request).unwrap();
+        assert_eq!(result["payload"], request["payload"]);
+        assert_eq!(server.join().unwrap(), request);
     }
 
     #[test]
