@@ -685,7 +685,11 @@ fn parse_state(
         }
         "cancelled" => Ok(WorkerState::Cancelled(exit_code)),
         // A recovered process has no trustworthy successful exit receipt.
-        "interrupted" => Ok(WorkerState::Failed(exit_code.and_then(NonZeroI32::new))),
+        // A zero exit contradicts the interrupted state; do not normalize it
+        // into a failed receipt and thereby release an uncertain reservation.
+        "interrupted" if exit_code != Some(0) => {
+            Ok(WorkerState::Failed(exit_code.and_then(NonZeroI32::new)))
+        }
         _ => Err(BrokerError::protocol(
             "worker state and exit_code are inconsistent or unsupported",
         )),
@@ -1443,6 +1447,19 @@ mod tests {
         let request = json!({"payload": "x".repeat(MAX_LINE_BYTES)});
         let error = client.call(&request).unwrap_err();
         assert_eq!(error.code(), "invalid");
+    }
+
+    #[test]
+    fn interrupted_worker_rejects_contradictory_zero_exit() {
+        let receipt = json!({"state": "interrupted", "exit_code": 0});
+        for operation in [Operation::Start, Operation::Status, Operation::Result] {
+            assert_eq!(
+                parse_state(operation, receipt.as_object().unwrap())
+                    .unwrap_err()
+                    .code(),
+                "protocol"
+            );
+        }
     }
 
     #[test]
