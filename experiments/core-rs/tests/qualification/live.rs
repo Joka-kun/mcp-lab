@@ -106,6 +106,7 @@ fn inventory_and_health() {
         names,
         [
             "dev_test_profiles",
+            "host_targets",
             "lab_status",
             "project_list",
             "workspace_list"
@@ -370,6 +371,7 @@ fn scoped_inventory_and_receipts() {
         names,
         [
             "dev_test_profiles",
+            "host_targets",
             "lab_status",
             "project_list",
             "workspace_list",
