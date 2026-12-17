@@ -1336,6 +1336,67 @@ mod tests {
     }
 
     #[test]
+    fn dependency_validation_precedes_native_client_access() -> Result<(), Failure> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir_in("/tmp")?;
+        std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700))?;
+        let root = home.path();
+        let id = "11111111-2222-3333-4444-555555555555";
+        let db_path = root.join("workspace-snapshot.sqlite3");
+        let db = rusqlite::Connection::open(&db_path)?;
+        db.pragma_update(None, "user_version", 12)?;
+        db.execute_batch("CREATE TABLE workspaces(id TEXT PRIMARY KEY, root_path TEXT NOT NULL);")?;
+        db.execute(
+            "INSERT INTO workspaces VALUES (?1, ?2)",
+            [id, root.to_str().unwrap()],
+        )?;
+        drop(db);
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
+
+        let store = root.join("beads").join(id);
+        for dir in [
+            root.join("native"),
+            root.join("beads"),
+            store.clone(),
+            store.join("embeddeddolt"),
+        ] {
+            std::fs::create_dir(&dir)?;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        // Satisfy only the cheap availability probe. The deliberately invalid
+        // binary cannot execute; an invalid request must never reach it.
+        for path in [root.join("native/bd"), store.join("metadata.json")] {
+            std::fs::write(&path, b"not a native executable")?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        let fixture = Fixture::open(root, false)?;
+        assert!(native::available(&fixture, id));
+        for (field, invalid, expected) in [
+            (
+                "operation",
+                "typo",
+                "dependency operation must be add or remove",
+            ),
+            (
+                "dependency_type",
+                "invalid",
+                "unsupported Beads dependency type",
+            ),
+            ("task_id", "-bad", "both task IDs must be valid Beads IDs"),
+            ("depends_on", "ml-a", "a task cannot depend on itself"),
+        ] {
+            let mut args = json!({"workspace_id":id, "task_id":"ml-a", "depends_on":"ml-b"});
+            args[field] = json!(invalid);
+            let failure = dev_task_dependency(&fixture, args.as_object().unwrap().clone())
+                .err()
+                .expect("invalid dependency accepted");
+            assert_eq!(failure.to_string(), expected);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn task_id_and_bounded_text_validation() {
         assert!(task_id_valid("ml-abc123"));
         assert!(!task_id_valid("-ml"));
