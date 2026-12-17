@@ -72,13 +72,25 @@ impl Pinned {
         fixture: &Fixture<'_>,
         cached: &mut Option<Sealed>,
     ) -> Result<File, Failure> {
-        let source = fixture
+        let opened = fixture
             .root()
             .subdir("native")
             .and_then(|dir| dir.open_file(self.name, self.size))
-            .map_err(|_| "missing pinned binary")?;
-        let before = identity(source.metadata().map_err(|_| "missing pinned binary")?);
+            .and_then(|source| {
+                let before = identity(source.metadata()?);
+                Ok((source, before))
+            });
+        let (source, before) = match opened {
+            Ok(value) => value,
+            Err(_) => {
+                *cached = None;
+                return Err("missing pinned binary".into());
+            }
+        };
         if cached.as_ref().is_none_or(|value| value.identity != before) {
+            // Release the obsolete cache before copying a replacement. Existing
+            // independently opened handles still own their sealed image.
+            *cached = None;
             *cached = Some(
                 self.seal(source, before)
                     .map_err(|_| "missing pinned binary")?,
@@ -115,6 +127,60 @@ pub(super) fn system_library(name: &str) -> Result<std::path::PathBuf, Failure> 
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn unavailable_or_changed_binary_evicts_stale_cache() -> Result<(), Failure> {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let root =
+            std::env::temp_dir().join(format!("mcp-lab-native-cache-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root)?;
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        let result = (|| -> Result<(), Failure> {
+            let native = root.join("native");
+            fs::create_dir(&native)?;
+            let path = native.join("test-bin");
+            fs::write(&path, b"abc")?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let pin = Pinned {
+                name: "test-bin",
+                size: 3,
+                sha: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            };
+            let mut cached = None;
+            let mut active = pin.executable(&fixture, &mut cached)?;
+            assert!(cached.is_some());
+
+            fs::remove_file(&path)?;
+            assert!(pin.executable(&fixture, &mut cached).is_err());
+            assert!(
+                cached.is_none(),
+                "missing source retained a stale sealed image"
+            );
+            // An already issued handle remains usable after cache eviction.
+            let mut bytes = Vec::new();
+            active.read_to_end(&mut bytes)?;
+            assert_eq!(bytes, b"abc");
+
+            fs::write(&path, b"abc")?;
+            drop(pin.executable(&fixture, &mut cached)?);
+            fs::write(&path, b"xyz")?;
+            assert!(pin.executable(&fixture, &mut cached).is_err());
+            assert!(
+                cached.is_none(),
+                "failed reseal retained a stale sealed image"
+            );
+
+            fs::write(&path, b"abc")?;
+            let mut valid = pin.executable(&fixture, &mut cached)?;
+            bytes.clear();
+            valid.read_to_end(&mut bytes)?;
+            assert_eq!(bytes, b"abc");
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
 
     #[test]
     fn reopened_sealed_memfd_handles_have_independent_offsets() {
