@@ -1119,8 +1119,8 @@ fn validate_coverage_response(paths: &[String], raw: &Value) -> Result<(), Failu
             "at most 128 exact coverage paths can be checked in one request",
         ));
     }
-    let requested: BTreeSet<&String> = paths.iter().collect();
-    if requested.len() != paths.len() {
+    let mut remaining: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+    if remaining.len() != paths.len() {
         return Err(fail(
             "requested Codebase Memory coverage paths must be unique",
         ));
@@ -1151,9 +1151,14 @@ fn validate_coverage_response(paths: &[String], raw: &Value) -> Result<(), Failu
         let path = item["path"]
             .as_str()
             .ok_or_else(|| fail("Codebase Memory coverage contains a malformed path row"))?;
-        if !requested.contains(&path.to_owned()) {
+        if !remaining.remove(path) {
+            let kind = if paths.iter().any(|requested| requested == path) {
+                "a duplicate"
+            } else {
+                "an unrequested"
+            };
             return Err(fail(format!(
-                "Codebase Memory coverage returned an unrequested path: {path}"
+                "Codebase Memory coverage returned {kind} path: {path}"
             )));
         }
         if item["requested_path"].as_str() != Some(path) {
@@ -2180,6 +2185,46 @@ mod tests {
         assert!(DOC_ID.is_match("a-b_c"));
         assert!(!DOC_ID.is_match("Notes"));
         assert!(!DOC_ID.is_match(""));
+    }
+
+    #[test]
+    fn coverage_requires_exactly_one_row_per_requested_path() {
+        let paths = vec!["src/a.rs".to_string(), "src/b.rs".to_string()];
+        let row = |path: &str| {
+            json!({
+                "path": path,
+                "requested_path": path,
+                "freshness": "metadata_match",
+                "status": "no_recorded_issue"
+            })
+        };
+        let response = |first: &str, second: &str| {
+            json!({
+                "metadata": {"generation_matches": true, "hash_records_complete": true},
+                "path_total": 2,
+                "path_returned": 2,
+                "path_has_more": false,
+                "paths": [row(first), row(second)]
+            })
+        };
+        assert!(validate_coverage_response(&paths, &response("src/b.rs", "src/a.rs")).is_ok());
+        let duplicate =
+            validate_coverage_response(&paths, &response("src/a.rs", "src/a.rs")).unwrap_err();
+        assert_eq!(
+            duplicate.to_string(),
+            "Codebase Memory coverage returned a duplicate path: src/a.rs"
+        );
+        let unknown =
+            validate_coverage_response(&paths, &response("src/a.rs", "src/c.rs")).unwrap_err();
+        assert_eq!(
+            unknown.to_string(),
+            "Codebase Memory coverage returned an unrequested path: src/c.rs"
+        );
+        let duplicate_request = vec![paths[0].clone(), paths[0].clone()];
+        assert!(
+            validate_coverage_response(&duplicate_request, &response("src/a.rs", "src/a.rs"))
+                .is_err()
+        );
     }
 
     #[test]
