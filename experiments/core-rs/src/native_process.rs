@@ -16,8 +16,8 @@ use rustix::{
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
     io::{Errno, FdFlags, fcntl_setfd, read},
     process::{
-        Pid, Signal, WaitId, WaitIdOptions, WaitOptions, kill_process_group,
-        test_kill_process_group, waitid, waitpgid,
+        Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, WaitOptions, kill_process_group,
+        pidfd_open, test_kill_process_group, waitid, waitpgid,
     },
 };
 use serde::Serialize;
@@ -171,6 +171,14 @@ pub(super) fn bounded_utf8(
     bounded_bytes(command, pass, timeout, max_bytes)?.into_text(true)
 }
 
+fn poll_timeout(left: Duration, event_driven: bool) -> Timespec {
+    let duration = if event_driven { left } else { POLL.min(left) };
+    Timespec {
+        tv_sec: duration.as_secs().min(i64::MAX as u64) as i64,
+        tv_nsec: duration.subsec_nanos().into(),
+    }
+}
+
 pub(super) fn bounded_bytes(
     command: &mut Command,
     pass: &[BorrowedFd<'_>],
@@ -187,12 +195,22 @@ pub(super) fn bounded_bytes(
         id,
         stopped: false,
     };
+    // A pidfd wakes poll on leader exit even when descendants hold both pipes.
+    // Older kernels or restricted sandboxes retain the bounded waitid polling path.
+    let pidfd = pidfd_open(id, PidfdFlags::empty()).ok();
     let stdout = group.child.stdout.take().ok_or(ProcessError::Io)?;
     let stderr = group.child.stderr.take().ok_or(ProcessError::Io)?;
     let streams = [stdout.as_fd(), stderr.as_fd()];
     let mut lanes = [0, 1];
     let mut active = streams.len();
-    let mut fds = streams.map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN));
+    let mut fds = [
+        PollFd::from_borrowed_fd(streams[0], PollFlags::IN),
+        PollFd::from_borrowed_fd(streams[1], PollFlags::IN),
+        PollFd::from_borrowed_fd(
+            pidfd.as_ref().map_or(streams[0], AsFd::as_fd),
+            PollFlags::IN,
+        ),
+    ];
     for fd in streams {
         let flags = fcntl_getfl(fd).map_err(|_| ProcessError::Io)?;
         fcntl_setfl(fd, flags | OFlags::NONBLOCK).map_err(|_| ProcessError::Io)?;
@@ -224,11 +242,19 @@ pub(super) fn bounded_bytes(
         if left.is_zero() {
             return Err(ProcessError::Timeout);
         }
-        let slice = Timespec {
-            tv_sec: 0,
-            tv_nsec: POLL.min(left).subsec_nanos().into(),
-        };
-        match poll(&mut fds[..active], Some(&slice)) {
+        let watch_exit = exit.is_none() && pidfd.is_some();
+        let slice = poll_timeout(left, watch_exit || exit.is_some());
+        // Keep the process descriptor outside the mutable pipe lanes. Temporarily
+        // move it into the active prefix for poll, then restore it before reading.
+        let count = active + usize::from(watch_exit);
+        if watch_exit {
+            fds.swap(active, 2);
+        }
+        let ready = poll(&mut fds[..count], Some(&slice));
+        if watch_exit {
+            fds.swap(active, 2);
+        }
+        match ready {
             Ok(0) | Err(Errno::INTR) => continue,
             Ok(_) => (),
             Err(_) => return Err(ProcessError::Io),
@@ -266,6 +292,17 @@ mod tests {
         let mut command = Command::new("/usr/bin/python3");
         command.env_clear().args(["-I", "-B", "-S", "-c", script]);
         command
+    }
+
+    #[test]
+    fn event_driven_wait_uses_deadline_and_fallback_stays_bounded() {
+        let left = Duration::from_millis(2345);
+        let event = poll_timeout(left, true);
+        assert_eq!((event.tv_sec, event.tv_nsec), (2, 345_000_000));
+        let fallback = poll_timeout(left, false);
+        assert_eq!((fallback.tv_sec, fallback.tv_nsec), (0, 20_000_000));
+        let short = poll_timeout(Duration::from_millis(3), false);
+        assert_eq!((short.tv_sec, short.tv_nsec), (0, 3_000_000));
     }
 
     #[test]
