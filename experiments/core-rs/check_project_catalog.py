@@ -424,6 +424,47 @@ class ProjectCatalogParity(unittest.TestCase):
             self.assertFalse(Path(f"{database}-journal").exists())
 
 
+    def test_move_rejects_nested_registered_workspace_and_linked_worktree(self):
+        with catalog_fixture() as data:
+            base, _, rust, paths, _, _, _, fixture = data
+            nested = paths["new"] / "NestedWorkspace"
+            repo_at(base, nested)
+            database = fixture / WRITABLE
+            with server("rust", rust) as (session, _):
+                outer = call(session, ATTACH, attachment(paths["new"], "Move outer"))
+                self.assertFalse(outer["isError"], outer)
+                nested_attached = call(session, ATTACH, attachment(nested, "Nested workspace"))
+                self.assertFalse(nested_attached["isError"], nested_attached)
+                before = result_rows(database)
+                reply = call(session, "project_move", {
+                    "workspace_id": outer["structuredContent"]["workspace_id"],
+                    "destination": "Group/MoveWithNested",
+                    "confirmed": True,
+                })
+                self.assertTrue(reply["isError"], reply)
+                self.assertTrue(paths["new"].is_dir())
+                self.assertFalse((fixture / "catalog" / "Group" / "MoveWithNested").exists())
+                self.assertEqual(result_rows(database), before)
+
+        with catalog_fixture() as data:
+            base, _, rust, paths, _, _, _, fixture = data
+            database = fixture / WRITABLE
+            with server("rust", rust) as (session, _):
+                outer = call(session, ATTACH, attachment(paths["new"], "Move linked"))
+                self.assertFalse(outer["isError"], outer)
+                linked = fixture / "linked-worktree"
+                git(base, paths["new"], "worktree", "add", "-b", "move-linked-test", str(linked))
+                before = result_rows(database)
+                reply = call(session, "project_move", {
+                    "workspace_id": outer["structuredContent"]["workspace_id"],
+                    "destination": "Group/MoveWithLinkedWorktree",
+                    "confirmed": True,
+                })
+                self.assertTrue(reply["isError"], reply)
+                self.assertTrue(paths["new"].is_dir())
+                self.assertFalse((fixture / "catalog" / "Group" / "MoveWithLinkedWorktree").exists())
+                self.assertEqual(result_rows(database), before)
+
     def test_import_and_move_reject_traversal_and_symlink_parents(self):
         with catalog_fixture() as data:
             base, _, rust, paths, _, _, _, fixture = data
@@ -502,6 +543,27 @@ class ProjectCatalogParity(unittest.TestCase):
                 self.assertFalse(escaped_move.exists())
                 self.assertFalse((paths["outside"] / "Moved").exists())
 
+                failure_path = catalog / "Group" / "MoveFailure"
+                with closing(sqlite3.connect(database)) as db:
+                    db.execute(f"""
+                        CREATE TRIGGER reject_move BEFORE UPDATE OF root_path ON workspaces
+                        WHEN OLD.id = '{workspace_id}'
+                        BEGIN SELECT RAISE(ABORT, 'fixture move rollback'); END
+                    """)
+                    db.commit()
+                failed_move = call(session, "project_move", {
+                    "workspace_id": workspace_id,
+                    "destination": "Group/MoveFailure",
+                    "confirmed": True,
+                })
+                self.assertTrue(failed_move["isError"], failed_move)
+                self.assertTrue(paths["new"].is_dir())
+                self.assertFalse(failure_path.exists())
+                self.assertEqual(result_rows(database), before_move)
+                with closing(sqlite3.connect(database)) as db:
+                    db.execute("DROP TRIGGER reject_move")
+                    db.commit()
+
                 moved = call(session, "project_move", {
                     "workspace_id": workspace_id,
                     "destination": "Group/Moved",
@@ -513,6 +575,47 @@ class ProjectCatalogParity(unittest.TestCase):
                 self.assertEqual(moved["structuredContent"]["workspace_id"], workspace_id)
 
 
+
+    def test_move_rejects_nested_registered_workspace_and_linked_worktree(self):
+        with catalog_fixture() as data:
+            base, _, rust, paths, _, _, _, fixture = data
+            nested = paths["new"] / "NestedWorkspace"
+            repo_at(base, nested)
+            database = fixture / WRITABLE
+            with server("rust", rust) as (session, _):
+                outer = call(session, ATTACH, attachment(paths["new"], "Move outer"))
+                self.assertFalse(outer["isError"], outer)
+                nested_attached = call(session, ATTACH, attachment(nested, "Nested workspace"))
+                self.assertFalse(nested_attached["isError"], nested_attached)
+                before = result_rows(database)
+                reply = call(session, "project_move", {
+                    "workspace_id": outer["structuredContent"]["workspace_id"],
+                    "destination": "Group/MoveWithNested",
+                    "confirmed": True,
+                })
+                self.assertTrue(reply["isError"], reply)
+                self.assertTrue(paths["new"].is_dir())
+                self.assertFalse((fixture / "catalog" / "Group" / "MoveWithNested").exists())
+                self.assertEqual(result_rows(database), before)
+
+        with catalog_fixture() as data:
+            base, _, rust, paths, _, _, _, fixture = data
+            database = fixture / WRITABLE
+            with server("rust", rust) as (session, _):
+                outer = call(session, ATTACH, attachment(paths["new"], "Move linked"))
+                self.assertFalse(outer["isError"], outer)
+                linked = fixture / "linked-worktree"
+                git(base, paths["new"], "worktree", "add", "-b", "move-linked-test", str(linked))
+                before = result_rows(database)
+                reply = call(session, "project_move", {
+                    "workspace_id": outer["structuredContent"]["workspace_id"],
+                    "destination": "Group/MoveWithLinkedWorktree",
+                    "confirmed": True,
+                })
+                self.assertTrue(reply["isError"], reply)
+                self.assertTrue(paths["new"].is_dir())
+                self.assertFalse((fixture / "catalog" / "Group" / "MoveWithLinkedWorktree").exists())
+                self.assertEqual(result_rows(database), before)
 
 if __name__ == "__main__":
     unittest.main()

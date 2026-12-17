@@ -40,7 +40,10 @@ use std::{
 };
 
 use rusqlite::{OptionalExtension, params};
-use rustix::fs::{FileType, Mode, OFlags, fdatasync, fstat, mkdirat, openat, renameat};
+use rustix::fs::{
+    FileType, Mode, OFlags, RenameFlags, fdatasync, fstat, mkdirat, openat, renameat,
+    renameat_with,
+};
 use rustix::io::Errno;
 use serde::Deserialize;
 use std::os::unix::fs::MetadataExt;
@@ -1588,6 +1591,25 @@ fn cleanup_stale_imports(parent: &Directory, parent_path: &Path) -> Result<(), F
     Ok(())
 }
 
+fn rename_noreplace(
+    from_parent: &Directory,
+    from_leaf: &str,
+    to_parent: &Directory,
+    to_leaf: &str,
+) -> Result<(), Failure> {
+    match renameat_with(
+        from_parent.fd(),
+        from_leaf,
+        to_parent.fd(),
+        to_leaf,
+        RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) => Ok(()),
+        Err(error) if error == Errno::EXIST => Err("rename destination already exists".into()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 struct ImportStaging<'a> {
     parent: &'a Directory,
     final_leaf: String,
@@ -1619,10 +1641,10 @@ impl<'a> ImportStaging<'a> {
             return Ok(());
         }
         if self.published {
-            renameat(
-                self.parent.fd(),
+            rename_noreplace(
+                self.parent,
                 self.final_leaf.as_str(),
-                self.parent.fd(),
+                self.parent,
                 self.staging_leaf.as_str(),
             )?;
             self.published = false;
@@ -1902,10 +1924,10 @@ pub(super) fn project_import(
         .split_whitespace()
         .next()
         .ok_or("imported repository lost its history")?)?;
-        renameat(
-            target.parent.fd(),
+        rename_noreplace(
+            &target.parent,
             staging_leaf.as_str(),
-            target.parent.fd(),
+            &target.parent,
             target.leaf.as_str(),
         )?;
         guard.published = true;
@@ -1960,6 +1982,60 @@ pub(super) fn project_import(
     );
     Payload::object(result)
 }
+struct MoveRollback<'a> {
+    source_parent: &'a Directory,
+    source_leaf: String,
+    target_parent: &'a Directory,
+    target_leaf: String,
+    moved: bool,
+    committed: bool,
+}
+
+impl<'a> MoveRollback<'a> {
+    fn new(
+        source_parent: &'a Directory,
+        source_leaf: &str,
+        target_parent: &'a Directory,
+        target_leaf: &str,
+    ) -> Self {
+        Self {
+            source_parent,
+            source_leaf: source_leaf.to_owned(),
+            target_parent,
+            target_leaf: target_leaf.to_owned(),
+            moved: false,
+            committed: false,
+        }
+    }
+
+    fn rollback(&mut self) -> Result<(), Failure> {
+        if self.committed {
+            return Ok(());
+        }
+        if self.moved {
+            rename_noreplace(
+                self.target_parent,
+                self.target_leaf.as_str(),
+                self.source_parent,
+                self.source_leaf.as_str(),
+            )?;
+            self.moved = false;
+        }
+        self.committed = true;
+        Ok(())
+    }
+
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for MoveRollback<'_> {
+    fn drop(&mut self) {
+        let _ = self.rollback();
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct MoveRequest {
     workspace_id: String,
@@ -1976,10 +2052,7 @@ pub(super) fn project_move(
     }
     let repo = resolve_repo(fixture, &request.workspace_id)?;
     let target = catalog_target(fixture, &request.destination, true)?;
-    if target.parent.lexists(&target.leaf)? {
-        return Err("move destination exists or is within the source".into());
-    }
-    if target.path.starts_with(&repo.root) {
+    if target.parent.lexists(&target.leaf)? || target.path.starts_with(&repo.root) {
         return Err("move destination exists or is within the source".into());
     }
     let catalog_path = fixture.path().join("catalog");
@@ -2012,14 +2085,48 @@ pub(super) fn project_move(
         &["rev-parse", "HEAD"],
     )?)?;
 
-    renameat(
-        source_parent.fd(),
+    let mut guard = MoveRollback::new(
+        &source_parent,
         source_leaf,
-        target.parent.fd(),
-        target.leaf.as_str(),
-    )?;
+        &target.parent,
+        &target.leaf,
+    );
+    let moved_root_commit = fixture.write(|tx| {
+        // Never split a parent workspace from a nested registered workspace,
+        // or move a repository into/through another registered workspace.
+        let mut statement =
+            tx.prepare_cached("SELECT root_path FROM workspaces WHERE id <> ?1")?;
+        let mut rows = statement.query([repo.id.as_str()])?;
+        while let Some(row) = rows.next()? {
+            let other_root: String = row.get(0)?;
+            let other = Path::new(&other_root);
+            if other.starts_with(&repo.root) || repo.root.starts_with(other) {
+                return Err("cannot move a workspace that overlaps another registered workspace"
+                    .into());
+            }
+            if other.starts_with(&target.path) || target.path.starts_with(other) {
+                return Err("move destination overlaps another registered workspace".into());
+            }
+        }
 
-    let moved = (|| -> Result<String, Failure> {
+        // Linked worktrees share the common Git directory and must be detached
+        // or removed before the main worktree can be relocated.
+        if repo.gitdir.lexists("worktrees")? {
+            let worktrees = repo.gitdir.closed_subdir(Path::new("worktrees"))?;
+            let mut entries = worktrees.entries()?;
+            if entries.next().transpose()?.is_some() {
+                return Err("repository has linked worktrees and cannot be moved".into());
+            }
+        }
+
+        rename_noreplace(
+            &source_parent,
+            source_leaf,
+            &target.parent,
+            target.leaf.as_str(),
+        )?;
+        guard.moved = true;
+
         let moved_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
         let moved_gitdir = moved_dir.closed_subdir(Path::new(".git"))?;
         if !moved_gitdir.same_directory(&repo.gitdir)? {
@@ -2043,6 +2150,7 @@ pub(super) fn project_move(
         .split_whitespace()
         .next()
         .ok_or("moved repository lost its history")?)?;
+
         let verified_parent = catalog_target(fixture, &request.destination, false)?;
         if !verified_parent.parent.same_directory(&target.parent)? {
             return Err("move destination changed during operation".into());
@@ -2057,21 +2165,7 @@ pub(super) fn project_move(
         if !verified_gitdir.same_directory(&repo.gitdir)? {
             return Err("move destination changed during operation".into());
         }
-        Ok(root_commit)
-    })();
-    let root_commit = match moved {
-        Ok(root_commit) => root_commit,
-        Err(error) => {
-            let _ = renameat(
-                target.parent.fd(),
-                target.leaf.as_str(),
-                source_parent.fd(),
-                source_leaf,
-            );
-            return Err(error);
-        }
-    };
-    if let Err(error) = fixture.write(|tx| {
+
         let updated = tx.execute(
             "UPDATE workspaces SET root_path = ?1 WHERE id = ?2 AND root_path = ?3",
             params![
@@ -2088,16 +2182,23 @@ pub(super) fn project_move(
              ON CONFLICT(workspace_id) DO UPDATE SET git_anchor = excluded.git_anchor",
             params![repo.id, head],
         )?;
-        Ok(())
-    }) {
-        let _ = renameat(
-            target.parent.fd(),
-            target.leaf.as_str(),
-            source_parent.fd(),
-            source_leaf,
-        );
-        return Err(error);
-    }
+        Ok(root_commit)
+    });
+    let root_commit = match moved_root_commit {
+        Ok(root_commit) => {
+            guard.commit();
+            root_commit
+        }
+        Err(error) => {
+            if let Err(rollback_error) = guard.rollback() {
+                return Err(format!(
+                    "project move failed ({error}); no-replace rollback failed ({rollback_error}); manual reconciliation required"
+                )
+                .into());
+            }
+            return Err(error);
+        }
+    };
     Payload::object(serde_json::json!({
         "status": "moved",
         "workspace_id": repo.id,
