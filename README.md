@@ -1,0 +1,72 @@
+<p align="center">
+  <img src="docs/assets/mcp-lab.svg" width="960" alt="MCP Lab — self-hosted AI developer platform">
+</p>
+<p align="center">
+  <a href="README.md"><strong>English</strong></a> ·
+  <a href="docs/locales/README.ru.md">Русский</a> ·
+  <a href="docs/locales/README.es.md">Español</a> ·
+  <a href="docs/locales/README.zh-CN.md">简体中文</a>
+</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.3.0-247b80" alt="Version 0.3.0">
+  <img src="https://img.shields.io/badge/MCP-interface%2016-4477aa" alt="MCP interface 16">
+  <img src="https://img.shields.io/badge/license-MIT-64748b" alt="MIT license">
+</p>
+
+MCP Lab is a standalone, self-hosted control plane for AI coding agents and
+infrastructure. It connects a single MCP catalog to native engineering tools,
+isolated verification and explicit operator approval.
+
+## Quick start
+
+Requirements include Docker Engine with Compose and the pinned `uv` runtime.
+Set `MCP_LAB_REPOSITORY_URL` to the URL of the repository or fork you trust.
+
+```bash
+git clone "$MCP_LAB_REPOSITORY_URL" mcp-lab
+cd mcp-lab
+./mcp-lab install
+./mcp-lab status
+```
+
+Installation prepares local state, builds checksum-verified components and starts
+Core and Broker. Review the [installation guide](INSTALL.md) before installing.
+For an existing deployment, follow the [upgrade guide](UPGRADE.md).
+
+Connect a trusted stdio MCP client to the following command.
+
+```bash
+docker compose exec -T mcp mcp-lab server run
+```
+
+## What it does
+
+| Area | Capabilities |
+| --- | --- |
+| Agent navigation | Workspace context, task dependencies, verified code search and source access |
+| Continuity | Private sessions, leases, checkpoints and recovery across chats |
+| Engineering | Beads tasks, OpenSpec requirements, Superpowers skills and Codebase Memory |
+| Delivery | Isolated checks, independent review, exact-tree publication and integration |
+| Operations | Scoped infrastructure, backups, diagnostics and owner-confirmed updates |
+
+Core enforces access profiles. Broker supervises isolated workers. Production
+updates use a separately configured private owner connection and require an
+explicit plan and confirmation. No external host-management platform is required.
+
+## Documentation
+
+| Start here | Operate | Develop |
+| --- | --- | --- |
+| [Quick start](QUICKSTART.md) | [Configuration](CONFIGURATION.md) | [Architecture](docs/architecture.md) |
+| [Installation](INSTALL.md) | [Upgrade](UPGRADE.md) | [Agent navigation](docs/agent-navigation.md) |
+| [Reference](docs/reference.md) | [Backup and restore](BACKUP_RESTORE.md) | [MCP workflow](docs/mcp-workflow.md) |
+| [Troubleshooting](TROUBLESHOOTING.md) | [Private updates](docs/self-update.md) | [CI and delivery](docs/ci-cd.md) · [Release and privacy](docs/publication.md) |
+
+See the [changelog](CHANGELOG.md) for release details and the
+[roadmap](ROADMAP.md) for outstanding work. Translated guides cover onboarding
+and operations. The English reference is authoritative for detailed contracts.
+
+## Contributing
+
+Contributions and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md)
+and [SECURITY.md](SECURITY.md). Maintainers control merges and production updates.

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="250" viewBox="0 0 960 250" role="img" aria-labelledby="title desc">
+  <title id="title">MCP Lab</title>
+  <desc id="desc">A self-hosted control plane connects agents, developer tools and isolated workers.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#101829"/><stop offset="1" stop-color="#182e42"/></linearGradient>
+    <linearGradient id="accent"><stop stop-color="#62e6c6"/><stop offset="1" stop-color="#68aaff"/></linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#a8d7ff" stroke-opacity=".07"/></pattern>
+  </defs>
+  <rect width="960" height="250" rx="18" fill="url(#bg)"/>
+  <rect width="960" height="250" rx="18" fill="url(#grid)"/>
+  <rect x="38" y="46" width="52" height="5" rx="2.5" fill="url(#accent)"/>
+  <text x="38" y="113" fill="#f3f8ff" font-family="system-ui, sans-serif" font-size="54" font-weight="750">MCP Lab</text>
+  <text x="40" y="151" fill="#c2d5e8" font-family="system-ui, sans-serif" font-size="20">Self-hosted AI developer platform</text>
+  <text x="40" y="202" fill="#78dfcf" font-family="system-ui, sans-serif" font-size="14" letter-spacing="2">AGENTS · TOOLS · INFRASTRUCTURE</text>
+  <g fill="none" stroke="#6ba6c8" stroke-width="2">
+    <path d="M615 125H681M780 125H825V55H862M780 125H862M780 125H825V195H862"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="13" text-anchor="middle" fill="#e1efff">
+    <rect x="530" y="103" width="85" height="44" rx="10" fill="#21374b" stroke="#5581a3"/><text x="572" y="130">Agent</text>
+    <rect x="681" y="92" width="99" height="66" rx="13" fill="#204b50" stroke="#62e6c6" stroke-width="2"/><text x="730" y="130" font-weight="700">Core</text>
+    <g fill="#21374b" stroke="#5581a3">
+      <rect x="862" y="36" width="81" height="38" rx="8"/><rect x="862" y="106" width="81" height="38" rx="8"/><rect x="862" y="176" width="81" height="38" rx="8"/>
+    </g>
+    <text x="902" y="60">Tools</text><text x="902" y="130">Broker</text><text x="902" y="200">Infra</text>
+  </g>
+</svg>

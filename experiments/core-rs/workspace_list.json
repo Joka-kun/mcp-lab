@@ -1,0 +1,60 @@
+{
+  "name": "workspace_list",
+  "description": "List explicitly registered MCP Lab workspaces; this does not scan the host.",
+  "inputSchema": {
+    "properties": {},
+    "title": "workspace_listArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "$defs": {
+      "WorkspaceInfo": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "name",
+          "path",
+          "created_at"
+        ],
+        "title": "WorkspaceInfo",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "result": {
+        "items": {
+          "$ref": "#/$defs/WorkspaceInfo"
+        },
+        "title": "Result",
+        "type": "array"
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "title": "workspace_listOutput",
+    "type": "object"
+  }
+}

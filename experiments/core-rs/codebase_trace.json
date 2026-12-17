@@ -1,0 +1,63 @@
+{
+  "name": "codebase_trace",
+  "description": "Trace graph relationships for navigation; resolve source paths with codebase_search before citing.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      },
+      "function_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "title": "Function Name",
+        "type": "string"
+      },
+      "coverage_paths": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 128,
+        "minItems": 1,
+        "title": "Coverage Paths",
+        "type": "array"
+      },
+      "direction": {
+        "default": "both",
+        "enum": [
+          "inbound",
+          "outbound",
+          "both"
+        ],
+        "title": "Direction",
+        "type": "string"
+      },
+      "depth": {
+        "default": 3,
+        "maximum": 15,
+        "minimum": 1,
+        "title": "Depth",
+        "type": "integer"
+      },
+      "limit": {
+        "default": 20,
+        "maximum": 5000,
+        "minimum": 1,
+        "title": "Limit",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "workspace_id",
+      "function_name",
+      "coverage_paths"
+    ],
+    "title": "codebase_traceArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "additionalProperties": true,
+    "title": "codebase_traceDictOutput",
+    "type": "object"
+  }
+}

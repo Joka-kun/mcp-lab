@@ -1,0 +1,59 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Virtual environments and local configuration
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Node and frontend build caches
+node_modules/
+.npm/
+.pnpm-store/
+.next/
+.turbo/
+
+# Build outputs
+/build/
+/dist/
+/.tmp-build/
+
+# MCP Lab local state, caches and runtime data
+/.state/
+/.secrets/
+/.openspec/cache/
+/docker-compose.override.yml
+/compose.override.yaml
+# Runtime databases/logs and private keys belong in the ignored .state/ and .secrets/ directories.
+# Keep extension-based fixtures trackable outside those local-data directories.
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+/.idea/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+/.beads.migrated-*/
+*.gate.lock*
+!tests/**/*.db
+
+# Local rootless Docker Broker identity/ACL receipt
+.mcp-lab-rootless-broker.json
+.compose-update.lock

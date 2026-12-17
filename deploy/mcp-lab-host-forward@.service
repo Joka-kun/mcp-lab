@@ -1,0 +1,18 @@
+[Unit]
+Description=MCP Lab terminal over SSH (%i)
+
+[Service]
+EnvironmentFile=%h/.config/mcp-lab/host-forward-%i.env
+ExecStart=/usr/bin/ssh -NT -o BatchMode=yes -o StrictHostKeyChecking=yes \
+    -o ForwardAgent=no -o ForwardX11=no -o ExitOnForwardFailure=yes \
+    -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ConnectTimeout=10 \
+    -o StreamLocalBindUnlink=yes -o StreamLocalBindMask=0117 \
+    -L %h/.local/state/mcp-lab/hosts/lan-%i.sock:${MCP_LAB_HOST_REMOTE_SOCKET} \
+    -- ${MCP_LAB_HOST_SSH_DESTINATION}
+Restart=always
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

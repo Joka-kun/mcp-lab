@@ -1,0 +1,128 @@
+#!/opt/mcp-lab/.venv/bin/python -I
+"""Independent reviewer for MCP Lab developer-workflow candidates.
+
+The orchestrator launches this executable inside the isolated review
+checkout (the base commit with the verified patch applied) with
+``MCP_LAB_REQUEST_FILE`` and ``MCP_LAB_PATCH_FILE`` set. It re-runs the
+recorded verification command against the patched tree and prints exactly one
+JSON verdict on stdout:
+
+    {"decision": "approved" | "changes_requested", "summary": "..."}
+
+A verdict always exits 0 — the decision travels inside the JSON. Infrastructure
+failures (missing inputs, checkout drift, suite crash or budget overrun) exit
+non-zero so the orchestrator records the review as failed instead of
+approving blindly. The reviewer never writes to the checkout or the patch.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from mcp_lab._process import ProcessRunnerError, run_bounded_process
+
+# Read the operator-owned check captured in the verified run. The file is
+# supplied by the coordinator, not resolved from the candidate repository.
+def _check_argv() -> list[str]:
+    path = os.environ.get("MCP_LAB_CHECK_FILE")
+    if not path:
+        raise ValueError("missing MCP_LAB_CHECK_FILE")
+    with Path(path).open("rb") as stream:
+        raw = stream.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError("check file exceeds the input limit")
+    argv = json.loads(raw)
+    if (
+        not isinstance(argv, list) or not 1 <= len(argv) <= 32
+        or any(not isinstance(arg, str) or not arg or len(arg) > 4096
+               or "\0" in arg for arg in argv)
+        or not Path(argv[0]).is_absolute()
+        or Path(argv[0]).name in {"ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
+    ):
+        raise ValueError("invalid recorded check argv")
+    return argv
+
+
+def _review_budget() -> int:
+    """Return the bounded end-to-end budget supplied by the worker."""
+    raw = os.environ.get("MCP_LAB_REVIEW_BUDGET_SECONDS", "180")
+    try:
+        budget = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid reviewer budget") from exc
+    if not 1 <= budget <= 3600:
+        raise ValueError("invalid reviewer budget")
+    return budget
+
+
+def _suite_timeout(budget: float, elapsed: float) -> float:
+    return max(0, budget - min(10, budget / 5) - elapsed)
+
+
+def _git(*args: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def main() -> int:
+    try:
+        budget = _review_budget()
+    except ValueError:
+        print("reviewer: missing or invalid review budget", file=sys.stderr)
+        return 2
+    started = time.monotonic()
+    patch_file = os.environ.get("MCP_LAB_PATCH_FILE", "")
+    if not patch_file or not Path(patch_file).is_file():
+        print(f"reviewer: missing MCP_LAB_PATCH_FILE ({patch_file!r})", file=sys.stderr)
+        return 2
+    # The orchestrator applies the verified patch before launching us; confirm
+    # the checkout really carries it before trusting the suite results.
+    remaining = _suite_timeout(budget, time.monotonic() - started)
+    if remaining <= 0:
+        print("reviewer: review budget exhausted before checkout verification", file=sys.stderr)
+        return 2
+    try:
+        applied = _git("apply", "--reverse", "--check", "--", patch_file,
+                       timeout=min(60, remaining))
+    except subprocess.TimeoutExpired:
+        print("reviewer: review budget exhausted during checkout verification", file=sys.stderr)
+        return 2
+    if applied.returncode != 0:
+        detail = (applied.stderr or applied.stdout).strip()
+        print(f"reviewer: verified patch is not applied to the checkout: {detail}", file=sys.stderr)
+        return 2
+    try:
+        check = _check_argv()
+    except (OSError, ValueError):
+        print("reviewer: missing or invalid recorded check", file=sys.stderr)
+        return 2
+    suite_timeout = _suite_timeout(budget, time.monotonic() - started)
+    if suite_timeout <= 0:
+        print("reviewer: review budget exhausted before recorded check", file=sys.stderr)
+        return 2
+    try:
+        suite = run_bounded_process(
+            check, cwd=Path.cwd(), environment=os.environ,
+            timeout_seconds=suite_timeout, max_stream_output_bytes=8192,
+            capture_tail=True,
+        )
+    except ProcessRunnerError as exc:
+        print(f"reviewer: recorded check supervision failed ({exc.kind})", file=sys.stderr)
+        return 2
+    output = (suite.stderr or "") + (suite.stdout or "")
+    tail = output[-4000:]
+    if suite.returncode == 0:
+        summary = f"recorded check passed on the patched checkout.\n{tail}"
+        decision = "approved"
+    else:
+        summary = f"recorded check failed on the patched checkout (exit {suite.returncode}).\n{tail}"
+        decision = "changes_requested"
+    print(json.dumps({"decision": decision, "summary": summary}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

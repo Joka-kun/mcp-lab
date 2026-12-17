@@ -1,0 +1,45 @@
+{
+  "name": "codebase_index",
+  "description": "Index a clean registered workspace; optionally reuse verified exact-revision coverage.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      },
+      "expected_head_sha": {
+        "title": "Expected Head Sha",
+        "type": "string"
+      },
+      "coverage_paths": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Coverage Paths",
+        "type": "array"
+      },
+      "mode": {
+        "default": "fast",
+        "title": "Mode",
+        "type": "string"
+      },
+      "reuse_fresh": {
+        "default": false,
+        "title": "Reuse Fresh",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "workspace_id",
+      "expected_head_sha",
+      "coverage_paths"
+    ],
+    "title": "codebase_indexArguments",
+    "type": "object"
+  },
+  "outputSchema": {
+    "additionalProperties": true,
+    "title": "codebase_indexDictOutput",
+    "type": "object"
+  }
+}

@@ -1,0 +1,3680 @@
+#![allow(unused_imports, unused_mut, unused_variables, clippy::unreachable)]
+//! Remaining lifecycle tools ported from src/mcp_lab/server.py onto disposable fixtures.
+//!
+//! Each tool keeps the Python contract (fixed argv, bounded output, explicit
+//! confirmation, credential redaction) but reads and writes only the private
+//! fixture selected by the operator. No host state is consulted.
+
+#[derive(Debug)]
+pub(super) struct ReceiptAbsent;
+
+impl std::fmt::Display for ReceiptAbsent {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("this workspace has no recorded migration")
+    }
+}
+
+impl std::error::Error for ReceiptAbsent {}
+#[derive(Debug)]
+pub(super) struct OptInRequired;
+
+impl std::fmt::Display for OptInRequired {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("closed synthetic worktree opt-in is required")
+    }
+}
+
+impl std::error::Error for OptInRequired {}
+use std::{
+    fmt::Write as _,
+    fs,
+    io::Write,
+    os::unix::{
+        fs::OpenOptionsExt,
+        io::{AsRawFd, OwnedFd},
+        process::CommandExt,
+    },
+    path::{Component, Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+    time::Duration,
+};
+
+use rusqlite::{OptionalExtension, params};
+use rustix::fs::{
+    AtFlags, FileType, Mode, OFlags, RenameFlags, fdatasync, fstat, fsync, mkdirat, openat,
+    renameat, renameat_with, unlinkat,
+};
+use rustix::io::Errno;
+use serde::Deserialize;
+use std::os::unix::fs::MetadataExt;
+use uuid::Uuid;
+
+use crate::{
+    Failure, Payload,
+    fixture::{Directory, Fixture, check_workspace_id, checked_path},
+    inventory::workspace_by_id_or_name,
+    native_process::{Output, bounded, bounded_utf8},
+    openspec::{is_item, select},
+    openspec_native::{ReadError, SandboxRoot, disposable_root, run as native_run},
+    project_catalog::{attach_pinned, fixture_git_command, git_oid, python_git_lines},
+    project_name::name,
+};
+use sha2::{Digest, Sha256};
+
+const GIT_TIMEOUT: Duration = Duration::from_secs(60);
+const GIT_OUTPUT: usize = 512 * 1024;
+const MAX_ARTIFACT: u64 = 256 * 1024;
+const MAX_PATHS: usize = 500;
+const MAX_DISPLAY_REMOTES: usize = 64;
+const PLAN_TTL_SECONDS: i64 = 1800;
+const MAX_MERGE_PLAN_BYTES: u64 = 8 * 1024 * 1024;
+const REDACTED: &str = "[redacted remote URL]";
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(out, "{byte:02x}").unwrap();
+    }
+    out
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+// Python's json.dumps(..., sort_keys=True) canonicalization for digest inputs.
+fn canonical_json(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut sorted: Vec<(&String, &serde_json::Value)> = map.iter().collect();
+            sorted.sort_by_key(|(key, _)| key.as_str());
+            let body: Vec<String> = sorted
+                .iter()
+                .map(|(key, value)| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(key).unwrap(),
+                        canonical_json(value)
+                    )
+                })
+                .collect();
+            format!("{{{}}}", body.join(","))
+        }
+        serde_json::Value::Array(items) => {
+            let body: Vec<String> = items.iter().map(canonical_json).collect();
+            format!("[{}]", body.join(","))
+        }
+        other => serde_json::to_string(other).unwrap(),
+    }
+}
+
+fn library(name: &str) -> Option<PathBuf> {
+    [
+        "/usr/lib/x86_64-linux-gnu",
+        "/lib/x86_64-linux-gnu",
+        "/lib64",
+        "/usr/lib64",
+        "/usr/lib",
+    ]
+    .into_iter()
+    .map(|root| Path::new(root).join(name))
+    .find(|path| path.is_file())
+}
+
+fn git_libraries() -> Result<(PathBuf, Vec<PathBuf>), Failure> {
+    static CACHE: OnceLock<(PathBuf, Vec<PathBuf>)> = OnceLock::new();
+    if let Some(cached) = CACHE.get() {
+        return Ok(cached.clone());
+    }
+    let loader = library("ld-linux-x86-64.so.2")
+        .ok_or_else(|| -> Failure { "missing fixture Git loader".into() })?;
+    let libs = ["libc.so.6", "libpcre2-8.so.0", "libz-ng.so.2", "libz.so.1"]
+        .into_iter()
+        .filter_map(library)
+        .collect();
+    let value = (loader, libs);
+    CACHE.set(value.clone()).ok();
+    Ok(value)
+}
+
+// Scratch repositories need a writable .git mount; reader commands stay read-only.
+fn scratch_command(
+    path: &Path,
+    gitdir: &Directory,
+    read_source: Option<&Directory>,
+) -> Result<Command, Failure> {
+    let (loader, libs) = git_libraries()?;
+    let fd = gitdir.fd();
+    let bind_fd = fd.as_raw_fd().to_string();
+    let git_root = path.join(".git").display().to_string();
+    let loader_path = loader.display().to_string();
+    let mut command = Command::new("/usr/bin/bwrap");
+    command.env_clear().current_dir("/").args([
+        "--unshare-all",
+        "--unshare-net",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
+        "--clearenv",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--size",
+        "16777216",
+        "--tmpfs",
+        "/tmp",
+        "--bind-fd",
+        bind_fd.as_str(),
+        git_root.as_str(),
+        "--ro-bind",
+        "/usr/bin/git",
+        "/usr/bin/git",
+        "--ro-bind",
+        loader_path.as_str(),
+        "/lib64/ld-linux-x86-64.so.2",
+        "--chdir",
+        path.display().to_string().as_str(),
+    ]);
+    if let Some(source) = read_source {
+        // Git's local transport invokes upload-pack through a shell. Only
+        // fixed executables and the pinned read-only Git directory are exposed.
+        command
+            .arg("--ro-bind-fd")
+            .arg(source.fd().as_raw_fd().to_string())
+            .arg("/mcp-source.git")
+            .args([
+                "--ro-bind",
+                "/bin/sh",
+                "/bin/sh",
+                "--symlink",
+                "/usr/bin/git",
+                "/usr/bin/git-upload-pack",
+                "--setenv",
+                "GIT_EXEC_PATH",
+                "/usr/bin",
+            ]);
+    }
+    for source in &libs {
+        let name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("invalid fixture Git library name")?;
+        command
+            .arg("--ro-bind")
+            .arg(source)
+            .arg(format!("/libs/{name}"));
+    }
+    for (key, value) in [
+        ("PATH", "/usr/bin"),
+        ("HOME", "/tmp"),
+        ("TMPDIR", "/tmp"),
+        ("LC_ALL", "C.UTF-8"),
+        ("LD_LIBRARY_PATH", "/libs"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_ALLOW_PROTOCOL", "file"),
+    ] {
+        command.args(["--setenv", key, value]);
+    }
+    let canonical = path.to_str().ok_or("scratch Git root is not UTF-8")?;
+    command.args([
+        "--",
+        "/usr/bin/git",
+        "--no-pager",
+        "--no-optional-locks",
+        "--no-lazy-fetch",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.attributesFile=/dev/null",
+        "-c",
+    ]);
+    command.arg(format!("safe.directory={canonical}"));
+    Ok(command)
+}
+
+fn git_run(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<Output, Failure> {
+    let mut command = fixture_git_command(path, gitdir, None)?;
+    command.args(arguments);
+    bounded(&mut command, &[gitdir.fd()], GIT_TIMEOUT, GIT_OUTPUT)
+        .map_err(|_| "bounded fixture Git operation failed".into())
+}
+
+fn scratch_run(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<Output, Failure> {
+    let mut command = scratch_command(path, gitdir, None)?;
+    command.args(arguments);
+    bounded(&mut command, &[gitdir.fd()], GIT_TIMEOUT, GIT_OUTPUT)
+        .map_err(|_| "bounded scratch Git operation failed".into())
+}
+
+fn scratch_run_utf8(
+    path: &Path,
+    gitdir: &Directory,
+    arguments: &[&str],
+) -> Result<Output, Failure> {
+    let mut command = scratch_command(path, gitdir, None)?;
+    command.args(arguments);
+    bounded_utf8(&mut command, &[gitdir.fd()], GIT_TIMEOUT, GIT_OUTPUT)
+        .map_err(|_| "bounded scratch Git operation failed or returned invalid UTF-8".into())
+}
+
+fn git_checked(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<String, Failure> {
+    let result = git_run(path, gitdir, arguments)?;
+    if result.returncode != 0 {
+        let detail = if result.stderr.is_empty() {
+            &result.stdout
+        } else {
+            &result.stderr
+        };
+        return Err(format!(
+            "Git {} failed: {}",
+            arguments.first().copied().unwrap_or("op"),
+            detail.trim()
+        )
+        .into());
+    }
+    Ok(result.stdout)
+}
+
+fn git_write_checked(gitdir: &Directory, arguments: &[&str]) -> Result<String, Failure> {
+    let mut command = Vec::with_capacity(arguments.len() + 1);
+    command.push("--git-dir=/tmp/.git");
+    command.extend_from_slice(arguments);
+    scratch_checked(Path::new("/tmp"), gitdir, &command)
+}
+
+fn scratch_checked(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<String, Failure> {
+    let result = scratch_run(path, gitdir, arguments)?;
+    if result.returncode != 0 {
+        let detail = if result.stderr.is_empty() {
+            &result.stdout
+        } else {
+            &result.stderr
+        };
+        return Err(format!("scratch Git {} failed: {}", arguments[0], detail.trim()).into());
+    }
+    Ok(result.stdout)
+}
+
+fn sha(value: &str) -> Result<String, Failure> {
+    let value = value.trim();
+    if !git_oid(value) {
+        return Err("Git did not return a valid object ID".into());
+    }
+    Ok(value.into())
+}
+
+fn branch_name(value: &str, label: &str) -> Result<(), Failure> {
+    let invalid = |message: &str| format!("{label}: {message}");
+    if value.is_empty() || value.len() > 201 {
+        return Err(invalid("must be a valid Git branch name").into());
+    }
+    let bytes = value.as_bytes();
+    if !(bytes[0].is_ascii_alphanumeric())
+        || !bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+    {
+        return Err(invalid("must be a valid Git branch name").into());
+    }
+    if value.ends_with('/') || value.ends_with('.') {
+        return Err(invalid("must not end with a slash or dot").into());
+    }
+    if value.contains("..") || value.contains("//") {
+        return Err(invalid("must not contain empty path segments").into());
+    }
+    if value
+        .chars()
+        .any(|c| matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | ']' | '\\'))
+    {
+        return Err(invalid("contains an unsupported Git ref character").into());
+    }
+    Ok(())
+}
+
+fn branch_ref(branch: &str) -> String {
+    if branch == "HEAD" {
+        "HEAD".into()
+    } else {
+        format!("refs/heads/{branch}")
+    }
+}
+
+fn redact_url(url: &str) -> String {
+    if url.is_empty()
+        || url.len() > 16_384
+        || url != url.trim()
+        || !url.chars().all(|c| !c.is_control())
+        || url.contains('\\')
+    {
+        return REDACTED.into();
+    }
+    let endpoint = url.split(['?', '#']).next().unwrap_or(url);
+    if let Some((scheme, rest)) = endpoint.split_once("://") {
+        let schemes = [
+            "http", "https", "ssh", "git", "file", "ftp", "ftps", "git+ssh", "ssh+git",
+        ];
+        if !schemes.contains(&scheme)
+            || rest.matches('@').count() > 1
+            || rest.chars().any(|c| c.is_whitespace())
+        {
+            return REDACTED.into();
+        }
+        let (authority, path) = match rest.split_once('/') {
+            Some((authority, path)) => (authority, format!("/{path}")),
+            None => (rest, String::new()),
+        };
+        if scheme == "file" {
+            if !path.starts_with('/') || path.starts_with("//") || path.contains(':') {
+                return REDACTED.into();
+            }
+            if authority.is_empty() {
+                return format!("file://{path}");
+            }
+        }
+        let host_port = authority.rsplit('@').next().unwrap_or(authority);
+        if !host_port.is_empty()
+            && host_port.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '[' | ']' | ':')
+            })
+        {
+            return format!("{scheme}://{host_port}{path}");
+        }
+        return REDACTED.into();
+    }
+    // SCP-style host:path syntax.
+    if let Some((host, path)) = endpoint.split_once(':') {
+        let host = host.rsplit('@').next().unwrap_or(host);
+        if !host.is_empty()
+            && !path.is_empty()
+            && !path.starts_with(':')
+            && !path.contains('@')
+            && host.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '[' | ']' | ':')
+            })
+        {
+            return format!("{host}:{path}");
+        }
+    }
+    if !endpoint.starts_with("//") && !endpoint.contains('@') && !endpoint.contains(':') {
+        return endpoint.into();
+    }
+    REDACTED.into()
+}
+
+struct Repo {
+    id: String,
+    root: PathBuf,
+    gitdir: Directory,
+}
+
+fn resolve_repo(fixture: &Fixture<'_>, value: &str) -> Result<Repo, Failure> {
+    let db = fixture.database()?;
+    let lookup = workspace_by_id_or_name(&db, value)?
+        .ok_or("unknown or unavailable registered workspace")?;
+    let root = PathBuf::from(checked_path(lookup.path.clone())?);
+    let worktree = fixture
+        .workspace_directory(&root)?
+        .ok_or("unknown or unavailable registered workspace")?;
+    let gitdir = Directory::from_fd(worktree.entry_fd(".git")?);
+    let top = git_checked(&root, &gitdir, &["rev-parse", "--show-toplevel"])?;
+    if top.trim() != root.display().to_string() {
+        return Err("registered workspace is not the Git repository root".into());
+    }
+    Ok(Repo {
+        id: lookup.id,
+        root,
+        gitdir,
+    })
+}
+
+const REMOTE_CONFIG: &str = r"^(remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$";
+const MAX_EFFECTIVE_LOOKUPS: usize = 16;
+const EFFECTIVE_LOOKUP_SECONDS: Duration = Duration::from_secs(3);
+
+fn remote_name_ok(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 256
+        && (bytes[0].is_ascii_alphanumeric() || bytes[0] == b'_')
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-'))
+}
+
+fn list_remotes(repo: &Repo) -> Result<Vec<serde_json::Value>, Failure> {
+    let snapshot = git_run(
+        &repo.root,
+        &repo.gitdir,
+        &[
+            "config",
+            "--null",
+            "--includes",
+            "--get-regexp",
+            REMOTE_CONFIG,
+        ],
+    )?;
+    if snapshot.returncode == 1 && snapshot.stdout.is_empty() && snapshot.stderr.is_empty() {
+        return Ok(Vec::new());
+    }
+    if snapshot.returncode != 0 || !snapshot.stdout.ends_with('\0') {
+        return Err("could not read Git remotes for display".into());
+    }
+    let mut remotes: std::collections::BTreeMap<String, (Vec<String>, Vec<String>)> =
+        std::collections::BTreeMap::new();
+    let mut rewrite_prefixes: Vec<String> = Vec::new();
+    for record in snapshot.stdout[..snapshot.stdout.len() - 1].split('\0') {
+        let Some((key, value)) = record.split_once('\n') else {
+            // A selected key without a value cannot opt in to the fast path.
+            rewrite_prefixes.push(String::new());
+            continue;
+        };
+        if let Some(rest) = key.strip_prefix("remote.") {
+            let Some((name, field)) = rest.rsplit_once('.') else {
+                continue;
+            };
+            if !matches!(field, "url" | "pushurl") || !remote_name_ok(name) {
+                continue;
+            }
+            let (fetch, push) = remotes.entry(name.into()).or_default();
+            if field == "url" {
+                fetch.push(value.into());
+            } else {
+                push.push(value.into());
+            }
+        } else {
+            let known = key.starts_with("url.")
+                && (key.ends_with(".insteadof") || key.ends_with(".pushinsteadof"));
+            rewrite_prefixes.push(if known { value.into() } else { String::new() });
+        }
+    }
+    let deadline = std::time::Instant::now() + EFFECTIVE_LOOKUP_SECONDS;
+    let mut probes = 0usize;
+    let mut effective = |name: &str, push: bool| -> String {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if probes >= MAX_EFFECTIVE_LOOKUPS || remaining.is_zero() {
+            return REDACTED.into();
+        }
+        probes += 1;
+        let mut command = fixture_git_command(&repo.root, &repo.gitdir, None);
+        let Ok(mut command) = command else {
+            return REDACTED.into();
+        };
+        command.arg("remote").arg("get-url");
+        if push {
+            command.arg("--push");
+        }
+        command.args(["--", name]);
+        let Ok(result) = bounded(
+            &mut command,
+            &[repo.gitdir.fd()],
+            remaining.min(Duration::from_secs(1)),
+            GIT_OUTPUT,
+        ) else {
+            return REDACTED.into();
+        };
+        if result.returncode != 0 || !result.stdout.ends_with('\n') {
+            return REDACTED.into();
+        }
+        redact_url(&result.stdout[..result.stdout.len() - 1])
+    };
+    let mut output = Vec::new();
+    for (name, (fetch, push)) in remotes.into_iter().take(MAX_DISPLAY_REMOTES) {
+        let no_rewrite = fetch.len() == 1
+            && !fetch[0].is_empty()
+            && push.len() <= 1
+            && push.iter().all(|url| !url.is_empty())
+            && !fetch.iter().chain(push.iter()).any(|url| {
+                rewrite_prefixes
+                    .iter()
+                    .any(|prefix| url.starts_with(prefix.as_str()))
+            });
+        let (fetch_url, push_url) = if no_rewrite {
+            (
+                redact_url(&fetch[0]),
+                redact_url(push.first().unwrap_or(&fetch[0])),
+            )
+        } else {
+            (effective(&name, false), effective(&name, true))
+        };
+        output
+            .push(serde_json::json!({"name": name, "fetch_url": fetch_url, "push_url": push_url}));
+    }
+    Ok(output)
+}
+
+// A registered workspace must be the sole Git root of its subtree: no nested
+// repository may live inside the selected worktree.
+const MAX_NESTED_SCAN: usize = 65_536;
+const MAX_NESTED_DEPTH: usize = 128;
+
+// Exhaustion and I/O errors are not evidence of a safe worktree. Traverse
+// from pinned directory descriptors, never follow worktree symlinks, and
+// bound both the number of entries and the number of open ancestor FDs.
+pub(super) fn nested_repository(root: &Directory) -> bool {
+    let mut remaining = MAX_NESTED_SCAN;
+    scan_worktree(root, &mut remaining, 0).unwrap_or(true)
+}
+
+fn scan_worktree(
+    directory: &Directory,
+    remaining: &mut usize,
+    depth: usize,
+) -> Result<bool, Failure> {
+    use rustix::fs::{AtFlags, FileType, fstat, statat};
+
+    if depth > MAX_NESTED_DEPTH {
+        return Err("worktree scan depth exceeded".into());
+    }
+    for entry in directory.entries()? {
+        let entry = entry?;
+        let name = entry.file_name().to_str()?;
+        if matches!(name, "." | "..") {
+            continue;
+        }
+        *remaining = remaining
+            .checked_sub(1)
+            .ok_or("worktree scan entry budget exceeded")?;
+        if name == ".git" {
+            if depth != 0 {
+                return Ok(true);
+            }
+            continue;
+        }
+        let info = statat(directory.fd(), name, AtFlags::SYMLINK_NOFOLLOW)?;
+        match FileType::from_raw_mode(info.st_mode) {
+            FileType::RegularFile => {
+                if info.st_nlink > 1 || info.st_size > 32 * 1024 * 1024 {
+                    return Ok(true);
+                }
+            }
+            FileType::Directory => {
+                let child = directory.closed_subdir(Path::new(name))?;
+                let opened = fstat(child.fd())?;
+                if !crate::fixture::same_file_version(&info, &opened) {
+                    return Err("worktree entry changed during scan".into());
+                }
+                if scan_worktree(&child, remaining, depth + 1)? {
+                    return Ok(true);
+                }
+            }
+            FileType::Symlink => {}
+            _ => return Ok(true),
+        }
+    }
+    Ok(false)
+}
+
+// Python inspect_source counts regular files with lstat, not symlink targets.
+// Keep the traversal within the pinned Git directory and refuse incomplete scans.
+fn repository_bytes(gitdir: &Directory) -> Result<u64, Failure> {
+    let mut remaining = MAX_NESTED_SCAN;
+    scan_repository_bytes(gitdir, &mut remaining, 0)
+}
+
+fn scan_repository_bytes(
+    directory: &Directory,
+    remaining: &mut usize,
+    depth: usize,
+) -> Result<u64, Failure> {
+    use rustix::fs::{AtFlags, statat};
+    use std::os::unix::ffi::OsStrExt;
+
+    if depth > MAX_NESTED_DEPTH {
+        return Err("Git metadata scan depth exceeded".into());
+    }
+    let mut size = 0u64;
+    for entry in directory.entries()? {
+        let entry = entry?;
+        let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
+        if name == "." || name == ".." {
+            continue;
+        }
+        *remaining = remaining
+            .checked_sub(1)
+            .ok_or("Git metadata scan entry budget exceeded")?;
+        let info = statat(directory.fd(), name, AtFlags::SYMLINK_NOFOLLOW)?;
+        match FileType::from_raw_mode(info.st_mode) {
+            FileType::RegularFile => {
+                size = size.saturating_add(u64::try_from(info.st_size)?);
+            }
+            FileType::Directory => {
+                let child = directory.closed_subdir(Path::new(name))?;
+                if !crate::fixture::same_file_version(&info, &fstat(child.fd())?) {
+                    return Err("Git metadata entry changed during scan".into());
+                }
+                size = size.saturating_add(scan_repository_bytes(&child, remaining, depth + 1)?);
+            }
+            _ => (),
+        }
+    }
+    Ok(size)
+}
+struct Scratch {
+    path: PathBuf,
+    gitdir: Directory,
+}
+
+impl Scratch {
+    fn new(fixture: &Fixture<'_>, object_format: &str) -> Result<Self, Failure> {
+        let path = fixture
+            .path()
+            .join(format!("git-lifecycle-{}", Uuid::new_v4().simple()));
+        fs::create_dir(&path)?;
+        let gitdir = match (|| -> Result<Directory, Failure> {
+            fs::create_dir(path.join(".git"))?;
+            Ok(Directory::from_fd(rustix::fs::open(
+                path.join(".git"),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )?))
+        })() {
+            Ok(directory) => directory,
+            Err(error) => {
+                fs::remove_dir_all(&path)?;
+                return Err(error);
+            }
+        };
+        // Establish the cleanup owner before running init, including failure.
+        let scratch = Self { path, gitdir };
+        scratch_checked(
+            &scratch.path,
+            &scratch.gitdir,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "result",
+                &format!("--object-format={object_format}"),
+            ],
+        )?;
+        Ok(scratch)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn object_format(target: &Repo, source: &Repo) -> Result<String, Failure> {
+    let target_format = git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", "--show-object-format"],
+    )?;
+    let source_format = git_checked(
+        &source.root,
+        &source.gitdir,
+        &["rev-parse", "--show-object-format"],
+    )?;
+    let format = target_format.trim();
+    if format != source_format.trim() || !matches!(format, "sha1" | "sha256") {
+        return Err("Git repositories use different or unknown object formats".into());
+    }
+    Ok(format.to_owned())
+}
+
+fn fetch_objects(
+    path: &Path,
+    destination: &Directory,
+    source: &Directory,
+    refspec: &str,
+) -> Result<(), Failure> {
+    let mut command = scratch_command(path, destination, Some(source))?;
+    command.args([
+        "fetch",
+        "-q",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        "--no-auto-maintenance",
+        "--upload-pack=/usr/bin/git-upload-pack",
+        "/mcp-source.git",
+        "--refmap=",
+        refspec,
+    ]);
+    let result = bounded(
+        &mut command,
+        &[destination.fd(), source.fd()],
+        GIT_TIMEOUT,
+        GIT_OUTPUT,
+    )
+    .map_err(|_| "bounded scratch Git fetch failed")?;
+    if result.returncode != 0 {
+        return Err("scratch Git fetch failed".into());
+    }
+    Ok(())
+}
+
+fn fetch_repo(
+    scratch: &Scratch,
+    repo: &Repo,
+    branch: &str,
+    namespace: &str,
+) -> Result<(), Failure> {
+    let refspec = format!("{}:refs/remotes/{namespace}/{branch}", branch_ref(branch));
+    fetch_objects(&scratch.path, &scratch.gitdir, &repo.gitdir, &refspec)
+}
+
+fn fetch_pair(
+    scratch: &Scratch,
+    target: &Repo,
+    target_branch: &str,
+    source: &Repo,
+    source_branch: &str,
+) -> Result<(), Failure> {
+    fetch_repo(scratch, target, target_branch, "target")?;
+    fetch_repo(scratch, source, source_branch, "source")
+}
+
+fn merge_base(
+    scratch: &Scratch,
+    target_ref: &str,
+    source_ref: &str,
+) -> Result<Option<String>, Failure> {
+    let result = scratch_run(
+        &scratch.path,
+        &scratch.gitdir,
+        &["merge-base", target_ref, source_ref],
+    )?;
+    match result.returncode {
+        0 => Ok(Some(sha(&result.stdout)?)),
+        1 => Ok(None),
+        _ => Err("Git merge-base failed or returned incomplete output".into()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// OpenSpec lifecycle tools
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub(super) struct ArchiveRequest {
+    workspace_id: String,
+    change: String,
+    confirmed: bool,
+}
+
+pub(super) fn openspec_archive(
+    fixture: &Fixture<'_>,
+    request: &ArchiveRequest,
+) -> Result<Payload, Failure> {
+    if !request.confirmed {
+        return Err("archiving merges delta specs and moves the change; review the workspace and pass --confirm".into());
+    }
+    if !is_item(&request.change) {
+        return Err(
+            "OpenSpec item names must be lowercase kebab-case without paths or options".into(),
+        );
+    }
+    let selected = select(fixture, &request.workspace_id)
+        .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
+        .ok_or("OpenSpec is not initialized")?;
+    let output = native_run(
+        fixture,
+        SandboxRoot::Selected(selected),
+        &["archive".into(), request.change.clone(), "--yes".into()],
+    )?;
+    Payload::object(output)
+}
+
+#[derive(Deserialize)]
+pub(super) struct CreateChangeRequest {
+    workspace_id: String,
+    change: String,
+    summary: String,
+}
+
+pub(super) fn openspec_create_change(
+    fixture: &Fixture<'_>,
+    request: &CreateChangeRequest,
+) -> Result<Payload, Failure> {
+    if !is_item(&request.change) {
+        return Err(
+            "OpenSpec item names must be lowercase kebab-case without paths or options".into(),
+        );
+    }
+    let summary = request.summary.trim();
+    if summary.is_empty() || summary.chars().count() > 512 {
+        return Err("change summary must contain 1-512 characters".into());
+    }
+    if summary
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err("change summary contains unsupported control characters".into());
+    }
+    let selected = select(fixture, &request.workspace_id)
+        .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
+        .ok_or("OpenSpec is not initialized")?;
+    let change_dir = selected.openspec.subdir("changes")?.subdir(&request.change);
+    if change_dir.is_ok() {
+        return Payload::object(serde_json::json!({
+            "created": false, "change": request.change, "path": format!("openspec/changes/{}", request.change),
+        }));
+    }
+    let output = native_run(
+        fixture,
+        SandboxRoot::Selected(selected),
+        &[
+            "new".into(),
+            "change".into(),
+            request.change.clone(),
+            "--goal".into(),
+            summary.into(),
+        ],
+    )?;
+    if output.returncode != 0 {
+        let detail = if output.stderr.is_empty() {
+            &output.stdout
+        } else {
+            &output.stderr
+        };
+        let detail: String = detail
+            .chars()
+            .rev()
+            .take(2000)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        return Err(format!(
+            "OpenSpec new change failed (exit {}): {detail}",
+            output.returncode
+        )
+        .into());
+    }
+    if !change_dir?.lexists(".openspec.yaml")? {
+        return Err("OpenSpec did not create the requested change directory".into());
+    }
+    let stdout: String = output
+        .stdout
+        .chars()
+        .rev()
+        .take(4000)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    Payload::object(serde_json::json!({
+        "created": true, "change": request.change, "path": format!("openspec/changes/{}", request.change),
+        "stdout": stdout,
+    }))
+}
+
+#[derive(Deserialize)]
+pub(super) struct InstructionsRequest {
+    workspace_id: String,
+    artifact: String,
+    change: Option<String>,
+}
+
+pub(super) fn openspec_instructions(
+    fixture: &Fixture<'_>,
+    request: &InstructionsRequest,
+) -> Result<Payload, Failure> {
+    if !matches!(
+        request.artifact.as_str(),
+        "create" | "proposal" | "specs" | "design" | "tasks" | "apply" | "archive"
+    ) {
+        return Err("unsupported OpenSpec instructions artifact".into());
+    }
+    let mut words = vec![
+        "instructions".into(),
+        request.artifact.clone(),
+        "--json".into(),
+    ];
+    if request.artifact != "create" {
+        let change = request
+            .change
+            .as_deref()
+            .ok_or("a change name is required for this OpenSpec instruction")?;
+        if !is_item(change) {
+            return Err(
+                "OpenSpec item names must be lowercase kebab-case without paths or options".into(),
+            );
+        }
+        words.extend(["--change".into(), change.into()]);
+    } else if request.change.is_some() {
+        return Err("the create instruction does not accept a change name".into());
+    }
+    let root = match select(fixture, &request.workspace_id)
+        .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
+    {
+        Some(selected) => SandboxRoot::Selected(selected),
+        // Parity with the Python instructions path: an uninitialized
+        // workspace scaffolds a disposable private root for "create".
+        None if request.artifact == "create" => SandboxRoot::Scaffold(disposable_root(fixture)?),
+        None => return Err("OpenSpec is not initialized".into()),
+    };
+    let output = native_run(fixture, root, &words)?;
+    Payload::object(output)
+}
+
+#[derive(Deserialize)]
+pub(super) struct WriteArtifactRequest {
+    workspace_id: String,
+    change: String,
+    artifact: String,
+    content: String,
+    expected_sha256: Option<String>,
+    capability: Option<String>,
+}
+
+fn artifact_target(
+    change: &str,
+    artifact: &str,
+    capability: Option<&str>,
+) -> Result<(Vec<String>, &'static str), Failure> {
+    if !is_item(change) {
+        return Err(
+            "OpenSpec item names must be lowercase kebab-case without paths or options".into(),
+        );
+    }
+    match (artifact, capability) {
+        ("proposal" | "design" | "tasks", None) => Ok((
+            Vec::new(),
+            match artifact {
+                "proposal" => "proposal.md",
+                "design" => "design.md",
+                _ => "tasks.md",
+            },
+        )),
+        ("spec_delta", Some(cap)) if is_item(cap) => {
+            Ok((vec!["specs".to_string(), cap.to_owned()], "spec.md"))
+        }
+        ("spec_delta", None) => Err("spec_delta requires a lowercase kebab-case capability".into()),
+        ("proposal" | "design" | "tasks", Some(_)) => {
+            Err("capability is valid only for a spec_delta artifact".into())
+        }
+        _ => Err("artifact must be proposal, design, tasks or spec_delta".into()),
+    }
+}
+
+fn open_chain(base: &Directory, parts: &[&str], create_last: bool) -> Result<Directory, Failure> {
+    let mut current = Directory::from_fd(base.fd().try_clone_to_owned()?);
+    for (index, part) in parts.iter().enumerate() {
+        let fd = match openat(
+            current.fd(),
+            *part,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(fd) => fd,
+            Err(error) if error == Errno::NOENT && create_last && index == parts.len() - 1 => {
+                mkdirat(current.fd(), *part, Mode::from_raw_mode(0o700))?;
+                openat(
+                    current.fd(),
+                    *part,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?
+            }
+            Err(_) => return Err("OpenSpec directory is missing or unsafe".into()),
+        };
+        current = Directory::from_fd(fd);
+    }
+    Ok(current)
+}
+
+pub(super) fn openspec_write_artifact(
+    fixture: &Fixture<'_>,
+    request: &WriteArtifactRequest,
+) -> Result<Payload, Failure> {
+    let (tail, filename) = artifact_target(
+        &request.change,
+        &request.artifact,
+        request.capability.as_deref(),
+    )?;
+    let content = &request.content;
+    if content.trim().is_empty() {
+        return Err("OpenSpec artifact content must be non-empty UTF-8 text".into());
+    }
+    let payload = content.as_bytes();
+    if payload.len() as u64 > MAX_ARTIFACT {
+        return Err("OpenSpec artifact exceeds the 256 KiB safety limit".into());
+    }
+    if payload.contains(&0) {
+        return Err("OpenSpec artifact contains a NUL byte".into());
+    }
+    if content
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err("OpenSpec artifact contains unsupported control characters".into());
+    }
+    if let Some(expected) = &request.expected_sha256
+        && (expected.len() != 64
+            || !expected
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    {
+        return Err("expected_sha256 must be a lowercase SHA-256 digest or null for create".into());
+    }
+    let selected = select(fixture, &request.workspace_id)
+        .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
+        .ok_or("OpenSpec is not initialized")?;
+    let mut parts: Vec<String> = vec!["openspec".into(), "changes".into(), request.change.clone()];
+    parts.extend(tail.clone());
+    let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let parent = open_chain(
+        &selected.openspec,
+        &part_refs,
+        request.artifact == "spec_delta",
+    )?;
+    // Native change marker must exist on the same descriptor chain.
+    let change_dir = open_chain(
+        &selected.openspec,
+        &["openspec", "changes", request.change.as_str()],
+        false,
+    )?;
+    change_dir.read_file(".openspec.yaml", MAX_ARTIFACT)?;
+    let current = parent.optional_private_file(filename, MAX_ARTIFACT)?;
+    let current_sha = current.as_deref().map(sha256_hex);
+    match (&request.expected_sha256, &current_sha) {
+        (None, Some(_)) => {
+            return Err(
+                "OpenSpec artifact already exists; read it and supply expected_sha256 to update"
+                    .into(),
+            );
+        }
+        (Some(expected), actual) if actual.as_deref() != Some(expected.as_str()) => {
+            return Err(
+                "OpenSpec artifact changed; refresh its content and expected_sha256".into(),
+            );
+        }
+        _ => {}
+    }
+    let temp = format!(".mcp-lab-{}.tmp", Uuid::new_v4().simple());
+    let fd = openat(
+        parent.fd(),
+        &temp,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let mut file = fs::File::from(fd);
+    file.write_all(payload)?;
+    file.sync_all()?;
+    drop(file);
+    renameat(parent.fd(), &temp, parent.fd(), filename)?;
+    fdatasync(parent.fd())?;
+    let written = parent.read_file(filename, MAX_ARTIFACT)?;
+    if written != payload {
+        return Err("OpenSpec artifact read-back did not match the written content".into());
+    }
+    let relative = match tail.is_empty() {
+        true => format!("openspec/changes/{}/{}", request.change, filename),
+        false => format!(
+            "openspec/changes/{}/specs/{}/{}",
+            request.change, tail[1], filename
+        ),
+    };
+    Payload::object(serde_json::json!({
+        "workspace_id": request.workspace_id,
+        "change": request.change,
+        "artifact": request.artifact,
+        "capability": request.capability,
+        "path": relative,
+        "status": if request.expected_sha256.is_none() { "created" } else { "updated" },
+        "sha256": sha256_hex(payload),
+        "size_bytes": payload.len(),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Project Git lifecycle tools
+// ---------------------------------------------------------------------------
+
+pub(super) fn project_git_inspect(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<Payload, Failure> {
+    let repo = resolve_repo(fixture, workspace_id)?;
+    let scope = crate::project_catalog::registered_git(fixture, workspace_id)?;
+    if nested_repository(&scope.worktree) {
+        return Err("registered workspace is not the sole Git repository root".into());
+    }
+    scope.check_status_config(GIT_TIMEOUT)?;
+    let index = git_checked(&repo.root, &repo.gitdir, &["ls-files", "--stage"])?;
+    if index.lines().any(|line| line.starts_with("160000 ")) {
+        return Err("registered workspace contains a nested Git repository".into());
+    }
+    let facts = git_checked(
+        &repo.root,
+        &repo.gitdir,
+        &[
+            "rev-parse",
+            "--show-object-format",
+            "HEAD",
+            "--abbrev-ref",
+            "HEAD",
+        ],
+    )?;
+    let mut lines = python_git_lines(&facts);
+    let object_format = lines
+        .next()
+        .ok_or("Git did not return repository metadata")?;
+    let revision = sha(lines
+        .next()
+        .ok_or("Git did not return repository metadata")?)?;
+    let branch = lines
+        .next()
+        .ok_or("Git did not return repository metadata")?;
+    let branch = if branch == "HEAD" { None } else { Some(branch) };
+    // Parity with the Python oracle: status must see the worktree, not just
+    // .git, so untracked-only and ignored-tree changes report correctly.
+    let worktree = fixture
+        .workspace_directory(&repo.root)?
+        .ok_or("unknown or unavailable registered workspace")?;
+    let mut command = fixture_git_command(&repo.root, &repo.gitdir, Some(&worktree))?;
+    command.args([
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+    ]);
+    let output: Result<_, Failure> = bounded(
+        &mut command,
+        &[repo.gitdir.fd(), worktree.fd()],
+        GIT_TIMEOUT,
+        GIT_OUTPUT,
+    )
+    .map_err(|_| "bounded fixture Git operation failed".into());
+    let status = output?.stdout;
+    let commits = git_checked(
+        &repo.root,
+        &repo.gitdir,
+        &["rev-list", "--count", &revision],
+    )?;
+    let roots: Vec<String> = git_checked(
+        &repo.root,
+        &repo.gitdir,
+        &["rev-list", "--max-parents=0", &revision],
+    )?
+    .split_whitespace()
+    .map(str::to_owned)
+    .collect();
+    let size = repository_bytes(&scope.gitdir)?;
+    Payload::object(serde_json::json!({
+        "workspace_id": repo.id,
+        "path": repo.root.display().to_string(),
+        "head_sha": revision,
+        "branch": branch,
+        "dirty": !status.is_empty(),
+        "commit_count": commits.trim().parse::<i64>().ok().filter(|_| commits.trim().bytes().all(|b| b.is_ascii_digit())),
+        "root_commits": roots,
+        "object_format": object_format.trim(),
+        "repository_bytes": size,
+        "remotes": list_remotes(&repo)?,
+    }))
+}
+
+#[derive(Deserialize)]
+pub(super) struct CompareRequest {
+    target_workspace_id: String,
+    source_workspace_id: String,
+    #[serde(default = "head")]
+    target_branch: String,
+    #[serde(default = "head")]
+    source_branch: String,
+}
+
+fn head() -> String {
+    "HEAD".into()
+}
+
+pub(super) fn project_git_compare(
+    fixture: &Fixture<'_>,
+    request: &CompareRequest,
+) -> Result<Payload, Failure> {
+    let target = resolve_repo(fixture, &request.target_workspace_id)?;
+    let source = resolve_repo(fixture, &request.source_workspace_id)?;
+    if request.target_branch != "HEAD" {
+        branch_name(&request.target_branch, "target branch")?;
+    }
+    if request.source_branch != "HEAD" {
+        branch_name(&request.source_branch, "source branch")?;
+    }
+    let scratch = Scratch::new(fixture, &object_format(&target, &source)?)?;
+    fetch_pair(
+        &scratch,
+        &target,
+        &request.target_branch,
+        &source,
+        &request.source_branch,
+    )?;
+    let target_ref = format!("refs/remotes/target/{}", request.target_branch);
+    let source_ref = format!("refs/remotes/source/{}", request.source_branch);
+    let merge_base = merge_base(&scratch, &target_ref, &source_ref)?;
+    let counts = scratch_checked(
+        &scratch.path,
+        &scratch.gitdir,
+        &[
+            "rev-list",
+            "--left-right",
+            "--count",
+            format!("{target_ref}...{source_ref}").as_str(),
+        ],
+    )?;
+    let mut count_iter = counts.split_whitespace();
+    let (ahead, behind) = (
+        count_iter
+            .next()
+            .and_then(|v| v.parse::<i64>().ok())
+            .ok_or("Git did not return both revision counts")?,
+        count_iter
+            .next()
+            .and_then(|v| v.parse::<i64>().ok())
+            .ok_or("Git did not return both revision counts")?,
+    );
+    let differences = scratch_checked(
+        &scratch.path,
+        &scratch.gitdir,
+        &["diff", "--name-status", &target_ref, &source_ref],
+    )?;
+    let changed_files: Vec<serde_json::Value> = python_git_lines(&differences)
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let status = fields.first()?;
+            let path = fields.last()?;
+            (!fields.is_empty() && !path.is_empty())
+                .then(|| serde_json::json!({"status": status, "path": path}))
+        })
+        .take(MAX_PATHS)
+        .collect();
+    let target_tree = sha(&scratch_checked(
+        &scratch.path,
+        &scratch.gitdir,
+        &["rev-parse", format!("{target_ref}^{{tree}}").as_str()],
+    )?)?;
+    let source_tree = sha(&scratch_checked(
+        &scratch.path,
+        &scratch.gitdir,
+        &["rev-parse", format!("{source_ref}^{{tree}}").as_str()],
+    )?)?;
+    let target_roots: std::collections::BTreeSet<String> = scratch_checked(
+        &scratch.path,
+        &scratch.gitdir,
+        &["rev-list", "--max-parents=0", &target_ref],
+    )?
+    .split_whitespace()
+    .map(str::to_owned)
+    .collect();
+    let source_roots: std::collections::BTreeSet<String> = scratch_checked(
+        &scratch.path,
+        &scratch.gitdir,
+        &["rev-list", "--max-parents=0", &source_ref],
+    )?
+    .split_whitespace()
+    .map(str::to_owned)
+    .collect();
+    let shared: Vec<String> = target_roots.intersection(&source_roots).cloned().collect();
+    Payload::object(serde_json::json!({
+        "target_workspace_id": target.id,
+        "source_workspace_id": source.id,
+        "merge_base": merge_base,
+        "unrelated_histories": merge_base.is_none(),
+        "ahead": ahead,
+        "behind": behind,
+        "identical_trees": target_tree == source_tree,
+        "changed_files": changed_files,
+        "shared_root_commits": shared,
+        "duplicate_clone": !shared.is_empty() || target_tree == source_tree,
+    }))
+}
+
+#[derive(Deserialize)]
+pub(super) struct MergePreviewRequest {
+    target_workspace_id: String,
+    source_workspace_id: String,
+    #[serde(default = "head")]
+    target_branch: String,
+    #[serde(default = "head")]
+    source_branch: String,
+    destination: Option<String>,
+    #[serde(default = "refuse")]
+    strategy: String,
+    branch: Option<String>,
+}
+
+fn refuse() -> String {
+    "refuse".into()
+}
+
+fn plan_directory(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
+    match mkdirat(
+        fixture.root().fd(),
+        "git-merges",
+        Mode::from_raw_mode(0o700),
+    ) {
+        Ok(()) | Err(Errno::EXIST) => {}
+        Err(error) => return Err(error.into()),
+    }
+    fixture
+        .root()
+        .optional_private_subdir("git-merges")?
+        .ok_or_else(|| "merge plan directory is unavailable".into())
+}
+
+fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, Failure> {
+    if plan_id.len() != 32
+        || !plan_id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("merge plan ID must be a canonical 32-character hexadecimal ID".into());
+    }
+    let directory = plan_directory(fixture)?;
+    let bytes = directory
+        .read_file(&format!("{plan_id}.json"), MAX_MERGE_PLAN_BYTES)
+        .map_err(|_| "unknown merge plan")?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "merge plan is unreadable or malformed")?;
+    serde_json::from_str(text).map_err(|_| "merge plan is unreadable or malformed".into())
+}
+
+fn save_plan(
+    fixture: &Fixture<'_>,
+    plan_id: &str,
+    plan: &serde_json::Value,
+) -> Result<(), Failure> {
+    if plan_id.len() != 32
+        || !plan_id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("merge plan ID must be a canonical 32-character hexadecimal ID".into());
+    }
+    let directory = plan_directory(fixture)?;
+    let destination = format!("{plan_id}.json");
+    let temporary = format!(".{plan_id}.{}.tmp", Uuid::new_v4().simple());
+    let payload = serde_json::to_vec(plan)?;
+    if payload.len() as u64 > MAX_MERGE_PLAN_BYTES {
+        return Err("merge plan exceeds fixture size limit".into());
+    }
+    let fd = openat(
+        directory.fd(),
+        temporary.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let mut file = fs::File::from(fd);
+    let result = (|| -> Result<(), Failure> {
+        file.write_all(&payload)?;
+        file.sync_all()?;
+        renameat(
+            directory.fd(),
+            temporary.as_str(),
+            directory.fd(),
+            destination.as_str(),
+        )?;
+        fsync(directory.fd())?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = unlinkat(directory.fd(), temporary.as_str(), AtFlags::empty());
+    }
+    result
+}
+
+fn existing_merge_result(
+    target: &Repo,
+    reference: &str,
+    expected_tree: &str,
+    expected_parent: &str,
+) -> Result<Option<String>, Failure> {
+    let current = git_run(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", "--verify", "--quiet", reference],
+    )?;
+    if current.returncode == 1 && current.stdout.trim().is_empty() {
+        return Ok(None);
+    }
+    if current.returncode != 0 {
+        return Err(format!(
+            "could not inspect merge result ref: {}",
+            current.stderr.trim()
+        )
+        .into());
+    }
+
+    let commit = sha(&current.stdout)?;
+    let tree_expression = format!("{commit}^{{tree}}");
+    let actual_tree = sha(&git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", &tree_expression],
+    )?)?;
+    let parents = git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-list", "--parents", "-n", "1", &commit],
+    )?;
+    let parent_ids: Vec<&str> = parents.split_whitespace().skip(1).collect();
+    let subject = git_checked(
+        &target.root,
+        &target.gitdir,
+        &["show", "-s", "--format=%s", &commit],
+    )?;
+    if actual_tree == expected_tree
+        && parent_ids.as_slice() == [expected_parent]
+        && subject.trim() == "MCP Lab: merge"
+    {
+        return Ok(Some(commit));
+    }
+    Err("merge result branch already exists and does not match this plan".into())
+}
+
+fn finish_merge_apply(
+    fixture: &Fixture<'_>,
+    plan_id: &str,
+    plan: &serde_json::Value,
+    branch: &str,
+    commit: &str,
+    status: &str,
+) -> Result<Payload, Failure> {
+    let receipt = serde_json::json!({
+        "status": "created",
+        "branch": branch,
+        "commit_sha": commit
+    });
+    let mut applied = plan.clone();
+    applied["status"] = serde_json::json!("applied");
+    applied["receipt"] = receipt.clone();
+    save_plan(fixture, plan_id, &applied)?;
+    Payload::object(serde_json::json!({
+        "plan_id": plan_id,
+        "status": status,
+        "receipt": receipt
+    }))
+}
+
+fn parse_merge_tree(returncode: i32, stdout: &str) -> Result<(String, Vec<String>), Failure> {
+    let Some(records) = stdout.strip_suffix('\0') else {
+        return Err("Git merge-tree failed or returned incomplete output".into());
+    };
+    if !matches!(returncode, 0 | 1) {
+        return Err("Git merge-tree failed or returned incomplete output".into());
+    }
+    let mut records = records.split('\0');
+    let tree = sha(records
+        .next()
+        .ok_or("Git merge-tree did not return an object ID")?)?;
+    let conflicts = records
+        .map(|path| {
+            if path.is_empty() {
+                Err("Git merge-tree returned an empty conflict path".into())
+            } else {
+                Ok(path.to_owned())
+            }
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    if conflicts.is_empty() != (returncode == 0) {
+        return Err("Git merge-tree returned inconsistent conflict evidence".into());
+    }
+    Ok((tree, conflicts))
+}
+
+fn resolve_conflict_paths(
+    tree: &str,
+    conflicts: &[String],
+    side: &str,
+    mut checked: impl FnMut(&[&str]) -> Result<String, Failure>,
+) -> Result<String, Failure> {
+    checked(&["read-tree", tree])?;
+    let source = format!("--source={side}");
+    // The bounded runner closes stdin. Pass exact paths as literal argv,
+    // after "--", and fail on any restore error rather than claiming success.
+    let mut args = vec!["--literal-pathspecs", "restore", "--staged", &source, "--"];
+    args.extend(conflicts.iter().map(String::as_str));
+    checked(&args)?;
+    sha(&checked(&["write-tree"])?)
+}
+
+struct ComputedMerge {
+    tree: String,
+    merge_base: Option<String>,
+    conflicts: Vec<String>,
+    resolved: Vec<String>,
+    changed_files: Vec<String>,
+}
+
+fn compute_merge(
+    scratch: &Scratch,
+    target: &Repo,
+    source: &Repo,
+    request: &MergePreviewRequest,
+    heads: (&str, &str),
+    destination: Option<&str>,
+) -> Result<ComputedMerge, Failure> {
+    let (target_head, source_head) = heads;
+    fetch_pair(
+        scratch,
+        target,
+        &request.target_branch,
+        source,
+        &request.source_branch,
+    )?;
+    let target_ref = format!("refs/remotes/target/{}", request.target_branch);
+    let source_ref = format!("refs/remotes/source/{}", request.source_branch);
+    for (reference, expected) in [(&target_ref, target_head), (&source_ref, source_head)] {
+        let fetched = sha(&scratch_checked(
+            &scratch.path,
+            &scratch.gitdir,
+            &["rev-parse", reference],
+        )?)?;
+        if fetched != expected {
+            return Err("fetched Git refs changed during merge preparation".into());
+        }
+    }
+    let merge_base = merge_base(scratch, &target_ref, &source_ref)?;
+    let mut merge_ref = source_ref.clone();
+    if let Some(dest) = destination {
+        scratch_checked(
+            &scratch.path,
+            &scratch.gitdir,
+            &[
+                "read-tree",
+                format!("--prefix={dest}/").as_str(),
+                &source_ref,
+            ],
+        )?;
+        let tree = scratch_checked(&scratch.path, &scratch.gitdir, &["write-tree"])?;
+        merge_ref = scratch_checked(
+            &scratch.path,
+            &scratch.gitdir,
+            &[
+                "-c",
+                "user.name=MCP Lab",
+                "-c",
+                "user.email=mcp-lab@localhost",
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                source_head,
+                "-m",
+                format!("MCP Lab: place {} under {dest}", request.source_branch).as_str(),
+            ],
+        )?
+        .trim()
+        .to_owned();
+    }
+    let mut arguments: Vec<&str> = vec![
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "--no-messages",
+        "-z",
+    ];
+    if merge_base.is_none() {
+        arguments.push("--allow-unrelated-histories");
+    }
+    arguments.extend([target_ref.as_str(), merge_ref.as_str()]);
+    let result = scratch_run_utf8(&scratch.path, &scratch.gitdir, &arguments)?;
+    let (mut tree, mut conflicts) = parse_merge_tree(result.returncode, &result.stdout)?;
+    let mut resolved = Vec::new();
+    if !conflicts.is_empty() && matches!(request.strategy.as_str(), "target" | "source") {
+        let side = if request.strategy == "target" {
+            target_ref.as_str()
+        } else {
+            merge_ref.as_str()
+        };
+        tree = resolve_conflict_paths(&tree, &conflicts, side, |args| {
+            scratch_checked(&scratch.path, &scratch.gitdir, args)
+        })?;
+        resolved = std::mem::take(&mut conflicts);
+    }
+    let changed = scratch_run_utf8(
+        &scratch.path,
+        &scratch.gitdir,
+        &["diff", "--name-only", "-z", &target_ref, &tree],
+    )?;
+    if changed.returncode != 0 || (!changed.stdout.is_empty() && !changed.stdout.ends_with('\0')) {
+        return Err("Git merge diff failed or returned incomplete output".into());
+    }
+    let changed_files: Vec<String> = changed
+        .stdout
+        .split_terminator('\0')
+        .take(MAX_PATHS)
+        .map(str::to_owned)
+        .collect();
+    Ok(ComputedMerge {
+        tree,
+        merge_base,
+        conflicts,
+        resolved,
+        changed_files,
+    })
+}
+
+pub(super) fn project_git_merge_preview(
+    fixture: &Fixture<'_>,
+    request: &MergePreviewRequest,
+) -> Result<Payload, Failure> {
+    fixture.require_writable()?;
+    if !matches!(request.strategy.as_str(), "refuse" | "target" | "source") {
+        return Err("conflict strategy must be refuse, target or source".into());
+    }
+    let destination = request
+        .destination
+        .as_deref()
+        .map(|d| d.trim_matches('/').to_owned());
+    if let Some(dest) = &destination
+        && (dest.is_empty()
+            || !dest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-')))
+    {
+        return Err("destination must be a plain relative path".into());
+    }
+    let target = resolve_repo(fixture, &request.target_workspace_id)?;
+    let source = resolve_repo(fixture, &request.source_workspace_id)?;
+    if request.target_branch != "HEAD" {
+        branch_name(&request.target_branch, "target branch")?;
+    }
+    if request.source_branch != "HEAD" {
+        branch_name(&request.source_branch, "source branch")?;
+    }
+    let target_head = sha(&git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", &branch_ref(&request.target_branch)],
+    )?)?;
+    let source_head = sha(&git_checked(
+        &source.root,
+        &source.gitdir,
+        &["rev-parse", &branch_ref(&request.source_branch)],
+    )?)?;
+    let scratch = Scratch::new(fixture, &object_format(&target, &source)?)?;
+    let ComputedMerge {
+        tree,
+        merge_base,
+        conflicts,
+        resolved,
+        changed_files,
+    } = compute_merge(
+        &scratch,
+        &target,
+        &source,
+        request,
+        (&target_head, &source_head),
+        destination.as_deref(),
+    )?;
+    let plan_id = Uuid::new_v4().simple().to_string();
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let plan = serde_json::json!({
+        "plan_id": plan_id,
+        "target_workspace_id": target.id,
+        "source_workspace_id": source.id,
+        "target_root": target.root.display().to_string(),
+        "source_root": source.root.display().to_string(),
+        "target_branch": request.target_branch,
+        "source_branch": request.source_branch,
+        "target_head": target_head,
+        "source_head": source_head,
+        "destination": destination,
+        "strategy": request.strategy,
+        "branch": request.branch,
+        "result_tree": tree,
+        "merge_base": merge_base,
+        "conflicts": conflicts,
+        "resolved": resolved,
+        "changed_files": changed_files,
+        "status": "previewed",
+        "created_at": created,
+        "expires_at": created + PLAN_TTL_SECONDS,
+    });
+    save_plan(fixture, &plan_id, &plan)?;
+    Payload::object(serde_json::json!({"plan": plan, "plan_id": plan_id}))
+}
+
+// A preview containing conflicts is evidence for review, not permission
+// to publish a tree containing Git's conflict-marker blobs.
+fn require_resolved_merge(plan: &serde_json::Value) -> Result<(), Failure> {
+    let conflicts = plan
+        .get("conflicts")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("malformed merge conflict evidence")?;
+    if !conflicts.is_empty() {
+        return Err("merge plan contains unresolved conflicts".into());
+    }
+    Ok(())
+}
+
+pub(super) fn project_git_merge_apply(
+    fixture: &Fixture<'_>,
+    plan_id: &str,
+    confirmed: bool,
+) -> Result<Payload, Failure> {
+    if !confirmed {
+        return Err("merge apply requires explicit confirmation".into());
+    }
+    fixture.require_writable()?;
+    let plan = load_plan(fixture, plan_id)?;
+    let status = plan.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    let branch = plan
+        .get("branch")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("mcp-lab/merge-{plan_id}"));
+    branch_name(&branch, "result branch")?;
+    let target = resolve_repo(
+        fixture,
+        plan.get("target_workspace_id")
+            .and_then(|v| v.as_str())
+            .ok_or("malformed plan")?,
+    )?;
+    let tree_value = plan
+        .get("result_tree")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed plan")?;
+    let tree = sha(tree_value)?;
+    let target_head_value = plan
+        .get("target_head")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed plan")?;
+    let target_head = sha(target_head_value)?;
+    let result_ref = format!("refs/heads/{branch}");
+
+    if status == "applied" {
+        let receipt = plan.get("receipt").ok_or("invalid saved merge receipt")?;
+        let receipt_branch = receipt
+            .get("branch")
+            .and_then(|v| v.as_str())
+            .ok_or("invalid saved merge receipt")?;
+        let commit_value = receipt
+            .get("commit_sha")
+            .and_then(|v| v.as_str())
+            .ok_or("invalid saved merge receipt")?;
+        let commit = sha(commit_value)?;
+        let current = git_run(
+            &target.root,
+            &target.gitdir,
+            &[
+                "show-ref",
+                "--verify",
+                "--hash",
+                format!("refs/heads/{receipt_branch}").as_str(),
+            ],
+        )?;
+        if receipt_branch != branch || current.returncode != 0 || sha(&current.stdout)? != commit {
+            return Err(
+                "merge result branch is missing or has changed; no branch was written".into(),
+            );
+        }
+        return Payload::object(
+            serde_json::json!({"plan_id": plan_id, "status": "existing", "receipt": receipt}),
+        );
+    }
+    if status != "previewed" {
+        return Err("merge plan is not applicable".into());
+    }
+    require_resolved_merge(&plan)?;
+
+    let expires = plan
+        .get("expires_at")
+        .and_then(|v| v.as_i64())
+        .ok_or("malformed plan")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if now > expires {
+        return Err("merge plan has expired".into());
+    }
+
+    // A ref can be published before the plan receipt if the process dies.
+    // Recognize only the exact one-parent/tree/message result from this plan.
+    if let Some(commit) = existing_merge_result(&target, &result_ref, &tree, &target_head)? {
+        return finish_merge_apply(fixture, plan_id, &plan, &branch, &commit, "recovered");
+    }
+
+    let target_branch = plan
+        .get("target_branch")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed plan")?;
+    if target_branch != "HEAD" {
+        branch_name(target_branch, "target branch")?;
+    }
+    let current_target = sha(&git_checked(
+        &target.root,
+        &target.gitdir,
+        &["rev-parse", &branch_ref(target_branch)],
+    )?)?;
+    if current_target != target_head {
+        return Err("merge target branch changed since preview; create a new preview".into());
+    }
+
+    let source = resolve_repo(
+        fixture,
+        plan.get("source_workspace_id")
+            .and_then(|v| v.as_str())
+            .ok_or("malformed plan")?,
+    )?;
+    let source_branch = plan
+        .get("source_branch")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed plan")?;
+    if source_branch != "HEAD" {
+        branch_name(source_branch, "source branch")?;
+    }
+    let source_head = sha(plan
+        .get("source_head")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed plan")?)?;
+    let current_source = sha(&git_checked(
+        &source.root,
+        &source.gitdir,
+        &["rev-parse", &branch_ref(source_branch)],
+    )?)?;
+    if current_source != source_head {
+        return Err("merge source branch changed since preview; create a new preview".into());
+    }
+
+    let request = MergePreviewRequest {
+        target_workspace_id: target.id.clone(),
+        source_workspace_id: source.id.clone(),
+        target_branch: target_branch.to_owned(),
+        source_branch: source_branch.to_owned(),
+        destination: plan
+            .get("destination")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+        strategy: plan
+            .get("strategy")
+            .and_then(|v| v.as_str())
+            .ok_or("malformed plan")?
+            .to_owned(),
+        branch: Some(branch.clone()),
+    };
+    if !matches!(request.strategy.as_str(), "refuse" | "target" | "source") {
+        return Err("invalid merge strategy in plan".into());
+    }
+    let scratch = Scratch::new(fixture, &object_format(&target, &source)?)?;
+    let computed = compute_merge(
+        &scratch,
+        &target,
+        &source,
+        &request,
+        (&target_head, &source_head),
+        request.destination.as_deref(),
+    )?;
+    if computed.tree != tree || !computed.conflicts.is_empty() {
+        return Err("merge result changed since preview; create a new preview".into());
+    }
+    let commit = sha(&scratch_checked(
+        &scratch.path,
+        &scratch.gitdir,
+        &[
+            "-c",
+            "user.name=MCP Lab",
+            "-c",
+            "user.email=mcp-lab@localhost",
+            "commit-tree",
+            &tree,
+            "-p",
+            &target_head,
+            "-m",
+            "MCP Lab: merge",
+        ],
+    )?)?;
+    // Import the exact commit and its reachable objects, not a branch or
+    // FETCH_HEAD. The only visible ref is published by the CAS below.
+    fetch_objects(Path::new("/tmp"), &target.gitdir, &scratch.gitdir, &commit)?;
+    // The all-zero old value makes creation conditional on the result ref
+    // still being absent. A concurrent publisher can never be overwritten.
+    let absent = "0".repeat(target_head.len());
+    if let Err(error) = git_write_checked(
+        &target.gitdir,
+        &["update-ref", &result_ref, &commit, &absent],
+    ) {
+        if let Some(recovered) = existing_merge_result(&target, &result_ref, &tree, &target_head)? {
+            return finish_merge_apply(fixture, plan_id, &plan, &branch, &recovered, "recovered");
+        }
+        return Err(error);
+    }
+
+    finish_merge_apply(fixture, plan_id, &plan, &branch, &commit, "created")
+}
+
+struct CatalogTarget {
+    path: PathBuf,
+    parent: Directory,
+    leaf: String,
+}
+
+fn catalog_import_lock(parent: &Directory) -> Result<std::fs::File, Failure> {
+    let fd = openat(
+        parent.fd(),
+        ".mcp-import.lock",
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let file = std::fs::File::from(fd);
+    let info = fstat(&file)?;
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_uid != rustix::process::getuid().as_raw()
+        || info.st_nlink != 1
+        || info.st_mode & 0o077 != 0
+    {
+        return Err("project import lock is unsafe".into());
+    }
+    file.try_lock()
+        .map_err(|_| "another project import is in progress")?;
+    Ok(file)
+}
+
+fn cleanup_stale_imports(parent: &Directory, parent_path: &Path) -> Result<(), Failure> {
+    for entry in parent.entries()? {
+        let entry = entry?;
+        let file_name = entry.file_name();
+        let Ok(name) = file_name.to_str() else {
+            continue;
+        };
+        let Some(suffix) = name.strip_prefix(".mcp-import-") else {
+            continue;
+        };
+        if suffix.len() != 32
+            || !suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            continue;
+        }
+        let path = parent_path.join(name);
+        match fs::remove_dir_all(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
+                fs::remove_file(path)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+fn rename_noreplace(
+    from_parent: &Directory,
+    from_leaf: &str,
+    to_parent: &Directory,
+    to_leaf: &str,
+) -> Result<(), Failure> {
+    match renameat_with(
+        from_parent.fd(),
+        from_leaf,
+        to_parent.fd(),
+        to_leaf,
+        RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) => Ok(()),
+        Err(error) if error == Errno::EXIST => Err("rename destination already exists".into()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+struct ImportStaging<'a> {
+    parent: &'a Directory,
+    final_leaf: String,
+    staging_leaf: String,
+    staging_path: PathBuf,
+    published: bool,
+    committed: bool,
+}
+
+impl<'a> ImportStaging<'a> {
+    fn new(
+        parent: &'a Directory,
+        final_leaf: &str,
+        staging_leaf: String,
+        staging_path: PathBuf,
+    ) -> Self {
+        Self {
+            parent,
+            final_leaf: final_leaf.to_owned(),
+            staging_leaf,
+            staging_path,
+            published: false,
+            committed: false,
+        }
+    }
+
+    fn rollback(&mut self) -> Result<(), Failure> {
+        if self.committed {
+            return Ok(());
+        }
+        if self.published {
+            rename_noreplace(
+                self.parent,
+                self.final_leaf.as_str(),
+                self.parent,
+                self.staging_leaf.as_str(),
+            )?;
+            self.published = false;
+        }
+        match fs::remove_dir_all(&self.staging_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.committed = true;
+        Ok(())
+    }
+
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for ImportStaging<'_> {
+    fn drop(&mut self) {
+        let _ = self.rollback();
+    }
+}
+
+// Catalog paths are deliberately shallow and descriptor-relative. A lexical
+// prefix check alone accepts ".." components and follows symlinked parents.
+fn catalog_target(
+    fixture: &Fixture<'_>,
+    destination: &str,
+    create_parents: bool,
+) -> Result<CatalogTarget, Failure> {
+    let catalog_path = fixture.path().join("catalog");
+    let requested = Path::new(destination);
+    let target = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        catalog_path.join(requested)
+    };
+    let target = PathBuf::from(checked_path(
+        target
+            .to_str()
+            .ok_or("destination is not UTF-8")?
+            .to_owned(),
+    )?);
+    let relative = target
+        .strip_prefix(&catalog_path)
+        .map_err(|_| "destination must be inside the project catalog")?;
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        let Component::Normal(segment) = component else {
+            return Err("destination must be a canonical path in the project catalog".into());
+        };
+        let segment = segment.to_str().ok_or("destination is not UTF-8")?;
+        if segment.starts_with('.') {
+            return Err("destination must not contain hidden path segments".into());
+        }
+        parts.push(segment.to_owned());
+    }
+    if !(1..=2).contains(&parts.len()) {
+        return Err("destination must contain one or two catalog path segments".into());
+    }
+    let leaf = parts.pop().ok_or("destination must name a project")?;
+    let mut parent = fixture.root().closed_subdir(Path::new("catalog"))?;
+    for segment in parts {
+        let next = match parent.closed_subdir(Path::new(&segment)) {
+            Ok(next) => next,
+            Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => {
+                if !create_parents {
+                    return Err(error);
+                }
+                match mkdirat(parent.fd(), segment.as_str(), Mode::from_raw_mode(0o700)) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(error) => return Err(error.into()),
+                }
+                parent.closed_subdir(Path::new(&segment))?
+            }
+            Err(error) => return Err(error),
+        };
+        parent = next;
+    }
+    Ok(CatalogTarget {
+        path: target,
+        parent,
+        leaf,
+    })
+}
+
+fn optional_closed_subdir(parent: &Directory, name: &str) -> Result<Option<Directory>, Failure> {
+    match parent.closed_subdir(Path::new(name)) {
+        Ok(directory) => Ok(Some(directory)),
+        Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => Ok(None),
+        Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOTDIR) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn git_checked_worktree(
+    path: &Path,
+    gitdir: &Directory,
+    worktree: &Directory,
+    arguments: &[&str],
+) -> Result<String, Failure> {
+    let mut command = fixture_git_command(path, gitdir, Some(worktree))?;
+    command.args(arguments);
+    let descriptors = [gitdir.fd(), worktree.fd()];
+    let result = bounded(&mut command, &descriptors, GIT_TIMEOUT, GIT_OUTPUT)
+        .map_err(|_| "bounded fixture Git operation failed")?;
+    if result.returncode != 0 {
+        let detail = if result.stderr.is_empty() {
+            &result.stdout
+        } else {
+            &result.stderr
+        };
+        return Err(format!(
+            "Git {} failed: {}",
+            arguments.first().copied().unwrap_or("op"),
+            detail.trim()
+        )
+        .into());
+    }
+    Ok(result.stdout)
+}
+
+#[derive(Deserialize)]
+pub(super) struct ImportRequest {
+    name: String,
+    source: String,
+    destination: Option<String>,
+    branch: Option<String>,
+    confirmed: bool,
+}
+
+pub(super) fn project_import(
+    fixture: &Fixture<'_>,
+    request: &ImportRequest,
+) -> Result<Payload, Failure> {
+    if !request.confirmed {
+        return Err("project import requires explicit confirmation".into());
+    }
+    fixture.require_writable()?;
+    let (display, name_key) = name(&request.name).map_err(|error| error.0)?;
+    let requested_destination = request.destination.as_deref().unwrap_or(&display);
+    let target = catalog_target(fixture, requested_destination, true)?;
+    let parent_path = target
+        .path
+        .parent()
+        .ok_or("import destination has no parent")?;
+    let _catalog_lock = catalog_import_lock(&target.parent)?;
+    cleanup_stale_imports(&target.parent, parent_path)?;
+    let mut staging_guard = None;
+    let (result, imported_gitdir) = if target.parent.lexists(&target.leaf)? {
+        let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+        let gitdir = optional_closed_subdir(&target_dir, ".git")?
+            .ok_or("import destination exists and is not a Git repository")?;
+        let root_commit = git_checked_worktree(
+            &target.path,
+            &gitdir,
+            &target_dir,
+            &["rev-list", "--max-parents=0", "HEAD"],
+        )?
+        .split_whitespace()
+        .next()
+        .map(str::to_owned);
+        let source_path = Path::new(&request.source);
+        let matches = if source_path.is_dir() {
+            let src_git = Directory::from_fd(rustix::fs::open(
+                source_path.join(".git"),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )?);
+            git_checked(
+                source_path,
+                &src_git,
+                &["rev-list", "--max-parents=0", "HEAD"],
+            )?
+            .split_whitespace()
+            .next()
+                == root_commit.as_deref()
+        } else {
+            let origin = git_run(&target.path, &gitdir, &["remote", "get-url", "origin"])?;
+            origin.returncode == 0
+                && !origin.stdout.trim().is_empty()
+                && origin.stdout.trim().trim_end_matches('/')
+                    == request.source.trim_end_matches('/')
+        };
+        if root_commit.is_none() || !matches {
+            return Err("import destination already holds a different repository".into());
+        }
+        (serde_json::json!({"status": "existing"}), gitdir)
+    } else {
+        let staging_leaf = format!(".mcp-import-{}", Uuid::new_v4().simple());
+        let staging_path = parent_path.join(&staging_leaf);
+        let mut guard = ImportStaging::new(
+            &target.parent,
+            &target.leaf,
+            staging_leaf.clone(),
+            staging_path.clone(),
+        );
+        let mut arguments: Vec<&str> = vec!["clone", "--no-single-branch"];
+        if let Some(branch) = &request.branch {
+            branch_name(branch, "branch")?;
+            arguments.extend(["--branch", branch]);
+        }
+        arguments.extend(["--", &request.source, staging_leaf.as_str()]);
+        let parent_fd = target.parent.fd().as_raw_fd().to_string();
+        let mut command = Command::new("/usr/bin/bwrap");
+        let (loader, libs) = git_libraries()?;
+        let loader_path = loader.display().to_string();
+        command.env_clear().current_dir("/").args([
+            "--unshare-all",
+            "--unshare-net",
+            "--die-with-parent",
+            "--new-session",
+            "--cap-drop",
+            "ALL",
+            "--clearenv",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--size",
+            "16777216",
+            "--tmpfs",
+            "/tmp",
+            "--ro-bind",
+            &request.source,
+            &request.source,
+            "--bind-fd",
+            parent_fd.as_str(),
+            "/destination",
+            "--ro-bind",
+            "/usr/bin/git",
+            "/usr/bin/git",
+            "--ro-bind",
+            loader_path.as_str(),
+            "/lib64/ld-linux-x86-64.so.2",
+            "--chdir",
+            "/destination",
+        ]);
+        for source in &libs {
+            let lib_name = source
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("invalid Git library name")?;
+            command
+                .arg("--ro-bind")
+                .arg(source)
+                .arg(format!("/libs/{lib_name}"));
+        }
+        for (key, value) in [
+            ("PATH", "/usr/bin"),
+            ("HOME", "/tmp"),
+            ("TMPDIR", "/tmp"),
+            ("LC_ALL", "C.UTF-8"),
+            ("LD_LIBRARY_PATH", "/libs"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("GIT_ALLOW_PROTOCOL", "file"),
+        ] {
+            command.args(["--setenv", key, value]);
+        }
+        command.arg("--").args(arguments);
+        let destination_fds = [target.parent.fd()];
+        let output = bounded(&mut command, &destination_fds, GIT_TIMEOUT, GIT_OUTPUT)
+            .map_err(|_| Failure::from("bounded Git clone failed"))?;
+        if output.returncode != 0 {
+            return Err(format!("Git clone failed: {}", output.stderr.trim()).into());
+        }
+        let staging_dir = target.parent.closed_subdir(Path::new(&staging_leaf))?;
+        let staging_gitdir = staging_dir.closed_subdir(Path::new(".git"))?;
+        let root_commit = sha(git_checked_worktree(
+            &staging_path,
+            &staging_gitdir,
+            &staging_dir,
+            &["rev-list", "--max-parents=0", "HEAD"],
+        )?
+        .split_whitespace()
+        .next()
+        .ok_or("imported repository lost its history")?)?;
+        rename_noreplace(
+            &target.parent,
+            staging_leaf.as_str(),
+            &target.parent,
+            target.leaf.as_str(),
+        )?;
+        guard.published = true;
+        let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+        let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
+        if !gitdir.same_directory(&staging_gitdir)? {
+            return Err("published import changed identity".into());
+        }
+        staging_guard = Some(guard);
+        (
+            serde_json::json!({
+                "status": "imported",
+                "root_commit": root_commit,
+                "source": request.source
+            }),
+            gitdir,
+        )
+    };
+    let verified_parent = catalog_target(fixture, requested_destination, false)?;
+    if !verified_parent.parent.same_directory(&target.parent)? {
+        return Err("import destination changed during operation".into());
+    }
+    let verified_target = target.parent.closed_subdir(Path::new(&target.leaf))?;
+    let verified_gitdir = verified_target.closed_subdir(Path::new(".git"))?;
+    if !verified_gitdir.same_directory(&imported_gitdir)? {
+        return Err("import destination changed during operation".into());
+    }
+    let path = target
+        .path
+        .to_str()
+        .ok_or("import destination is not UTF-8")?;
+    let project = match attach_pinned(
+        fixture,
+        path,
+        &display,
+        &name_key,
+        &verified_target,
+        &verified_gitdir,
+    ) {
+        Ok(project) => project,
+        Err(error) => {
+            if let Some(guard) = staging_guard.as_mut()
+                && let Err(rollback_error) = guard.rollback()
+            {
+                return Err(format!(
+                    "project import registration failed ({error}); filesystem rollback failed ({rollback_error})"
+                )
+                .into());
+            }
+            return Err(error);
+        }
+    };
+    if let Some(guard) = staging_guard.as_mut() {
+        guard.commit();
+    }
+    let mut result = result.as_object().cloned().unwrap_or_default();
+    result.insert(
+        "workspace_id".into(),
+        serde_json::json!(project.workspace_id),
+    );
+    result.insert(
+        "path".into(),
+        serde_json::json!(target.path.display().to_string()),
+    );
+    Payload::object(result)
+}
+struct MoveRollback<'a> {
+    source_parent: &'a Directory,
+    source_leaf: String,
+    target_parent: &'a Directory,
+    target_leaf: String,
+    moved: bool,
+    committed: bool,
+}
+
+impl<'a> MoveRollback<'a> {
+    fn new(
+        source_parent: &'a Directory,
+        source_leaf: &str,
+        target_parent: &'a Directory,
+        target_leaf: &str,
+    ) -> Self {
+        Self {
+            source_parent,
+            source_leaf: source_leaf.to_owned(),
+            target_parent,
+            target_leaf: target_leaf.to_owned(),
+            moved: false,
+            committed: false,
+        }
+    }
+
+    fn rollback(&mut self) -> Result<(), Failure> {
+        if self.committed {
+            return Ok(());
+        }
+        if self.moved {
+            rename_noreplace(
+                self.target_parent,
+                self.target_leaf.as_str(),
+                self.source_parent,
+                self.source_leaf.as_str(),
+            )?;
+            self.moved = false;
+        }
+        self.committed = true;
+        Ok(())
+    }
+
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for MoveRollback<'_> {
+    fn drop(&mut self) {
+        let _ = self.rollback();
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct MoveRequest {
+    workspace_id: String,
+    destination: String,
+    confirmed: bool,
+}
+
+pub(super) fn project_move(
+    fixture: &Fixture<'_>,
+    request: &MoveRequest,
+) -> Result<Payload, Failure> {
+    if !request.confirmed {
+        return Err("project move requires explicit confirmation".into());
+    }
+    fixture.require_writable()?;
+    let repo = resolve_repo(fixture, &request.workspace_id)?;
+    let target = catalog_target(fixture, &request.destination, true)?;
+    if target.parent.lexists(&target.leaf)? || target.path.starts_with(&repo.root) {
+        return Err("move destination exists or is within the source".into());
+    }
+    let catalog_path = fixture.path().join("catalog");
+    if target.path.parent() != Some(catalog_path.as_path()) && target.parent.lexists(".git")? {
+        return Err("destination cannot be nested inside a Git project".into());
+    }
+
+    let source_parent_path = repo
+        .root
+        .parent()
+        .ok_or("registered repository has no parent")?;
+    let source_relative = source_parent_path
+        .strip_prefix(fixture.path())
+        .map_err(|_| "registered repository is outside the private fixture")?;
+    let source_parent = fixture.root().closed_subdir(source_relative)?;
+    let source_leaf = repo
+        .root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("registered repository name is not UTF-8")?;
+    let source_dir = source_parent.closed_subdir(Path::new(source_leaf))?;
+    let source_gitdir = source_dir.closed_subdir(Path::new(".git"))?;
+    if !source_gitdir.same_directory(&repo.gitdir)? {
+        return Err("registered repository changed during move".into());
+    }
+    let head = sha(&git_checked_worktree(
+        &repo.root,
+        &source_gitdir,
+        &source_dir,
+        &["rev-parse", "HEAD"],
+    )?)?;
+
+    let mut guard = MoveRollback::new(&source_parent, source_leaf, &target.parent, &target.leaf);
+    let moved_root_commit = fixture.write(|tx| {
+        // Never split a parent workspace from a nested registered workspace,
+        // or move a repository into/through another registered workspace.
+        let mut statement = tx.prepare_cached("SELECT root_path FROM workspaces WHERE id <> ?1")?;
+        let mut rows = statement.query([repo.id.as_str()])?;
+        while let Some(row) = rows.next()? {
+            let other_root: String = row.get(0)?;
+            let other = Path::new(&other_root);
+            if other.starts_with(&repo.root) || repo.root.starts_with(other) {
+                return Err(
+                    "cannot move a workspace that overlaps another registered workspace".into(),
+                );
+            }
+            if other.starts_with(&target.path) || target.path.starts_with(other) {
+                return Err("move destination overlaps another registered workspace".into());
+            }
+        }
+
+        // Linked worktrees share the common Git directory and must be detached
+        // or removed before the main worktree can be relocated.
+        if repo.gitdir.lexists("worktrees")? {
+            let worktrees = repo.gitdir.closed_subdir(Path::new("worktrees"))?;
+            let mut entries = worktrees.entries()?;
+            if entries.next().transpose()?.is_some() {
+                return Err("repository has linked worktrees and cannot be moved".into());
+            }
+        }
+
+        rename_noreplace(
+            &source_parent,
+            source_leaf,
+            &target.parent,
+            target.leaf.as_str(),
+        )?;
+        guard.moved = true;
+
+        let moved_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+        let moved_gitdir = moved_dir.closed_subdir(Path::new(".git"))?;
+        if !moved_gitdir.same_directory(&repo.gitdir)? {
+            return Err("moved repository changed identity".into());
+        }
+        let moved_head = sha(&git_checked_worktree(
+            &target.path,
+            &moved_gitdir,
+            &moved_dir,
+            &["rev-parse", "HEAD"],
+        )?)?;
+        if moved_head != head {
+            return Err("moved repository changed identity".into());
+        }
+        let root_commit = sha(git_checked_worktree(
+            &target.path,
+            &moved_gitdir,
+            &moved_dir,
+            &["rev-list", "--max-parents=0", "HEAD"],
+        )?
+        .split_whitespace()
+        .next()
+        .ok_or("moved repository lost its history")?)?;
+
+        let verified_parent = catalog_target(fixture, &request.destination, false)?;
+        if !verified_parent.parent.same_directory(&target.parent)? {
+            return Err("move destination changed during operation".into());
+        }
+        let verified_dir = verified_parent
+            .parent
+            .closed_subdir(Path::new(&verified_parent.leaf))?;
+        if !verified_dir.same_directory(&moved_dir)? {
+            return Err("move destination changed during operation".into());
+        }
+        let verified_gitdir = verified_dir.closed_subdir(Path::new(".git"))?;
+        if !verified_gitdir.same_directory(&repo.gitdir)? {
+            return Err("move destination changed during operation".into());
+        }
+
+        let updated = tx.execute(
+            "UPDATE workspaces SET root_path = ?1 WHERE id = ?2 AND root_path = ?3",
+            params![
+                target.path.display().to_string(),
+                repo.id,
+                repo.root.display().to_string()
+            ],
+        )?;
+        if updated != 1 {
+            return Err("workspace registration changed".into());
+        }
+        tx.execute(
+            "INSERT INTO workspace_bindings (workspace_id, git_anchor) VALUES (?1, ?2)
+             ON CONFLICT(workspace_id) DO UPDATE SET git_anchor = excluded.git_anchor",
+            params![repo.id, head],
+        )?;
+        Ok(root_commit)
+    });
+    let root_commit = match moved_root_commit {
+        Ok(root_commit) => {
+            guard.commit();
+            root_commit
+        }
+        Err(error) => {
+            if let Err(rollback_error) = guard.rollback() {
+                return Err(format!(
+                    "project move failed ({error}); no-replace rollback failed ({rollback_error}); manual reconciliation required"
+                )
+                .into());
+            }
+            return Err(error);
+        }
+    };
+    Payload::object(serde_json::json!({
+        "status": "moved",
+        "workspace_id": repo.id,
+        "path": target.path.display().to_string(),
+        "root_commit": root_commit,
+    }))
+}
+// ---------------------------------------------------------------------------
+// Workspace repair and store migration tools
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub(super) struct RepairPreviewRequest {
+    workspace_id: String,
+    destination: String,
+}
+
+fn repair_plan(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    destination: &str,
+) -> Result<(serde_json::Value, PathBuf), Failure> {
+    let db = fixture.database()?;
+    let row = db
+        .query_row(
+            "SELECT id, name, root_path, (SELECT remote FROM projects WHERE workspace_id = w.id),
+                    (SELECT git_anchor FROM workspace_bindings WHERE workspace_id = w.id)
+             FROM workspaces AS w WHERE id = ?1",
+            [workspace_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or("a registered workspace ID is required")?;
+    let (id, name, previous, remote, anchor) = row;
+    let previous = PathBuf::from(checked_path(previous.clone())?);
+    if previous.exists() || previous.symlink_metadata().is_ok() {
+        return Err(
+            "registered path still exists; use project move or retain the original separately"
+                .into(),
+        );
+    }
+    let target = catalog_target(fixture, destination, false)?;
+    let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+    let verified_parent = catalog_target(fixture, destination, false)?;
+    if !verified_parent.parent.same_directory(&target.parent)? {
+        return Err("repair target changed during operation".into());
+    }
+    let verified_dir = verified_parent
+        .parent
+        .closed_subdir(Path::new(&verified_parent.leaf))?;
+    if !verified_dir.same_directory(&target_dir)? {
+        return Err("repair target changed during operation".into());
+    }
+    let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
+    let head = sha(&git_checked_worktree(
+        &target.path,
+        &gitdir,
+        &target_dir,
+        &["rev-parse", "HEAD"],
+    )?)
+    .map_err(|_| "repair target has no HEAD")?;
+    let mut evidence = "unverified";
+    if remote.as_deref().is_some_and(|r| !r.is_empty()) {
+        evidence = "remote";
+    }
+    let anchor = anchor.filter(|a| !a.is_empty() && git_oid(a));
+    if anchor.is_some() {
+        evidence = if evidence == "remote" {
+            "commit+remote"
+        } else {
+            "commit"
+        };
+    }
+    let plan = serde_json::json!({
+        "workspace_id": id,
+        "name": name,
+        "previous_path": previous.display().to_string(),
+        "path": target.path.display().to_string(),
+        "head": head,
+        "recorded_commit": anchor,
+        "repository": remote,
+        "evidence": evidence,
+        "specs": "missing",
+        "beads": "missing",
+    });
+    let info = rustix::fs::fstat(target_dir.fd())?;
+    let signature = canonical_json(&serde_json::json!([plan, info.st_dev, info.st_ino, remote]));
+    let mut plan = plan.as_object().cloned().unwrap();
+    plan.insert(
+        "preview_sha256".into(),
+        serde_json::json!(sha256_hex(signature.as_bytes())),
+    );
+    Ok((serde_json::Value::Object(plan), target.path))
+}
+
+pub(super) fn workspace_repair_preview(
+    fixture: &Fixture<'_>,
+    request: &RepairPreviewRequest,
+) -> Result<Payload, Failure> {
+    let (plan, _) = repair_plan(fixture, &request.workspace_id, &request.destination)?;
+    Payload::object(plan)
+}
+
+#[derive(Deserialize)]
+pub(super) struct RepairRequest {
+    workspace_id: String,
+    destination: String,
+    preview_sha256: String,
+    confirmed: bool,
+    allow_unverified: bool,
+}
+
+pub(super) fn workspace_repair(
+    fixture: &Fixture<'_>,
+    request: &RepairRequest,
+) -> Result<Payload, Failure> {
+    if !request.confirmed {
+        return Err("workspace repair requires explicit confirmation".into());
+    }
+    let (plan, target) = repair_plan(fixture, &request.workspace_id, &request.destination)?;
+    let digest = plan
+        .get("preview_sha256")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if digest != request.preview_sha256 {
+        return Err("stale repair preview; preview the current binding again".into());
+    }
+    let evidence = plan.get("evidence").and_then(|v| v.as_str()).unwrap_or("");
+    if evidence == "unverified" && !request.allow_unverified {
+        return Err("unverified local repository requires separate operator consent".into());
+    }
+    let head = plan.get("head").and_then(|v| v.as_str()).unwrap_or("");
+    fixture.write(|tx| {
+        let updated = tx.execute(
+            "UPDATE workspaces SET root_path = ?1 WHERE id = ?2",
+            params![target.display().to_string(), request.workspace_id],
+        )?;
+        if updated != 1 {
+            return Err("workspace registration changed".into());
+        }
+        tx.execute(
+            "INSERT INTO workspace_bindings (workspace_id, git_anchor) VALUES (?1, ?2)
+             ON CONFLICT(workspace_id) DO UPDATE SET git_anchor = excluded.git_anchor",
+            params![request.workspace_id, head],
+        )?;
+        Ok(())
+    })?;
+    let mut result = plan.as_object().cloned().unwrap();
+    result.insert("status".into(), serde_json::json!("repaired"));
+    Payload::object(serde_json::Value::Object(result))
+}
+
+#[derive(Deserialize)]
+pub(super) struct StoreMigrateRequest {
+    workspace_id: String,
+    preview_sha256: String,
+    confirmed: bool,
+}
+
+fn migrate_plan(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<(serde_json::Value, PathBuf), Failure> {
+    // The apply path must consume the exact same bounded, no-follow preview
+    // and digest that the caller reviewed.
+    let plan = crate::store_migration::preview(fixture, workspace_id)?.structured;
+    let root = PathBuf::from(
+        plan.get("path")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("migration preview has no workspace path")?,
+    );
+    Ok((plan, root))
+}
+
+// A failed no-replace rename may mean a competing publisher owns the target,
+// or that rename succeeded but the following fsync failed. Neither outcome
+// authorizes deleting a directory by name. Preserve the evidence and restore
+// the original when possible; durable cross-kind recovery is a separate gate.
+fn publish_migration_stage(
+    fixture: &Fixture<'_>,
+    source: &Path,
+    quarantine: &Path,
+    staged: &Path,
+    target: &Path,
+) -> Result<(), Failure> {
+    if let Err(error) = crate::store_migration::rename_path(fixture, staged, target) {
+        return match crate::store_migration::rename_path(fixture, quarantine, source) {
+            Ok(()) => Err(format!(
+                "migration publication failed ({error}); original restored; staging and target preserved for reconciliation"
+            ).into()),
+            Err(rollback) => Err(format!(
+                "migration publication failed ({error}); original restore failed ({rollback}); all remaining trees preserved for reconciliation"
+            ).into()),
+        };
+    }
+    Ok(())
+}
+
+pub(super) fn workspace_store_migrate(
+    fixture: &Fixture<'_>,
+    request: &StoreMigrateRequest,
+) -> Result<Payload, Failure> {
+    if !request.confirmed {
+        return Err("workspace migration requires explicit confirmation".into());
+    }
+    if request.preview_sha256.len() != 64
+        || !request
+            .preview_sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("a preview digest from workspace_store_migration_preview is required".into());
+    }
+    fixture.require_writable()?;
+    let (plan, root) = migrate_plan(fixture, &request.workspace_id)?;
+    let digest = plan
+        .get("preview_sha256")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if digest != request.preview_sha256 {
+        return Err("stale migration preview; preview the workspace again".into());
+    }
+    let receipt_dir = fixture
+        .path()
+        .join("state")
+        .join("migrated")
+        .join(&request.workspace_id);
+    if receipt_dir.join("receipt.json").exists() {
+        return Err("this workspace already has a recorded migration".into());
+    }
+    let state = fixture.path().join("state");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| format!("{}Z", d.as_micros()))
+        .unwrap_or_else(|_| "0Z".into());
+    let kinds = plan
+        .get("kinds")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut receipt_kinds = serde_json::Map::new();
+    for kind in &kinds {
+        let kind_name = kind.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        let source = PathBuf::from(kind.get("source").and_then(|v| v.as_str()).unwrap_or(""));
+        let target = PathBuf::from(kind.get("target").and_then(|v| v.as_str()).unwrap_or(""));
+        let snapshot = kind.get("digest").and_then(|v| v.as_str()).unwrap_or("");
+        let beads = kind_name == "beads";
+        let staged = if beads {
+            state.join("beads").join("staged")
+        } else {
+            state.join("specs").join("staged").join("openspec")
+        };
+        let quarantine = if kind_name == "beads" {
+            root.join(".migrated")
+        } else {
+            root.join(format!("openspec.migrated-{stamp}"))
+        };
+        if crate::store_migration::path_exists(fixture, &quarantine)? {
+            return Err("a quarantined directory with this name already exists".into());
+        }
+        crate::store_migration::copy_tree_path(fixture, &source, &staged, beads, snapshot)?;
+        let staged_digest = match crate::store_migration::tree_digest_path(fixture, &staged, beads)
+        {
+            Ok(digest) => digest,
+            Err(error) => {
+                let _ = crate::store_migration::remove_tree_path(fixture, &staged);
+                return Err(error);
+            }
+        };
+        if staged_digest != snapshot {
+            let _ = crate::store_migration::remove_tree_path(fixture, &staged);
+            return Err(format!("{kind_name} changed while staging").into());
+        }
+        if let Err(error) = crate::store_migration::rename_path(fixture, &source, &quarantine) {
+            let _ = crate::store_migration::remove_tree_path(fixture, &staged);
+            return Err(error);
+        }
+        publish_migration_stage(fixture, &source, &quarantine, &staged, &target)?;
+        let target_digest = match crate::store_migration::tree_digest_path(fixture, &target, beads)
+        {
+            Ok(digest) => digest,
+            Err(error) => {
+                let _ = crate::store_migration::remove_tree_path(fixture, &target);
+                let _ = crate::store_migration::rename_path(fixture, &quarantine, &source);
+                return Err(error);
+            }
+        };
+        if target_digest != snapshot {
+            let _ = crate::store_migration::remove_tree_path(fixture, &target);
+            let _ = crate::store_migration::rename_path(fixture, &quarantine, &source);
+            return Err(format!("{kind_name} changed after publication").into());
+        }
+        receipt_kinds.insert(
+            kind_name.to_owned(),
+            serde_json::json!({
+                "target": target.display().to_string(),
+                "quarantine": quarantine.display().to_string(),
+                "digest": target_digest,
+                "snapshot": snapshot,
+            }),
+        );
+    }
+    fs::create_dir_all(&receipt_dir)?;
+    let receipt = serde_json::json!({
+        "schema": 1,
+        "workspace_id": request.workspace_id,
+        "name": plan.get("name"),
+        "path": root.display().to_string(),
+        "created_at": stamp,
+        "preview_sha256": request.preview_sha256,
+        "kinds": receipt_kinds,
+        "binding": {"exists": false, "private_specs": 0, "git_anchor": null},
+        "marker_added": false,
+    });
+    fs::write(receipt_dir.join("receipt.json"), receipt.to_string())?;
+    if receipt_kinds.contains_key("specs") {
+        fixture.write(|tx| {
+            tx.execute(
+                "INSERT INTO workspace_bindings (workspace_id, private_specs) VALUES (?1, 1)
+                 ON CONFLICT(workspace_id) DO UPDATE SET private_specs = 1",
+                [&request.workspace_id],
+            )?;
+            Ok(())
+        })?;
+    }
+    let mut result = plan.as_object().cloned().unwrap();
+    result.insert("status".into(), serde_json::json!("migrated"));
+    result.insert(
+        "receipt".into(),
+        serde_json::json!(receipt_dir.join("receipt.json").display().to_string()),
+    );
+    Payload::object(serde_json::Value::Object(result))
+}
+
+pub(super) fn workspace_migration_rollback(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    confirmed: bool,
+) -> Result<Payload, Failure> {
+    if !confirmed {
+        return Err("migration rollback requires explicit confirmation".into());
+    }
+    check_workspace_id(workspace_id)?;
+    fixture.require_writable()?;
+    let receipt_path = fixture
+        .path()
+        .join("state")
+        .join("migrated")
+        .join(workspace_id)
+        .join("receipt.json");
+    let text = match fs::read_to_string(&receipt_path) {
+        Ok(text) => text,
+        Err(_) => return Err(ReceiptAbsent.into()),
+    };
+    let recorded: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| "unsupported migration receipt schema")?;
+    if recorded.get("schema").and_then(|v| v.as_i64()) != Some(1) {
+        return Err("unsupported migration receipt schema".into());
+    }
+    let db = fixture.database()?;
+    let root = db
+        .query_row(
+            "SELECT root_path FROM workspaces WHERE id = ?1",
+            [workspace_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .map(PathBuf::from)
+        .ok_or("a registered workspace ID is required")?;
+    if recorded.get("path").and_then(|v| v.as_str()) != Some(root.display().to_string().as_str()) {
+        return Err("the workspace path changed since the migration".into());
+    }
+    let kinds = recorded
+        .get("kinds")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .ok_or("the migration receipt lists no relocated trees")?;
+    if kinds.is_empty()
+        || !kinds
+            .keys()
+            .all(|k| matches!(k.as_str(), "beads" | "specs"))
+    {
+        return Err("the migration receipt lists an unknown tree".into());
+    }
+    let state = fixture.path().join("state");
+    let retired = state.join(format!("rollback-{}", Uuid::new_v4().simple()));
+    fs::create_dir(&retired)?;
+    let mut restored = serde_json::Map::new();
+    for (kind, entry) in &kinds {
+        let target = PathBuf::from(
+            entry
+                .get("target")
+                .and_then(|v| v.as_str())
+                .ok_or("malformed receipt")?,
+        );
+        let quarantine = PathBuf::from(
+            entry
+                .get("quarantine")
+                .and_then(|v| v.as_str())
+                .ok_or("malformed receipt")?,
+        );
+        let source = root.join(if kind == "beads" {
+            ".beads"
+        } else {
+            "openspec"
+        });
+        if target != state.join(kind).join(workspace_id) {
+            return Err("the private store path changed since the migration".into());
+        }
+        if !quarantine.starts_with(&root) {
+            return Err("quarantine is outside the workspace".into());
+        }
+        if crate::store_migration::path_exists(fixture, &source)? {
+            return Err("the original directory already exists; inspect both paths".into());
+        }
+        if crate::store_migration::tree_digest_path(fixture, &target, kind == "beads")?
+            != entry.get("digest").and_then(|v| v.as_str()).unwrap_or("")
+        {
+            return Err(format!(
+                "{kind} changed after migration; export the private store before rolling back"
+            )
+            .into());
+        }
+        if crate::store_migration::tree_digest_path(fixture, &quarantine, kind == "beads")?
+            != entry.get("snapshot").and_then(|v| v.as_str()).unwrap_or("")
+        {
+            return Err(
+                format!("{kind} quarantine changed after migration; inspect both paths").into(),
+            );
+        }
+        let retired_target = retired.join(kind);
+        crate::store_migration::rename_path(fixture, &target, &retired_target)?;
+        if let Err(error) = crate::store_migration::rename_path(fixture, &quarantine, &source) {
+            let _ = crate::store_migration::rename_path(fixture, &retired_target, &target);
+            return Err(error);
+        }
+        restored.insert(
+            kind.clone(),
+            serde_json::json!(source.display().to_string()),
+        );
+    }
+    fs::remove_file(&receipt_path)?;
+    let _ = fs::remove_dir(receipt_path.parent().unwrap());
+    let _ = crate::store_migration::remove_tree_path(fixture, &retired);
+    Payload::object(serde_json::json!({
+        "status": "rolled back",
+        "workspace_id": workspace_id,
+        "restored": restored,
+    }))
+}
+
+#[derive(Deserialize)]
+pub(super) struct UnregisterRequest {
+    workspace_id: String,
+    confirm_name: String,
+}
+
+pub(super) fn workspace_unregister(
+    fixture: &Fixture<'_>,
+    request: &UnregisterRequest,
+) -> Result<Payload, Failure> {
+    check_workspace_id(&request.workspace_id)?;
+    if request.confirm_name.is_empty() {
+        return Err("exact workspace name confirmation is required".into());
+    }
+    fixture.write(|tx| {
+        let row = tx
+            .query_row(
+                "SELECT id, name, root_path, created_at FROM workspaces WHERE id = ?1",
+                [&request.workspace_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((id, name, path, created_at)) = row else {
+            return Err("workspace is not registered".into());
+        };
+        if request.confirm_name != name {
+            return Err("workspace confirmation name does not match exactly".into());
+        }
+        let project_references: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM projects WHERE workspace_id = ?1",
+            [&id],
+            |row| row.get(0),
+        )?;
+        let (queued, running, awaiting) = tx.query_row(
+            "SELECT COUNT(*) FILTER (WHERE status = 'queued'),
+                    COUNT(*) FILTER (WHERE status = 'running'),
+                    COUNT(*) FILTER (WHERE status = 'awaiting_candidate')
+             FROM workflow_runs
+             WHERE status IN ('queued', 'running', 'awaiting_candidate')
+               AND json_valid(payload) AND json_extract(payload, '$.workspace_id') = ?1",
+            [&id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        if project_references != 0 || queued != 0 || running != 0 || awaiting != 0 {
+            return Err("workspace cannot be unregistered: dependencies remain".into());
+        }
+        let deleted = tx.execute("DELETE FROM workspaces WHERE id = ?1", [&id])?;
+        if deleted != 1 {
+            return Err("workspace registration changed during unregister".into());
+        }
+        Payload::object(serde_json::json!({
+            "id": id,
+            "label": format!("{name} [{:.8}]", id),
+            "name": name,
+            "path": checked_path(path.clone())?,
+            "created_at": created_at,
+        }))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worktree_scan_bounds_entries_and_does_not_follow_symlinks() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let catalog = root.join("catalog");
+            let outside = root.join("outside");
+            fs::create_dir_all(outside.join(".git"))?;
+            fs::write(catalog.join("a"), b"a")?;
+            fs::write(catalog.join("b"), b"b")?;
+            std::os::unix::fs::symlink(&outside, catalog.join("link"))?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let tree = fixture.root().closed_subdir(Path::new("catalog"))?;
+            let mut small_budget = 1;
+            assert!(scan_worktree(&tree, &mut small_budget, 0).is_err());
+            assert!(!nested_repository(&tree));
+            fs::create_dir_all(catalog.join("child/.git"))?;
+            assert!(nested_repository(&tree));
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn conflict_resolution_uses_literal_paths_and_returns_the_new_tree() {
+        let old = "0123456789012345678901234567890123456789";
+        let new = "abcdef0123456789abcdef0123456789abcdef01";
+        let paths = vec![
+            "-leading".to_owned(),
+            "line\nname".to_owned(),
+            "a[1]".to_owned(),
+        ];
+        let mut calls = Vec::new();
+        let tree = resolve_conflict_paths(old, &paths, "HEAD", |args| {
+            calls.push(args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+            Ok(if args == ["write-tree"] {
+                format!("{new}\n")
+            } else {
+                String::new()
+            })
+        })
+        .unwrap();
+        assert_eq!(tree, new);
+        assert_eq!(calls[0], ["read-tree", old]);
+        assert_eq!(
+            calls[1],
+            [
+                "--literal-pathspecs",
+                "restore",
+                "--staged",
+                "--source=HEAD",
+                "--",
+                "-leading",
+                "line\nname",
+                "a[1]"
+            ]
+        );
+        assert_eq!(calls[2], ["write-tree"]);
+
+        let mut count = 0;
+        assert!(
+            resolve_conflict_paths(old, &paths, "HEAD", |_| {
+                count += 1;
+                if count == 2 {
+                    Err("restore failed".into())
+                } else {
+                    Ok(String::new())
+                }
+            })
+            .is_err()
+        );
+        assert_eq!(count, 2, "must never publish a tree after restore fails");
+    }
+
+    #[test]
+    #[ignore = "requires working bubblewrap user namespaces and the fixture Git runtime"]
+    fn scratch_fetch_matches_both_object_formats_and_cleans_failed_init() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open_disposable(&root, false)?;
+            for format in ["sha1", "sha256"] {
+                let source = Scratch::new(&fixture, format)?;
+                scratch_checked(
+                    &source.path,
+                    &source.gitdir,
+                    &[
+                        "-c",
+                        "user.name=Fixture",
+                        "-c",
+                        "user.email=fixture@example.invalid",
+                        "commit",
+                        "-q",
+                        "--allow-empty",
+                        "-m",
+                        "source",
+                    ],
+                )?;
+                let expected = sha(&scratch_checked(
+                    &source.path,
+                    &source.gitdir,
+                    &["rev-parse", "HEAD"],
+                )?)?;
+                let repo = Repo {
+                    id: String::new(),
+                    root: source.path.clone(),
+                    gitdir: Directory::from_fd(source.gitdir.fd().try_clone_to_owned()?),
+                };
+                assert_eq!(object_format(&repo, &repo)?, format);
+                let destination = Scratch::new(&fixture, format)?;
+                fetch_repo(&destination, &repo, "HEAD", "source")?;
+                let actual = sha(&scratch_checked(
+                    &destination.path,
+                    &destination.gitdir,
+                    &["rev-parse", "refs/remotes/source/HEAD"],
+                )?)?;
+                assert_eq!(actual, expected);
+                assert_eq!(expected.len(), if format == "sha1" { 40 } else { 64 });
+                assert_eq!(
+                    sha(&scratch_checked(
+                        &source.path,
+                        &source.gitdir,
+                        &["rev-parse", "HEAD"],
+                    )?)?,
+                    expected
+                );
+                assert!(fetch_repo(&destination, &repo, "missing-branch", "source").is_err());
+                let path = destination.path.clone();
+                drop(destination);
+                assert!(!path.exists());
+            }
+            let before = fs::read_dir(&root)?.count();
+            assert!(Scratch::new(&fixture, "invalid-format").is_err());
+            assert_eq!(fs::read_dir(&root)?.count(), before);
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    #[ignore = "requires working bubblewrap user namespaces and the fixture Git runtime"]
+    fn merge_transfers_new_objects_without_publishing_refs() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open_disposable(&root, false)?;
+            for format in ["sha1", "sha256"] {
+                let target = Scratch::new(&fixture, format)?;
+                let source = Scratch::new(&fixture, format)?;
+                let commit = |repo: &Scratch, message: &str| {
+                    scratch_checked(
+                        &repo.path,
+                        &repo.gitdir,
+                        &[
+                            "-c",
+                            "user.name=Fixture",
+                            "-c",
+                            "user.email=fixture@example.invalid",
+                            "commit",
+                            "-q",
+                            "--allow-empty",
+                            "-m",
+                            message,
+                        ],
+                    )
+                };
+                commit(&target, "target")?;
+                fs::write(source.path.join(".git/test-blob"), b"new source content")?;
+                let blob = sha(&scratch_checked(
+                    &source.path,
+                    &source.gitdir,
+                    &["hash-object", "-w", ".git/test-blob"],
+                )?)?;
+                scratch_checked(
+                    &source.path,
+                    &source.gitdir,
+                    &[
+                        "update-index",
+                        "--add",
+                        "--cacheinfo",
+                        &format!("100644,{blob},new.txt"),
+                    ],
+                )?;
+                commit(&source, "source")?;
+                let head = |repo: &Scratch| {
+                    sha(&scratch_checked(
+                        &repo.path,
+                        &repo.gitdir,
+                        &["rev-parse", "HEAD"],
+                    )?)
+                };
+                let target_head = head(&target)?;
+                let source_head = head(&source)?;
+                let as_repo = |repo: &Scratch| -> Result<Repo, Failure> {
+                    Ok(Repo {
+                        id: String::new(),
+                        root: repo.path.clone(),
+                        gitdir: Directory::from_fd(repo.gitdir.fd().try_clone_to_owned()?),
+                    })
+                };
+                let target_repo = as_repo(&target)?;
+                let source_repo = as_repo(&source)?;
+                let request = MergePreviewRequest {
+                    target_workspace_id: String::new(),
+                    source_workspace_id: String::new(),
+                    target_branch: "HEAD".into(),
+                    source_branch: "HEAD".into(),
+                    destination: None,
+                    strategy: "refuse".into(),
+                    branch: None,
+                };
+                let scratch = Scratch::new(&fixture, format)?;
+                let computed = compute_merge(
+                    &scratch,
+                    &target_repo,
+                    &source_repo,
+                    &request,
+                    (&target_head, &source_head),
+                    None,
+                )?;
+                assert!(computed.conflicts.is_empty());
+                assert_eq!(computed.changed_files, ["new.txt"]);
+                assert!(
+                    scratch_checked(
+                        &target.path,
+                        &target.gitdir,
+                        &["cat-file", "-e", &computed.tree]
+                    )
+                    .is_err()
+                );
+                let refs = scratch_checked(&target.path, &target.gitdir, &["show-ref"])?;
+                let commit = sha(&scratch_checked(
+                    &scratch.path,
+                    &scratch.gitdir,
+                    &[
+                        "-c",
+                        "user.name=MCP Lab",
+                        "-c",
+                        "user.email=mcp-lab@localhost",
+                        "commit-tree",
+                        &computed.tree,
+                        "-p",
+                        &target_head,
+                        "-m",
+                        "MCP Lab: merge",
+                    ],
+                )?)?;
+                fetch_objects(Path::new("/tmp"), &target.gitdir, &scratch.gitdir, &commit)?;
+                assert_eq!(
+                    scratch_checked(&target.path, &target.gitdir, &["show-ref"])?,
+                    refs
+                );
+                assert!(!target.path.join(".git/FETCH_HEAD").exists());
+                assert_eq!(
+                    scratch_checked(
+                        &target.path,
+                        &target.gitdir,
+                        &["show", &format!("{commit}:new.txt")]
+                    )?,
+                    "new source content"
+                );
+                assert_eq!(head(&target)?, target_head);
+                assert_eq!(head(&source)?, source_head);
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn merge_apply_requires_explicit_empty_conflict_evidence() {
+        for plan in [
+            serde_json::json!({}),
+            serde_json::json!({"conflicts": null}),
+            serde_json::json!({"conflicts": ""}),
+            serde_json::json!({"conflicts": ["a", "b"]}),
+        ] {
+            assert!(require_resolved_merge(&plan).is_err());
+        }
+        assert!(require_resolved_merge(&serde_json::json!({"conflicts": []})).is_ok());
+    }
+
+    #[test]
+    fn merge_tree_parses_clean_and_all_conflicting_paths() {
+        let oid = "0123456789012345678901234567890123456789";
+        assert_eq!(
+            parse_merge_tree(0, &format!("{oid}\0")).unwrap(),
+            (oid.to_owned(), Vec::new())
+        );
+        assert_eq!(
+            parse_merge_tree(1, &format!("{oid}\0a\0dir/b\0line\nname\0")).unwrap(),
+            (
+                oid.to_owned(),
+                vec!["a".to_owned(), "dir/b".to_owned(), "line\nname".to_owned()]
+            )
+        );
+        let oid256 = "0123456789abcdef".repeat(4);
+        assert_eq!(
+            parse_merge_tree(0, &format!("{oid256}\0")).unwrap().0,
+            oid256
+        );
+    }
+
+    #[test]
+    fn merge_tree_rejects_incomplete_or_inconsistent_evidence() {
+        let oid = "0123456789012345678901234567890123456789";
+        for (code, output) in [
+            (0, oid.to_owned()),
+            (0, format!("{oid}\0a\0")),
+            (1, format!("{oid}\0")),
+            (1, format!("{oid}\0a\0\0")),
+            (2, format!("{oid}\0")),
+            (0, "invalid\0".to_owned()),
+        ] {
+            assert!(
+                parse_merge_tree(code, &output).is_err(),
+                "{code}: {output:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn branch_names_reject_ref_metacharacters_and_empty_segments() {
+        assert!(branch_name("feature/x", "branch").is_ok());
+        assert!(branch_name("feat..x", "branch").is_err());
+        assert!(branch_name("feat~1", "branch").is_err());
+        assert!(branch_name("feat/", "branch").is_err());
+        assert!(branch_name("feat.", "branch").is_err());
+    }
+
+    #[test]
+    fn remote_urls_are_redacted_only_for_unsupported_syntax() {
+        assert_eq!(
+            redact_url("https://github.com/org/repo.git"),
+            "https://github.com/org/repo.git"
+        );
+        assert_eq!(
+            redact_url("git@github.com:org/repo.git"),
+            "github.com:org/repo.git"
+        );
+        assert_eq!(redact_url("file:///tmp/repo"), "file:///tmp/repo");
+        assert_eq!(
+            redact_url("https://user:pass@host/repo"),
+            "https://host/repo"
+        );
+        assert_eq!(redact_url("weird scheme://x"), REDACTED);
+    }
+
+    #[test]
+    fn canonical_json_sorts_object_keys() {
+        let value = serde_json::json!({"b": 1, "a": {"d": 2, "c": 3}});
+        assert_eq!(canonical_json(&value), "{\"a\":{\"c\":3,\"d\":2},\"b\":1}");
+    }
+
+    #[test]
+    fn git_metadata_size_ignores_links_and_refuses_incomplete_scan() -> Result<(), Failure> {
+        use std::os::unix::fs::symlink;
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let git = root.join("catalog");
+            fs::create_dir(git.join("objects"))?;
+            fs::write(git.join("objects/object"), b"abc")?;
+            fs::write(git.join("config"), b"de")?;
+            fs::write(root.join("outside"), b"not part of Git metadata")?;
+            symlink(root.join("outside"), git.join("link"))?;
+            symlink(&git, git.join("cycle"))?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let gitdir = fixture.root().closed_subdir(Path::new("catalog"))?;
+            assert_eq!(repository_bytes(&gitdir)?, 5);
+            assert!(scan_repository_bytes(&gitdir, &mut 1, 0).is_err());
+            assert!(scan_repository_bytes(&gitdir, &mut 1, MAX_NESTED_DEPTH + 1).is_err());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn migration_publication_collision_preserves_all_owned_trees() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&root, true)?;
+            let source = root.join("source");
+            let quarantine = root.join("quarantine");
+            let staged = root.join("staged");
+            let target = root.join("target");
+            for (dir, data) in [
+                (&quarantine, b"original".as_slice()),
+                (&staged, b"staged".as_slice()),
+                (&target, b"competing".as_slice()),
+            ] {
+                fs::create_dir(dir)?;
+                fs::write(dir.join("data"), data)?;
+            }
+            let error = publish_migration_stage(&fixture, &source, &quarantine, &staged, &target)
+                .unwrap_err();
+            assert!(error.to_string().contains("original restored"));
+            assert_eq!(fs::read(source.join("data"))?, b"original");
+            assert_eq!(fs::read(staged.join("data"))?, b"staged");
+            assert_eq!(fs::read(target.join("data"))?, b"competing");
+            assert!(!quarantine.exists());
+            // If another writer also occupies the original name, leave the
+            // quarantine intact and report that recovery needs reconciliation.
+            fs::create_dir(&quarantine)?;
+            fs::write(quarantine.join("data"), b"retained")?;
+            let error = publish_migration_stage(&fixture, &source, &quarantine, &staged, &target)
+                .unwrap_err();
+            assert!(error.to_string().contains("original restore failed"));
+            assert_eq!(fs::read(quarantine.join("data"))?, b"retained");
+            assert_eq!(fs::read(source.join("data"))?, b"original");
+            assert_eq!(fs::read(staged.join("data"))?, b"staged");
+            assert_eq!(fs::read(target.join("data"))?, b"competing");
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    fn private_catalog_fixture() -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("mcp-lab-catalog-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let catalog = root.join("catalog");
+        std::fs::create_dir(&catalog).unwrap();
+        std::fs::set_permissions(&catalog, std::fs::Permissions::from_mode(0o700)).unwrap();
+        root
+    }
+
+    #[test]
+    fn catalog_target_rejects_traversal_hidden_deep_and_symlink_paths() {
+        let root = private_catalog_fixture();
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("catalog/escape")).unwrap();
+        let fixture = Fixture::open_disposable(&root, false).unwrap();
+
+        for destination in [
+            "../../outside",
+            "Group/../outside",
+            "Group//Repo",
+            ".hidden",
+            "Group/.hidden",
+            "Group/Repo/extra",
+            "/tmp/outside",
+            "escape/Repo",
+        ] {
+            assert!(
+                catalog_target(&fixture, destination, true).is_err(),
+                "accepted unsafe destination: {destination}"
+            );
+        }
+        let valid = catalog_target(&fixture, "Group/Repo", true).unwrap();
+        assert_eq!(valid.path, root.join("catalog/Group/Repo"));
+        drop(valid);
+        drop(fixture);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn catalog_parent_fd_is_pinned_across_path_replacement() {
+        let root = private_catalog_fixture();
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let fixture = Fixture::open_disposable(&root, false).unwrap();
+        let target = catalog_target(&fixture, "Group/Repo", true).unwrap();
+        let group = root.join("catalog/Group");
+        let retired = root.join("catalog/Group-original");
+
+        std::fs::rename(&group, &retired).unwrap();
+        std::os::unix::fs::symlink(&outside, &group).unwrap();
+        mkdirat(target.parent.fd(), "Repo", Mode::from_raw_mode(0o700)).unwrap();
+
+        assert!(retired.join("Repo").is_dir());
+        assert!(!outside.join("Repo").exists());
+        drop(target);
+        drop(fixture);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn merge_plan_storage_is_descriptor_relative_and_refuses_symlinks() -> Result<(), Failure> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let outside = root.join("outside");
+            fs::create_dir(&outside)?;
+            let sentinel = outside.join("sentinel");
+            fs::write(&sentinel, b"unchanged")?;
+            let plan_id = "0123456789abcdef0123456789abcdef";
+
+            symlink(&outside, root.join("git-merges"))?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            assert!(save_plan(&fixture, plan_id, &serde_json::json!({"safe": true})).is_err());
+            assert!(load_plan(&fixture, plan_id).is_err());
+            assert!(!outside.join(format!("{plan_id}.json")).exists());
+            drop(fixture);
+
+            fs::remove_file(root.join("git-merges"))?;
+            let directory_path = root.join("git-merges");
+            fs::create_dir(&directory_path)?;
+            fs::set_permissions(&directory_path, fs::Permissions::from_mode(0o700))?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let linked_id = "abcdef0123456789abcdef0123456789";
+            symlink(&sentinel, directory_path.join(format!("{linked_id}.json")))?;
+            assert!(load_plan(&fixture, linked_id).is_err());
+
+            let expected = serde_json::json!({"status": "applied", "commit": "abc"});
+            save_plan(&fixture, linked_id, &expected)?;
+            assert_eq!(load_plan(&fixture, linked_id)?, expected);
+            assert_eq!(fs::read(&sentinel)?, b"unchanged");
+            drop(fixture);
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+}

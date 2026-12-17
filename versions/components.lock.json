@@ -1,0 +1,416 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-16",
+  "product": "MCP Lab",
+  "policy": "Exact upstream candidates only. No component is installed or qualified until artifact verification and native workflow tests pass.",
+  "components": [
+    {
+      "id": "beads",
+      "name": "Beads",
+      "version": "1.3.4",
+      "tag": "v1.3.4",
+      "release_date": "2026-11-04",
+      "repository": "https://github.com/gastownhall/beads",
+      "release_url": "https://github.com/gastownhall/beads/releases/tag/v1.3.4",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "native-cli",
+      "status": "candidate",
+      "checksum_manifest": "https://github.com/gastownhall/beads/releases/download/v1.3.4/checksums.txt",
+      "artifacts": {
+        "linux/amd64": {
+          "name": "beads_1.3.4_linux_amd64.tar.gz",
+          "size_bytes": 53448333,
+          "sha256": "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a",
+          "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz"
+        },
+        "linux/arm64": {
+          "name": "beads_1.3.4_linux_arm64.tar.gz",
+          "size_bytes": 49521796,
+          "sha256": "f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5",
+          "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_arm64.tar.gz"
+        }
+      },
+      "verification": {
+        "status": "qualified",
+        "evidence": [
+          "CI push and pull-request runs verified the official Linux amd64 release digest and exercised bd init --skip-agents, create, dependency blocking/unblocking, ready, claim and close in an isolated scratch repository",
+          "The smoke test verified that Beads did not overwrite the repository AGENTS.md",
+          "The same scratch workflow completed Dolt-native backup init, sync and restore, then read the restored issue successfully",
+          "Native qualification at commit 7ef2fd05e (PR #177, merged as 360562ad) passed on the x86-64 host with the checksum-verified pinned binary: dependency gating, four-actor native claim/heartbeat contention with exactly one winner, owner-only operations, live reclaim refusal, conditional handoff with stale CAS rejection, real lease expiry and reclaim, ownership sweeps up to 32 actors, and Dolt backup/sync/restore into a fresh workspace",
+          "The same qualification verified the local Dolt remote push/clone/bootstrap/pull roundtrip, closing the canonical Dolt remote workflow check",
+          "The repository Beads workspace is initialized in place via scripts/init-beads.sh (.beads config and backlog seeded in this checkout)",
+          "Linux arm64 v1.3.4 artifact matched the locked SHA-256 f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5 and size 49521796, then executed under qemu-aarch64 11.1.4 with the aarch64 glibc sysroot: bd reported version 1.3.4 (7ef2fd05e) and completed init --prefix, create and list in an isolated scratch directory"
+        ],
+        "required": []
+      },
+      "storage": {
+        "default": "embedded-dolt",
+        "writer_model": "single-writer",
+        "multi_writer_option": "dolt sql-server",
+        "mcp_server_policy": "CLI for shell-capable agents; beads-mcp only for MCP-only clients"
+      },
+      "version_catalog": {
+        "1.4.0": {
+          "linux/amd64": {
+            "name": "beads_1.4.0_linux_amd64.tar.gz",
+            "size_bytes": 56216877,
+            "sha256": "aa15ed0645ad56ccccfb152d636c88877a3b8715c5c0c4a517da72dab0b81c5d",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.4.0/beads_1.4.0_linux_amd64.tar.gz"
+          },
+          "linux/arm64": {
+            "name": "beads_1.4.0_linux_arm64.tar.gz",
+            "size_bytes": 52055818,
+            "sha256": "aeeb3adf3bec5d6d85a682d6e45db42f674d0f874e4dd17b8cc75047dd233ad0",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.4.0/beads_1.4.0_linux_arm64.tar.gz"
+          }
+        },
+        "1.3.4": {
+          "linux/amd64": {
+            "name": "beads_1.3.4_linux_amd64.tar.gz",
+            "size_bytes": 53448333,
+            "sha256": "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz"
+          },
+          "linux/arm64": {
+            "name": "beads_1.3.4_linux_arm64.tar.gz",
+            "size_bytes": 49521796,
+            "sha256": "f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_arm64.tar.gz"
+          }
+        },
+        "1.3.3": {
+          "linux/amd64": {
+            "name": "beads_1.3.3_linux_amd64.tar.gz",
+            "size_bytes": 53448640,
+            "sha256": "10a7aebfd50549c33c43d185e3870bbd82b4f900b2a5e3129369ee6e2b0fb2e5",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.3.3/beads_1.3.3_linux_amd64.tar.gz"
+          },
+          "linux/arm64": {
+            "name": "beads_1.3.3_linux_arm64.tar.gz",
+            "size_bytes": 49530637,
+            "sha256": "7cbaeff861ed5f8b336ae94e4c22342363df8ade113f95f95098940da9bd808c",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.3.3/beads_1.3.3_linux_arm64.tar.gz"
+          }
+        }
+      }
+    },
+    {
+      "id": "openspec",
+      "name": "OpenSpec",
+      "version": "2.3.0",
+      "tag": "v2.3.0",
+      "release_date": "2026-12-02",
+      "repository": "https://github.com/Fission-AI/OpenSpec",
+      "release_url": "https://github.com/Fission-AI/OpenSpec/releases/tag/v2.3.0",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "native-cli-and-agent-workflows",
+      "status": "candidate",
+      "distribution": "standalone-linux-binary",
+      "checksum_manifest": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/SHA256SUMS",
+      "artifacts": {
+        "linux/amd64": {
+          "name": "openspec-linux-x64.tar.gz",
+          "size_bytes": 42641057,
+          "sha256": "2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59",
+          "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz"
+        },
+        "linux/arm64": {
+          "name": "openspec-linux-arm64.tar.gz",
+          "size_bytes": 42432418,
+          "sha256": "350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551",
+          "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-arm64.tar.gz"
+        }
+      },
+      "runtime_policy": "Use the official standalone binary; do not install Node.js solely for OpenSpec.",
+      "verification": {
+        "status": "qualified",
+        "evidence": [
+          "CI verified the official Linux amd64 standalone artifact digest and version",
+          "openspec validate greenfield-platform --strict --json --no-interactive returned valid=true in push and pull-request CI",
+          "Linux arm64 v2.3.0 artifact matched the locked SHA-256 350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551 and size 42432418, then executed under qemu-aarch64 11.1.4: it reported version 2.3.0, listed the repository changes and exercised the proposal/validate/archive lifecycle on an isolated project copy (archived as 2026-12-11-demo-change)"
+        ],
+        "required": []
+      },
+      "version_catalog": {
+        "2.3.0": {
+          "linux/amd64": {
+            "name": "openspec-linux-x64.tar.gz",
+            "size_bytes": 42641057,
+            "sha256": "2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59",
+            "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz"
+          },
+          "linux/arm64": {
+            "name": "openspec-linux-arm64.tar.gz",
+            "size_bytes": 42432418,
+            "sha256": "350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551",
+            "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-arm64.tar.gz"
+          }
+        },
+        "2.2.0": {
+          "linux/amd64": {
+            "name": "openspec-linux-x64.tar.gz",
+            "size_bytes": 42645063,
+            "sha256": "f91f0bc22ecd51279178bf91aaf6149ceba5b95dae9cc46f80f91fb14633e594",
+            "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.2.0/openspec-linux-x64.tar.gz"
+          },
+          "linux/arm64": {
+            "name": "openspec-linux-arm64.tar.gz",
+            "size_bytes": 42436695,
+            "sha256": "a3d3f4398579358816a4e6e6306a4dac998f81fa5b3292edaa1a478d4acdd0d7",
+            "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.2.0/openspec-linux-arm64.tar.gz"
+          }
+        }
+      }
+    },
+    {
+      "id": "codebase-memory",
+      "name": "Codebase Memory",
+      "version": "0.12.1",
+      "tag": "v0.12.1",
+      "release_date": "2026-10-16",
+      "repository": "https://github.com/DeusData/codebase-memory-mcp",
+      "release_url": "https://github.com/DeusData/codebase-memory-mcp/releases/tag/v0.12.1",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "native-cli-and-restricted-mcp",
+      "status": "candidate",
+      "distribution": "portable-linux-binary",
+      "checksum_manifest": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/checksums.txt",
+      "signature_bundle": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/checksums.txt.bundle",
+      "artifacts": {
+        "linux/amd64": {
+          "name": "codebase-memory-mcp-linux-amd64-portable.tar.gz",
+          "size_bytes": 48920994,
+          "sha256": "8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1",
+          "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz"
+        },
+        "linux/arm64": {
+          "name": "codebase-memory-mcp-linux-arm64-portable.tar.gz",
+          "size_bytes": 48466763,
+          "sha256": "ed0f1f548cd79b121c401c2e9f7841c189a001af26d3768368088c24f6a53533",
+          "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-arm64-portable.tar.gz"
+        }
+      },
+      "runtime_policy": {
+        "cache_dir": ".state/codebase-memory",
+        "allowed_root": "selected workspace only via CBM_ALLOWED_ROOT",
+        "agent_mcp_profile": "scout",
+        "maintenance": "explicit one-shot CLI operations outside the agent-facing tool surface",
+        "watcher": "disabled by default",
+        "auto_watch": "disabled by default",
+        "auto_index": "disabled by default",
+        "ui": "disabled by default",
+        "persistence": "false for disposable CI indexes; derived graph state is rebuildable and not committed by default"
+      },
+      "verification": {
+        "status": "qualified",
+        "evidence": [
+          "CI verified the official Linux amd64 v0.12.1 portable archive SHA-256, byte size and executable version.",
+          "CI confirmed git rev-parse HEAD matched GITHUB_SHA before the synchronous index; the HEAD remained unchanged and the worktree clean afterward.",
+          "Verbose index_status confirmed the canonical project root and matching live Git head; this is a checkout cross-check, not a persisted indexed-head receipt.",
+          "CI verified metadata_match for src/mcp_lab/components.py and graph search for component_summaries.",
+          "CI executed inbound trace_path for component_summaries over the native scout MCP STDIO profile.",
+          "The scout profile exposed the intended read-only tools and excluded index_repository, delete_project, manage_adr and ingest_traces.",
+          "The cache/runtime directories were isolated outside Git; watcher_enabled, auto_watch and auto_index were disabled.",
+          "The signed checksum bundle was verified: the Sigstore tlog hashedrekord sha256 103ddf75ccbe4e4de9faa57f074ee5f16b88edab6fd2f7dfd34e50d147dddffe equals the SHA-256 of the release checksums.txt, which lists the linux arm64 artifact digest ed0f1f548cd79b121c401c2e9f7841c189a001af26d3768368088c24f6a53533.",
+          "Linux arm64 v0.12.1 artifact matched the locked SHA-256 ed0f1f548cd79b121c401c2e9f7841c189a001af26d3768368088c24f6a53533 and size 48466763, then executed under qemu-aarch64 11.1.4: it reported version 0.12.1 and its CLI surface. On the deployment host, binfmt_misc (qemu-user 10.2.1 with qemu-user-binfmt) enables direct execution: index_repository completed in 3.4 s (4241 nodes, 13362 edges, status indexed), index_status reported ready, search_graph returned ranked results, and the embedded stdio MCP daemon answered initialize and tools/list with serverInfo 0.12.1.",
+          "The MCP Lab-owned index receipt binds the canonical root, indexed Git HEAD, clean-tree state, Codebase Memory version and artifact/binary digests; index_status fails closed unless receipt, Git revision, installed binary and coverage match (verified on the disposable e2e workspace).",
+          "A controlled source change invalidates the receipt: index_status reports stale with git_revision_mismatch and graph search/trace are blocked until reindex succeeds (verified on the disposable e2e workspace).",
+          "Incremental reindex, full rebuild after wiping derived cache/home and recovery after wiping receipts all completed on the disposable e2e workspace (3.77 s, 3.90 s, 3.72 s).",
+          "Measurements on the deployment host: fast index 3.78-4.05 s, peak child RSS 70392 KiB (~69 MiB), search_graph latency 845-887 ms over five samples.",
+          "The restricted scout server runs through MCP Lab's managed lifecycle: query_graph search_graph/trace_path execute over the native scout profile with navigation_only results."
+        ],
+        "required": []
+      },
+      "version_catalog": {
+        "0.12.1": {
+          "linux/amd64": {
+            "name": "codebase-memory-mcp-linux-amd64-portable.tar.gz",
+            "size_bytes": 48920994,
+            "sha256": "8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1",
+            "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz"
+          },
+          "linux/arm64": {
+            "name": "codebase-memory-mcp-linux-arm64-portable.tar.gz",
+            "size_bytes": 48466763,
+            "sha256": "ed0f1f548cd79b121c401c2e9f7841c189a001af26d3768368088c24f6a53533",
+            "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-arm64-portable.tar.gz"
+          }
+        },
+        "0.12.0": {
+          "linux/amd64": {
+            "name": "codebase-memory-mcp-linux-amd64-portable.tar.gz",
+            "size_bytes": 48910978,
+            "sha256": "7024e585132760f383e3e25237e2b2ac6f5185f7e466f8dc66a085bb25f8d0be",
+            "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.0/codebase-memory-mcp-linux-amd64-portable.tar.gz"
+          },
+          "linux/arm64": {
+            "name": "codebase-memory-mcp-linux-arm64-portable.tar.gz",
+            "size_bytes": 48461895,
+            "sha256": "8e603f32c9c84b5dc5a6b4a0d23516817d5de199e30f8dcc9bdb128c39386cd8",
+            "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.0/codebase-memory-mcp-linux-arm64-portable.tar.gz"
+          }
+        }
+      }
+    },
+    {
+      "id": "superpowers",
+      "name": "Superpowers",
+      "version": "7.0.2",
+      "tag": "v7.0.2",
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "release_date": "2026-11-03",
+      "repository": "https://github.com/obra/superpowers",
+      "release_url": "https://github.com/obra/superpowers/releases/tag/v7.0.2",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "agent-plugin-and-skills",
+      "status": "candidate",
+      "verification": {
+        "status": "qualified",
+        "evidence": [
+          "Codex 0.158.0 discovered four skills from the pinned commit in a disposable workspace.",
+          "An authenticated read-only Codex session read verification-before-completion, executed the fixture check and returned its independently generated token.",
+          "Pinned brainstorming, TDD, systematic-debugging and verification skills were applied to the Beads dirty-checkout bootstrap change in an offline four-tool Beads/OpenSpec/Codebase Memory acceptance fixture on the deployment host."
+        ],
+        "required": []
+      },
+      "skills": [
+        {
+          "id": "brainstorming",
+          "path": "_vendor/superpowers/skills/brainstorming/SKILL.md",
+          "blob_sha": "9eb0edc7fedf26e1d3e2f3f223e5bcc5058aed6a"
+        },
+        {
+          "id": "diagnosing-superpowers",
+          "path": "_vendor/superpowers/skills/diagnosing-superpowers/SKILL.md",
+          "blob_sha": "dda2692d528574c410b118a6de545d6afc7eb047"
+        },
+        {
+          "id": "dispatching-parallel-agents",
+          "path": "_vendor/superpowers/skills/dispatching-parallel-agents/SKILL.md",
+          "blob_sha": "3fa091b348bbe0a18eaa0e17e9092c97f7005cbe"
+        },
+        {
+          "id": "executing-plans",
+          "path": "_vendor/superpowers/skills/executing-plans/SKILL.md",
+          "blob_sha": "ea23196d745043eefb0287387112825d2ca99f05"
+        },
+        {
+          "id": "finishing-a-development-branch",
+          "path": "_vendor/superpowers/skills/finishing-a-development-branch/SKILL.md",
+          "blob_sha": "fa8aecaf8813f1b19d19996f7957d1b0121f2d9c"
+        },
+        {
+          "id": "receiving-code-review",
+          "path": "_vendor/superpowers/skills/receiving-code-review/SKILL.md",
+          "blob_sha": "950da7b74bf6dbed6b8726d12ddadd65a9f5fda7"
+        },
+        {
+          "id": "requesting-code-review",
+          "path": "_vendor/superpowers/skills/requesting-code-review/SKILL.md",
+          "blob_sha": "68d338a58ecdd8b77bfbb519b781ef223dbbb842"
+        },
+        {
+          "id": "subagent-driven-development",
+          "path": "_vendor/superpowers/skills/subagent-driven-development/SKILL.md",
+          "blob_sha": "45195787cb3f5d141af203e2fdc12f158be14522"
+        },
+        {
+          "id": "systematic-debugging",
+          "path": "_vendor/superpowers/skills/systematic-debugging/SKILL.md",
+          "blob_sha": "62fc752aaef59a8bbed5d305f4cadc60f8ae07ed"
+        },
+        {
+          "id": "test-driven-development",
+          "path": "_vendor/superpowers/skills/test-driven-development/SKILL.md",
+          "blob_sha": "46838cc9e893c06259e3bdad0fc2425b36242f15"
+        },
+        {
+          "id": "using-git-worktrees",
+          "path": "_vendor/superpowers/skills/using-git-worktrees/SKILL.md",
+          "blob_sha": "1381dacb3516b94382dd6ec736ede21ee8ede2b3"
+        },
+        {
+          "id": "using-superpowers",
+          "path": "_vendor/superpowers/skills/using-superpowers/SKILL.md",
+          "blob_sha": "069d578445805a28b8dacbf70cdf045e1673def0"
+        },
+        {
+          "id": "verification-before-completion",
+          "path": "_vendor/superpowers/skills/verification-before-completion/SKILL.md",
+          "blob_sha": "7d45333cc4a49c57a80df6c1fe2fa777a207afbc"
+        },
+        {
+          "id": "writing-plans",
+          "path": "_vendor/superpowers/skills/writing-plans/SKILL.md",
+          "blob_sha": "4cf0275d88d67aa4ef09f4bbca9970ed6ff74a00"
+        },
+        {
+          "id": "writing-skills",
+          "path": "_vendor/superpowers/skills/writing-skills/SKILL.md",
+          "blob_sha": "09d76b79dd4080fe4dcc9bfb3c54d05dbff8a563"
+        }
+      ]
+    }
+  ],
+  "platform_components": [
+    {
+      "id": "mcp-python-sdk",
+      "name": "Official MCP Python SDK",
+      "version": "2.3.0",
+      "tag": "v2.3.0",
+      "repository": "https://github.com/modelcontextprotocol/python-sdk",
+      "package": "mcp==2.3.0",
+      "protocol_revision": "2026-07-28",
+      "status": "candidate",
+      "qualification": {
+        "status": "partial",
+        "evidence": [
+          "GitHub CI #443 installed mcp==2.3.0 and passed seven tests including in-process and real stdio initialize/tools/list/tool-call"
+        ],
+        "required": [
+          "clean-room amd64/arm64 container qualification",
+          "full tunnel and upstream adapter integration"
+        ]
+      }
+    },
+    {
+      "id": "openai-tunnel-client",
+      "name": "OpenAI tunnel-client",
+      "version": "0.0.22",
+      "tag": "v0.0.22",
+      "repository": "https://github.com/openai/tunnel-client",
+      "release_url": "https://github.com/openai/tunnel-client/releases/tag/v0.0.22",
+      "status": "candidate",
+      "checksum_manifest": "https://github.com/openai/tunnel-client/releases/download/v0.0.22/SHA256SUMS.txt",
+      "artifacts": {
+        "linux/amd64": {
+          "name": "tunnel-client-v0.0.22-linux-amd64.zip",
+          "size_bytes": 29583008,
+          "sha256": "6705617905a007c3985e97833d809d451777ad6288d64d5fcbc08295db644f60",
+          "url": "https://github.com/openai/tunnel-client/releases/download/v0.0.22/tunnel-client-v0.0.22-linux-amd64.zip"
+        },
+        "linux/arm64": {
+          "name": "tunnel-client-v0.0.22-linux-arm64.zip",
+          "size_bytes": 26998549,
+          "sha256": "cc2a577822ff9496ceca7e4e1d414f6e217f4a3bbd3e2e0a10773b5656f21661",
+          "url": "https://github.com/openai/tunnel-client/releases/download/v0.0.22/tunnel-client-v0.0.22-linux-arm64.zip"
+        }
+      },
+      "qualification": {
+        "status": "partial",
+        "evidence": [
+          "Both release archives matched the locked SHA-256 digests and their binaries reported 0.0.22 on x86-64 or under ARM64 emulation.",
+          "Read-only MCP discovery and lab_status passed through the official loopback proxy.",
+          "A temporary hosted ChatGPT connector called lab_status successfully before and after systemd replaced the verified 0.0.22 on the deployment host."
+        ],
+        "required": [
+          "run doctor and stdio smoke tests on a native ARM64 host"
+        ]
+      }
+    }
+  ]
+}

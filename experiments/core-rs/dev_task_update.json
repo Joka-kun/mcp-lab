@@ -1,0 +1,133 @@
+{
+  "name": "dev_task_update",
+  "description": "CAS-update task text with full SHA-256 and append progress. Start work via dev_claim,\n        release ownership via dev_handoff, and close run-bound work via dev_complete.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      },
+      "task_id": {
+        "title": "Task Id",
+        "type": "string"
+      },
+      "expected_status": {
+        "title": "Expected Status",
+        "type": "string"
+      },
+      "expected_assignee": {
+        "title": "Expected Assignee",
+        "type": "string"
+      },
+      "status": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Status"
+      },
+      "priority": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Priority"
+      },
+      "title": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Title"
+      },
+      "description": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Description"
+      },
+      "expected_description_sha256": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Expected Description Sha256"
+      },
+      "append_notes": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Append Notes"
+      },
+      "expected_notes_sha256": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Expected Notes Sha256"
+      },
+      "session_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Session Token"
+      }
+    },
+    "required": [
+      "workspace_id",
+      "task_id",
+      "expected_status",
+      "expected_assignee"
+    ],
+    "type": "object",
+    "title": "dev_task_updateArguments"
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_task_updateDictOutput"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "description": "List native OpenSpec changes or specs in one registered workspace.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      },
+      "item_type": {
+        "default": "changes",
+        "title": "Item Type",
+        "type": "string"
+      },
+      "sort": {
+        "default": "recent",
+        "title": "Sort",
+        "type": "string"
+      }
+    },
+    "required": [
+      "workspace_id"
+    ],
+    "type": "object",
+    "title": "openspec_listArguments"
+  },
+  "name": "openspec_list",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "openspec_listDictOutput"
+  }
+}

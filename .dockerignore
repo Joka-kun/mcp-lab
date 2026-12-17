@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!src/
+!src/**
+!versions/
+!versions/components.lock.json
+!scripts/
+!scripts/review/
+!scripts/review/mcp-lab-review
+**/__pycache__/
+**/*.pyc
+**/*.egg-info/

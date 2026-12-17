@@ -1,0 +1,54 @@
+{
+  "name": "dev_task_complete",
+  "description": "Close an ordinary (run-less) Beads task with bounded evidence.\n\n        Tasks bound to a workflow run are closed by dev_complete, which also\n        records the verified run receipt. This path is for directly created\n        tasks; the CAS is guarded by the expected status and assignee.\n        ",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      },
+      "task_id": {
+        "title": "Task Id",
+        "type": "string"
+      },
+      "reason": {
+        "title": "Reason",
+        "type": "string"
+      },
+      "expected_status": {
+        "title": "Expected Status",
+        "type": "string"
+      },
+      "expected_assignee": {
+        "title": "Expected Assignee",
+        "type": "string"
+      },
+      "session_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Session Token"
+      }
+    },
+    "required": [
+      "workspace_id",
+      "task_id",
+      "reason",
+      "expected_status",
+      "expected_assignee"
+    ],
+    "type": "object",
+    "title": "dev_task_completeArguments"
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_task_completeDictOutput"
+  }
+}
