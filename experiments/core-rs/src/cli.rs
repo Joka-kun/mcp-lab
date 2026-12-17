@@ -71,17 +71,23 @@ struct Parsed {
 }
 
 impl Parsed {
+    /// `parse` stores each flag under its dash-stripped name, so a lookup key
+    /// must be stripped the same way to match it.
     fn flag(&self, key: &str) -> Option<&str> {
         self.flags
-            .get(key)
+            .get(key.strip_prefix("--").unwrap_or(key))
             .and_then(|v| v.last())
             .map(String::as_str)
     }
     fn flag_bool(&self, key: &str) -> bool {
-        self.flags.contains_key(key)
+        self.flags
+            .contains_key(key.strip_prefix("--").unwrap_or(key))
     }
     fn flag_list(&self, key: &str) -> Vec<String> {
-        self.flags.get(key).cloned().unwrap_or_default()
+        self.flags
+            .get(key.strip_prefix("--").unwrap_or(key))
+            .cloned()
+            .unwrap_or_default()
     }
     fn pos_at(&self, index: usize) -> Option<&str> {
         self.pos.get(index).map(String::as_str)
@@ -1197,6 +1203,109 @@ mod tests {
         let value: Value = serde_json::from_str(&text).unwrap();
         assert!(value.is_array());
         assert_eq!(value[0]["name"], "alpha");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A migration-ready fixture: registered workspace with an OpenSpec store
+    /// below the fixture and a private `state` directory, plus the tables the
+    /// preview/apply paths query.
+    fn seed_migration_fixture(dir: &std::path::Path, id: &str) {
+        for name in [
+            "workspace-snapshot.sqlite3",
+            crate::fixture::WRITABLE_DATABASE,
+        ] {
+            let db = Connection::open(dir.join(name)).unwrap();
+            db.pragma_update(None, "user_version", SCHEMA).unwrap();
+            db.execute_batch(
+                "CREATE TABLE workspaces(id TEXT PRIMARY KEY, name TEXT, name_key TEXT, root_path TEXT, created_at TEXT);
+                 CREATE TABLE workflow_runs(id TEXT PRIMARY KEY, status TEXT, payload TEXT);
+                 CREATE TABLE workspace_bindings(workspace_id TEXT PRIMARY KEY, private_specs INTEGER);",
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO workspaces(id, name, name_key, root_path, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    id,
+                    "alpha",
+                    "alpha",
+                    dir.join("ws").to_str().unwrap(),
+                    "2026-01-01T00:00:00Z"
+                ],
+            )
+            .unwrap();
+            drop(db);
+            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o600))
+                .unwrap();
+        }
+        let ws = dir.join("ws");
+        std::fs::create_dir_all(ws.join("openspec").join("changes")).unwrap();
+        std::fs::write(ws.join("openspec").join("changes").join("a.md"), b"fixture").unwrap();
+        let state = dir.join("state");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn parse_strips_dashes_and_flag_lookup_matches_the_stored_key() {
+        let parsed = parse(&[
+            std::ffi::OsString::from("--confirm-preview"),
+            std::ffi::OsString::from("abc"),
+            std::ffi::OsString::from("--confirm"),
+        ]);
+        assert_eq!(parsed.flag("--confirm-preview"), Some("abc"));
+        assert!(parsed.flag_bool("--confirm"));
+        assert_eq!(parsed.flag("--confirm"), Some(""));
+        assert!(!parsed.flag_bool("--nope"));
+    }
+
+    #[test]
+    fn store_rollback_confirm_flag_engages_the_confirm_path() {
+        let dir = hermetic_dir();
+        let id = "a1b2c3d4-0000-4000-8000-000000000001";
+        seed_migration_fixture(&dir, id);
+        // Without --confirm the command refuses at the confirmation gate.
+        let (code, text) = run(&["workspace", "store-rollback", id], &dir);
+        assert_eq!(code, 1);
+        assert!(text.contains("requires explicit confirmation"), "{text}");
+        // With --confirm the gate is passed and a later, different outcome runs.
+        let (code, text) = run(&["workspace", "store-rollback", id, "--confirm"], &dir);
+        assert_eq!(code, 1);
+        assert!(!text.contains("requires explicit confirmation"), "{text}");
+        assert!(text.contains("no recorded migration"), "{text}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn store_migrate_confirm_preview_flag_engages_the_confirm_path() {
+        let dir = hermetic_dir();
+        let id = "a1b2c3d4-0000-4000-8000-000000000001";
+        seed_migration_fixture(&dir, id);
+        // Preview (no flag) reports a previewed plan and exposes the digest.
+        let (code, text) = run(&["workspace", "store-migrate", id], &dir);
+        assert_eq!(code, 0);
+        let preview: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(preview["status"], "previewed");
+        let sha = preview["preview_sha256"].as_str().unwrap().to_owned();
+        // The same argv with --confirm-preview migrates instead of previewing.
+        let (code, text) = run(
+            &["workspace", "store-migrate", id, "--confirm-preview", &sha],
+            &dir,
+        );
+        assert_eq!(code, 0);
+        let migrated: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(migrated["status"], "migrated");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unknown_flags_do_not_engage_confirm_paths() {
+        let dir = hermetic_dir();
+        let id = "a1b2c3d4-0000-4000-8000-000000000001";
+        seed_migration_fixture(&dir, id);
+        // An unknown flag must not satisfy store-rollback's --confirm gate.
+        let (code, text) = run(&["workspace", "store-rollback", id, "--nope"], &dir);
+        assert_eq!(code, 1);
+        assert!(text.contains("requires explicit confirmation"), "{text}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
