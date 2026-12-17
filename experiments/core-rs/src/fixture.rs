@@ -337,13 +337,19 @@ impl<'a> Fixture<'a> {
         Ok(db)
     }
 
+    pub(super) fn require_writable(&self) -> Result<(), Failure> {
+        if self.writable {
+            Ok(())
+        } else {
+            Err("writable fixture was not explicitly selected".into())
+        }
+    }
+
     pub(super) fn write<T>(
         &self,
         operation: impl FnOnce(&Transaction<'_>) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        if !self.writable {
-            return Err("writable fixture was not explicitly selected".into());
-        }
+        self.require_writable()?;
         let mut db = self.open_writable_database(true, BUSY_WAIT)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let result = operation(&tx)?;
