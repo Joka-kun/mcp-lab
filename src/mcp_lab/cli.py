@@ -783,28 +783,32 @@ def main(argv: Sequence[str] | None = None) -> int:
                 run = get_run(args.run_id)
             _print_json(run)
             return 1 if args.handler != "workflow_status" and run["status"] == "failed" else 0
-        if args.handler == "doctor":
+        def _doctor(args):
             from mcp_lab.diagnostics import doctor_report
 
             _print_json(doctor_report(project_root))
             return 0
-        if args.handler == "infra_status":
+
+        def _infra_status(args):
             from mcp_lab.infrastructure import host_network_snapshot
 
             _print_json(host_network_snapshot())
             return 0
-        if args.handler == "infra_docker":
+
+        def _infra_docker(args):
             from mcp_lab.infrastructure import docker_inventory
 
             result = docker_inventory()
             _print_json(result)
             return 0 if result["status"] == "available" else 1
-        if args.handler == "infra_targets":
+
+        def _infra_targets(args):
             from mcp_lab.infrastructure_state import list_targets
 
             _print_json([asdict(item) for item in list_targets(include_disabled=args.include_disabled)])
             return 0
-        if args.handler == "infra_register":
+
+        def _infra_register(args):
             from mcp_lab.infrastructure_operations import operation_definition
             from mcp_lab.infrastructure_state import register_target
 
@@ -816,7 +820,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             _print_json(asdict(target))
             return 0
-        if args.handler == "infra_policy":
+
+        def _infra_policy(args):
             from mcp_lab.infrastructure_control import evaluate_operation
 
             decision = evaluate_operation(
@@ -824,64 +829,57 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             _print_json(asdict(decision))
             return 0 if decision.allowed else 1
-        if args.handler == "infra_plan":
+
+        def _infra_plan(args):
             from mcp_lab.infrastructure_control import prepare_operation
 
             plan = prepare_operation(
-                args.target_id,
-                args.operation_id,
-                _parse_json_arguments(args.arguments),
-                args.key,
-                channel="cli",
-                ttl_seconds=args.ttl,
+                args.target_id, args.operation_id, _parse_json_arguments(args.arguments),
+                args.key, channel="cli", ttl_seconds=args.ttl,
             )
             _print_json(asdict(plan))
             return 0
-        if args.handler == "infra_confirm":
+
+        def _infra_confirm(args):
             from mcp_lab.infrastructure_control import confirm_operation_plan
 
             _print_json(asdict(confirm_operation_plan(args.plan_id, args.token, channel="cli")))
             return 0
-        if args.handler == "infra_recover":
+
+        def _infra_recover(args):
             from mcp_lab.infrastructure_control import record_plan_recovery
 
             _print_json(asdict(record_plan_recovery(args.plan_id, _parse_json_arguments(args.recovery), channel="cli")))
             return 0
-        if args.handler == "infra_execute":
+
+        def _infra_execute(args):
             from mcp_lab.infrastructure_control import execute_operation_plan
 
             result = execute_operation_plan(args.plan_id, channel="cli")
             _print_json(asdict(result))
             return 0 if result.status == "completed" else 1
-        if args.handler == "infra_reconcile":
+
+        def _infra_reconcile(args):
             from mcp_lab.infrastructure_control import reconcile_interrupted_runs
 
             _print_json([asdict(record) for record in reconcile_interrupted_runs(channel="cli")])
             return 0
-        if args.handler == "status":
-            from mcp_lab.status import active_deployment_env, host_status_snapshot, lab_status_snapshot
 
-            env = active_deployment_env(project_root)
-            if env is not None:
-                snapshot = host_status_snapshot(project_root, env=env)
-                _print_json(snapshot)
-                return 0 if snapshot.get("core", {}).get("status") == "healthy" else 1
-            snapshot = lab_status_snapshot()
-            _print_json(snapshot)
-            return 0 if snapshot["state_status"] == "ready" else 1
-        if args.handler == "components_list":
+        def _components_list(args):
             from mcp_lab.artifacts import component_inventory
 
             _print_json(component_inventory(project_root, manifest_path=manifest_path))
             return 0
-        if args.handler == "components_install":
+
+        def _components_install(args):
             from mcp_lab.artifacts import install_component
 
             binary = install_component(project_root, args.component, manifest_path=manifest_path, version=args.version)
             print(f"Installed candidate: {args.component} -> {binary}")
             print("The candidate is not activated or qualified by installation alone.")
             return 0
-        if args.handler == "components_health":
+
+        def _components_health(args):
             from mcp_lab.artifacts import component_health
 
             component_ids = (args.component,) if args.component else _BOOTSTRAP_COMPONENTS
@@ -891,7 +889,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             ]
             _print_json(results)
             return 0 if all(result["status"] == "healthy" for result in results) else 1
-        if args.handler == "components_activate":
+
+        def _components_activate(args):
             from mcp_lab.artifacts import activate_component
 
             result = activate_component(
@@ -899,7 +898,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             _print_json(result)
             return 0
-        if args.handler == "components_rollback":
+
+        def _components_rollback(args):
             from mcp_lab.artifacts import rollback_component
 
             result = rollback_component(
@@ -907,7 +907,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             _print_json(result)
             return 0
-        if args.handler == "bootstrap":
+
+        def _bootstrap(args):
             from mcp_lab.artifacts import install_component
 
             installed = []
@@ -919,32 +920,38 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json({"profile": args.profile, "installed": installed})
             print("Installation does not imply native qualification or activation.")
             return 0
-        if args.handler == "documents_collections":
+
+        def _documents_collections(args):
             from mcp_lab.documents import list_collections
 
             _print_json(list_collections())
             return 0
-        if args.handler == "documents_list":
+
+        def _documents_list(args):
             from mcp_lab.documents import list_documents
 
             _print_json(list_documents(args.collection_id, args.path))
             return 0
-        if args.handler == "documents_read":
+
+        def _documents_read(args):
             from mcp_lab.documents import read_document
 
             sys.stdout.write(read_document(args.collection_id, args.path)["content"])
             return 0
-        if args.handler == "workspace_list":
+
+        def _workspace_list(args):
             from mcp_lab.state import list_workspaces
 
             _print_json([asdict(item) for item in list_workspaces()])
             return 0
-        if args.handler == "workspace_add":
+
+        def _workspace_add(args):
             from mcp_lab.state import register_workspace
 
             _print_json(asdict(register_workspace(args.name, args.path)))
             return 0
-        if args.handler == "workspace_repair":
+
+        def _workspace_repair(args):
             from mcp_lab.project_git import repair_preview, repair_workspace
 
             if args.confirm_preview is None:
@@ -955,7 +962,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     confirm=True, allow_unverified=args.allow_unverified,
                 ))
             return 0
-        if args.handler == "workspace_store_migrate":
+
+        def _workspace_store_migrate(args):
             from mcp_lab import deploy
             from mcp_lab.store_migration import migrate, preview
 
@@ -970,7 +978,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 _print_json(migrate(args.workspace_id, args.confirm_preview, confirm=True))
             return 0
-        if args.handler == "workspace_store_rollback":
+
+        def _workspace_store_rollback(args):
             from mcp_lab import deploy
             from mcp_lab.store_migration import rollback
 
@@ -981,7 +990,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _emit_native_result(deploy.delegate_state_command(project_root, arguments, timeout=600))
             _print_json(rollback(args.workspace_id, confirm=args.confirm))
             return 0
-        if args.handler == "workspace_store_status":
+
+        def _workspace_store_status(args):
             from mcp_lab import deploy
             from mcp_lab.store_migration import receipt
 
@@ -991,12 +1001,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             recorded = receipt(args.workspace_id)
             _print_json(recorded or {"status": "not migrated", "workspace_id": args.workspace_id})
             return 0
-        if args.handler == "workspace_rename":
+
+        def _workspace_rename(args):
             from mcp_lab.state import rename_workspace
 
             _print_json(asdict(rename_workspace(args.workspace_id, args.name, args.confirm_name)))
             return 0
-        if args.handler == "workspace_remove":
+
+        def _workspace_remove(args):
             from mcp_lab.state import (
                 WorkspaceDependencyError,
                 preview_workspace_unregister,
@@ -1017,65 +1029,58 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             _print_json({"removed": True, "workspace": asdict(removed)})
             return 0
-        if args.handler == "codebase_index":
+
+        def _codebase_index(args):
             from mcp_lab.codebase import index_workspace
 
             receipt = index_workspace(
-                project_root,
-                args.workspace_id,
-                mode=args.mode,
+                project_root, args.workspace_id, mode=args.mode,
                 coverage_paths=tuple(args.coverage_path),
             )
             _print_json({"status": "indexed", "receipt": receipt})
             return 0
-        if args.handler == "codebase_status":
+
+        def _codebase_status(args):
             if args.require_fresh and not args.coverage_path:
                 print("mcp-lab: --require-fresh needs at least one --coverage-path", file=sys.stderr)
                 return 2
             from mcp_lab.codebase import index_status
 
             result = index_status(
-                project_root,
-                args.workspace_id,
-                coverage_paths=tuple(args.coverage_path),
+                project_root, args.workspace_id, coverage_paths=tuple(args.coverage_path),
             )
             _print_json(result)
             if args.require_fresh and not result["fresh"]:
                 return 2
             return 0
-        if args.handler == "openspec_list":
+
+        def _openspec_list(args):
             from mcp_lab.openspec import list_items
 
             result = list_items(
-                project_root,
-                args.workspace_id,
-                specs=args.specs,
-                sort=args.sort,
+                project_root, args.workspace_id, specs=args.specs, sort=args.sort,
                 manifest_path=manifest_path,
             )
             return _emit_native_result(result)
-        if args.handler == "openspec_show":
+
+        def _openspec_show(args):
             from mcp_lab.openspec import show_item
 
             result = show_item(
-                project_root,
-                args.workspace_id,
-                args.item,
-                item_type=args.type,
+                project_root, args.workspace_id, args.item, item_type=args.type,
                 manifest_path=manifest_path,
             )
             return _emit_native_result(result)
-        if args.handler == "openspec_validate":
+
+        def _openspec_validate(args):
             from mcp_lab.openspec import validate_item
 
             result = validate_item(
-                project_root,
-                args.workspace_id,
-                args.item,
-                manifest_path=manifest_path,
+                project_root, args.workspace_id, args.item, manifest_path=manifest_path,
             )
             return _emit_native_result(result)
-        if args.handler == "openspec_archive":
+
+        def _openspec_archive(args):
             if not args.confirm:
                 print(
                     "mcp-lab: OpenSpec archive merges delta specs and moves the change; "
@@ -1086,13 +1091,63 @@ def main(argv: Sequence[str] | None = None) -> int:
             from mcp_lab.openspec import archive_change
 
             result = archive_change(
-                project_root,
-                args.workspace_id,
-                args.change,
-                confirmed=True,
+                project_root, args.workspace_id, args.change, confirmed=True,
                 manifest_path=manifest_path,
             )
             return _emit_native_result(result)
+
+        def _status(args):
+            from mcp_lab.status import active_deployment_env, host_status_snapshot, lab_status_snapshot
+
+            env = active_deployment_env(project_root)
+            if env is not None:
+                snapshot = host_status_snapshot(project_root, env=env)
+                _print_json(snapshot)
+                return 0 if snapshot.get("core", {}).get("status") == "healthy" else 1
+            snapshot = lab_status_snapshot()
+            _print_json(snapshot)
+            return 0 if snapshot["state_status"] == "ready" else 1
+
+        _HANDLERS = {
+            "status": _status,
+            "doctor": _doctor,
+            "infra_status": _infra_status,
+            "infra_docker": _infra_docker,
+            "infra_targets": _infra_targets,
+            "infra_register": _infra_register,
+            "infra_policy": _infra_policy,
+            "infra_plan": _infra_plan,
+            "infra_confirm": _infra_confirm,
+            "infra_recover": _infra_recover,
+            "infra_execute": _infra_execute,
+            "infra_reconcile": _infra_reconcile,
+            "components_list": _components_list,
+            "components_install": _components_install,
+            "components_health": _components_health,
+            "components_activate": _components_activate,
+            "components_rollback": _components_rollback,
+            "bootstrap": _bootstrap,
+            "documents_collections": _documents_collections,
+            "documents_list": _documents_list,
+            "documents_read": _documents_read,
+            "workspace_list": _workspace_list,
+            "workspace_add": _workspace_add,
+            "workspace_repair": _workspace_repair,
+            "workspace_store_migrate": _workspace_store_migrate,
+            "workspace_store_rollback": _workspace_store_rollback,
+            "workspace_store_status": _workspace_store_status,
+            "workspace_rename": _workspace_rename,
+            "workspace_remove": _workspace_remove,
+            "codebase_index": _codebase_index,
+            "codebase_status": _codebase_status,
+            "openspec_list": _openspec_list,
+            "openspec_show": _openspec_show,
+            "openspec_validate": _openspec_validate,
+            "openspec_archive": _openspec_archive,
+        }
+        handler = _HANDLERS.get(args.handler)
+        if handler is not None:
+            return handler(args)
         if args.handler in {
             "deploy_install", "deploy_start", "deploy_stop", "deploy_restart",
             "deploy_update", "deploy_logs", "deploy_uninstall",
