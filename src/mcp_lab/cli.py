@@ -97,6 +97,39 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", help="read fixed host and state-directory indicators without initializing state")
     doctor.set_defaults(handler="doctor")
 
+    _add_infra(commands)
+    _add_backup(commands)
+
+    restore_command = commands.add_parser("restore", help="restore MCP Lab state from a backup ID or path")
+    restore_command.add_argument("backup", help="backup ID or absolute path")
+    restore_command.set_defaults(handler="restore")
+
+    _add_components(commands)
+
+    bootstrap = commands.add_parser(
+        "bootstrap",
+        help="install the pinned native Developer Ecosystem binaries into project-local state",
+    )
+    bootstrap.add_argument("--profile", choices=("developer",), default="developer")
+    bootstrap.set_defaults(handler="bootstrap")
+
+    _add_documents(commands)
+    _add_workspace(commands)
+
+    _add_project(commands)
+
+    _add_codebase(commands)
+
+    _add_openspec(commands)
+
+    _add_workflow(commands)
+
+    _add_server_and_broker(commands)
+    _add_deploy(commands)
+    return parser
+
+
+def _add_infra(commands):
     infrastructure = commands.add_parser("infra", help="read bounded host, network and Docker diagnostics")
     infra_commands = infrastructure.add_subparsers(dest="infra_action", required=True)
     infra_status = infra_commands.add_parser("status", help="report current runtime and network namespace")
@@ -140,6 +173,8 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     infra_reconcile = infra_commands.add_parser("reconcile", help="reconcile runs orphaned by a restart")
     infra_reconcile.set_defaults(handler="infra_reconcile")
 
+
+def _add_backup(commands):
     backup = commands.add_parser("backup", help="create, list, verify or restore MCP Lab state")
     backup_commands = backup.add_subparsers(dest="backup_action", required=True)
     create = backup_commands.add_parser("create", help="create a backup (default: the state root's backups directory)")
@@ -166,10 +201,8 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     restore_beads.add_argument("--beads-quiesced", action="store_true", help="confirm independent Beads writers are stopped")
     restore_beads.set_defaults(handler="backup")
 
-    restore_command = commands.add_parser("restore", help="restore MCP Lab state from a backup ID or path")
-    restore_command.add_argument("backup", help="backup ID or absolute path")
-    restore_command.set_defaults(handler="restore")
 
+def _add_components(commands):
     components = commands.add_parser("components", help="inspect or install upstream components")
     component_commands = components.add_subparsers(dest="component_action", required=True)
     component_list = component_commands.add_parser("list", help="list pinned components and local installation state")
@@ -191,13 +224,8 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     rollback.add_argument("--confirm", action="store_true", help="confirm switching to the previous version")
     rollback.set_defaults(handler="components_rollback")
 
-    bootstrap = commands.add_parser(
-        "bootstrap",
-        help="install the pinned native Developer Ecosystem binaries into project-local state",
-    )
-    bootstrap.add_argument("--profile", choices=("developer",), default="developer")
-    bootstrap.set_defaults(handler="bootstrap")
 
+def _add_documents(commands):
     documents = commands.add_parser("documents", help="read explicitly configured local document collections")
     document_commands = documents.add_subparsers(dest="documents_action", required=True)
     document_commands.add_parser("collections", help="list configured collection IDs").set_defaults(handler="documents_collections")
@@ -210,6 +238,8 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     document_read.add_argument("path")
     document_read.set_defaults(handler="documents_read")
 
+
+def _add_workspace(commands):
     workspace = commands.add_parser("workspace", help="manage explicitly selected MCP Lab workspaces")
     workspace_commands = workspace.add_subparsers(dest="workspace_action", required=True)
     workspace_list = workspace_commands.add_parser("list", help="list registered workspace metadata")
@@ -244,7 +274,6 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     store_status = workspace_commands.add_parser("store-status", help="show the recorded migration receipt")
     store_status.add_argument("workspace_id", help="registered workspace ID")
     store_status.set_defaults(handler="workspace_store_status")
-
     workspace_remove = workspace_commands.add_parser(
         "remove", help="preview metadata-only unregister; pass --confirm-name to apply",
     )
@@ -254,6 +283,8 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     )
     workspace_remove.set_defaults(handler="workspace_remove")
 
+
+def _add_project(commands):
     project = commands.add_parser("project", help="attach and inspect an explicit Git project")
     project.set_defaults(handler="project")
     project_commands = project.add_subparsers(dest="project_action", required=True)
@@ -271,9 +302,7 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
         "--section", choices=("repository", "issues", "pulls", "branches", "commits", "actions", "releases"),
         default="repository",
     )
-
     project_github.add_argument("--limit", type=int, default=20, help="maximum remote rows to request, from 1 to 20")
-
     project_git = project_commands.add_parser("git", help="inspect, compare and merge registered Git projects")
     project_git.set_defaults(project_git_action=None)
     project_git_commands = project_git.add_subparsers(dest="project_git_action", required=True)
@@ -316,6 +345,8 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     project_move.add_argument("destination")
     project_move.add_argument("--confirm", action="store_true")
 
+
+def _add_codebase(commands):
     codebase = commands.add_parser("codebase", help="manage Codebase Memory for an explicit workspace")
     codebase_commands = codebase.add_subparsers(dest="codebase_action", required=True)
     codebase_index = codebase_commands.add_parser("index", help="index a clean Git workspace and record its revision")
@@ -329,6 +360,8 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     codebase_status.add_argument("--require-fresh", action="store_true")
     codebase_status.set_defaults(handler="codebase_status")
 
+
+def _add_openspec(commands):
     openspec = commands.add_parser(
         "openspec",
         help="inspect, validate and explicitly archive changes in a registered OpenSpec workspace",
@@ -341,22 +374,24 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     openspec_list.set_defaults(handler="openspec_list")
     openspec_show = openspec_commands.add_parser("show", help="show one change or spec as JSON")
     openspec_show.add_argument("item")
-    openspec_show.add_argument("--workspace-id", required=True, help="registered workspace ID")
+    openspec_show.add_argument("--workspace-id", required=True, help="ID returned by mcp-lab workspace add/list")
     openspec_show.add_argument("--type", choices=("change", "spec"))
     openspec_show.set_defaults(handler="openspec_show")
     openspec_validate = openspec_commands.add_parser("validate", help="strictly validate one change or spec")
     openspec_validate.add_argument("item")
-    openspec_validate.add_argument("--workspace-id", required=True, help="registered workspace ID")
+    openspec_validate.add_argument("--workspace-id", required=True, help="ID returned by mcp-lab workspace add/list")
     openspec_validate.set_defaults(handler="openspec_validate")
     openspec_archive = openspec_commands.add_parser(
         "archive",
         help="archive a completed change after reviewing the registered workspace; requires --confirm",
     )
     openspec_archive.add_argument("change")
-    openspec_archive.add_argument("--workspace-id", required=True, help="registered workspace ID")
+    openspec_archive.add_argument("--workspace-id", required=True, help="ID returned by mcp-lab workspace add/list")
     openspec_archive.add_argument("--confirm", action="store_true")
     openspec_archive.set_defaults(handler="openspec_archive")
 
+
+def _add_workflow(commands):
     workflow = commands.add_parser("workflow", help="verify a local development change")
     workflow_commands = workflow.add_subparsers(dest="workflow_action", required=True)
     workflow_start = workflow_commands.add_parser("start", help="record a request and its Git base")
@@ -426,16 +461,16 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     workflow_publish.add_argument("--confirm", action="store_true")
     workflow_publish.add_argument("--expected-tree", help="exact tree from the approved delivery preview")
     workflow_publish.set_defaults(handler="workflow_publish")
-
     workflow_reconcile = workflow_commands.add_parser("reconcile", help="find a draft PR for a recorded publication without writing to GitHub")
     workflow_reconcile.add_argument("run_id")
     workflow_reconcile.set_defaults(handler="workflow_reconcile")
-
     workflow_ci = workflow_commands.add_parser("ci", help="read check runs for the exact published PR head")
     workflow_ci.add_argument("run_id")
     workflow_ci.add_argument("--require-check", action="append", default=[], metavar="NAME")
     workflow_ci.set_defaults(handler="workflow_ci")
 
+
+def _add_server_and_broker(commands):
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
     server_run = server_commands.add_parser("run", help="run the canonical MCP server over stdio")
@@ -476,6 +511,9 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
         help="GID shared with the rootless Docker daemon for read-only bind-source traversal",
     )
     broker_run.set_defaults(handler="broker_run")
+
+
+def _add_deploy(commands):
     deploy_install = commands.add_parser("install", help="install or repair the standalone Compose deployment")
     deploy_install.add_argument("--skip-build", action="store_true", help="reuse the existing image instead of rebuilding")
     deploy_install.set_defaults(handler="deploy_install")
@@ -498,7 +536,6 @@ def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     deploy_uninstall.add_argument("--purge", action="store_true", help="also remove the host state root")
     deploy_uninstall.add_argument("--confirm", action="store_true", help="required with --purge")
     deploy_uninstall.set_defaults(handler="deploy_uninstall")
-    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
