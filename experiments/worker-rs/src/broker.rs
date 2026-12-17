@@ -91,12 +91,7 @@ impl BrokerClient {
                 "broker request must be a JSON object",
             ));
         }
-        let mut encoded = serde_json::to_vec(request)
-            .map_err(|error| BrokerError::new("invalid", error.to_string()))?;
-        if encoded.len() >= MAX_LINE_BYTES {
-            return Err(BrokerError::new("invalid", "broker request too large"));
-        }
-        encoded.push(b'\n');
+        let encoded = encode_request(request)?;
 
         let mut stream = UnixStream::connect(&self.socket_path)
             .map_err(|error| BrokerError::io("connect", error))?;
@@ -210,6 +205,32 @@ impl BrokerClient {
         };
         parse_reply(ticket.operation(), &result)
     }
+}
+
+// Limit encoded bytes during serialization, not after allocating an oversized
+// JSON string. Reserve one byte for the terminating newline.
+struct RequestFrame(Vec<u8>);
+
+impl Write for RequestFrame {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_LINE_BYTES - 1 - self.0.len() {
+            return Err(io::Error::other("broker request too large"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encode_request(request: &Value) -> Result<Vec<u8>, BrokerError> {
+    let mut frame = RequestFrame(Vec::with_capacity(256));
+    serde_json::to_writer(&mut frame, request)
+        .map_err(|error| BrokerError::new("invalid", error.to_string()))?;
+    frame.0.push(b'\n');
+    Ok(frame.0)
 }
 
 fn operation_name(operation: Operation) -> &'static str {
@@ -663,6 +684,22 @@ mod tests {
                 .code(),
             "timeout"
         );
+    }
+
+    #[test]
+    fn request_frame_limit_includes_newline_and_json_escaping() {
+        let overhead = b"{\"payload\":\"\"}\n".len();
+        let exact = json!({"payload": "x".repeat(MAX_LINE_BYTES - overhead)});
+        let frame = encode_request(&exact).unwrap();
+        assert_eq!(frame.len(), MAX_LINE_BYTES);
+        assert_eq!(frame.last(), Some(&b'\n'));
+
+        let escaped = json!({"payload": "\n".repeat(MAX_LINE_BYTES / 2)});
+        assert_eq!(encode_request(&escaped).unwrap_err().code(), "invalid");
+
+        let mut writer = RequestFrame(Vec::new());
+        assert!(writer.write(&vec![0; MAX_LINE_BYTES]).is_err());
+        assert!(writer.0.is_empty());
     }
 
     #[test]
