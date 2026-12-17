@@ -506,37 +506,63 @@ fn list_remotes(repo: &Repo) -> Result<Vec<serde_json::Value>, Failure> {
 // A registered workspace must be the sole Git root of its subtree: no nested
 // repository may live inside the selected worktree.
 const MAX_NESTED_SCAN: usize = 65_536;
+const MAX_NESTED_DEPTH: usize = 128;
 
-pub(super) fn nested_repository(root: &Path) -> bool {
-    let mut pending: Vec<PathBuf> = vec![root.to_path_buf()];
-    let mut visited = 0usize;
-    while let Some(dir) = pending.pop() {
-        visited += 1;
-        if visited > MAX_NESTED_SCAN {
-            return false;
-        }
-        let Ok(entries) = fs::read_dir(&dir) else {
+// Exhaustion and I/O errors are not evidence of a safe worktree. Traverse
+// from pinned directory descriptors, never follow worktree symlinks, and
+// bound both the number of entries and the number of open ancestor FDs.
+pub(super) fn nested_repository(root: &Directory) -> bool {
+    let mut remaining = MAX_NESTED_SCAN;
+    scan_worktree(root, &mut remaining, 0).unwrap_or(true)
+}
+
+fn scan_worktree(
+    directory: &Directory,
+    remaining: &mut usize,
+    depth: usize,
+) -> Result<bool, Failure> {
+    use rustix::fs::{AtFlags, FileType, fstat, statat};
+
+    if depth > MAX_NESTED_DEPTH {
+        return Err("worktree scan depth exceeded".into());
+    }
+    for entry in directory.entries()? {
+        let entry = entry?;
+        let name = entry.file_name().to_str()?;
+        if matches!(name, "." | "..") {
             continue;
-        };
-        for entry in entries.flatten() {
-            if entry.file_name() == ".git" {
-                if dir != root {
-                    return true;
-                }
-                continue;
+        }
+        *remaining = remaining
+            .checked_sub(1)
+            .ok_or("worktree scan entry budget exceeded")?;
+        if name == ".git" {
+            if depth != 0 {
+                return Ok(true);
             }
-            if let Ok(metadata) = entry.metadata() {
-                if metadata.is_file() {
-                    if metadata.nlink() > 1 || metadata.len() > 32 * 1024 * 1024 {
-                        return true;
-                    }
-                } else if metadata.is_dir() {
-                    pending.push(entry.path());
+            continue;
+        }
+        let info = statat(directory.fd(), name, AtFlags::SYMLINK_NOFOLLOW)?;
+        match FileType::from_raw_mode(info.st_mode) {
+            FileType::RegularFile => {
+                if info.st_nlink > 1 || info.st_size > 32 * 1024 * 1024 {
+                    return Ok(true);
                 }
             }
+            FileType::Directory => {
+                let child = directory.closed_subdir(Path::new(name))?;
+                let opened = fstat(child.fd())?;
+                if !crate::fixture::same_file_version(&info, &opened) {
+                    return Err("worktree entry changed during scan".into());
+                }
+                if scan_worktree(&child, remaining, depth + 1)? {
+                    return Ok(true);
+                }
+            }
+            FileType::Symlink => {}
+            _ => return Ok(true),
         }
     }
-    false
+    Ok(false)
 }
 
 // Mirror Python inspect_source: sum regular files under .git recursively.
@@ -1006,10 +1032,10 @@ pub(super) fn project_git_inspect(
     workspace_id: &str,
 ) -> Result<Payload, Failure> {
     let repo = resolve_repo(fixture, workspace_id)?;
-    if nested_repository(&repo.root) {
+    let scope = crate::project_catalog::registered_git(fixture, workspace_id)?;
+    if nested_repository(&scope.worktree) {
         return Err("registered workspace is not the sole Git repository root".into());
     }
-    let scope = crate::project_catalog::registered_git(fixture, workspace_id)?;
     scope.check_status_config(GIT_TIMEOUT)?;
     let index = git_checked(&repo.root, &repo.gitdir, &["ls-files", "--stage"])?;
     if index.lines().any(|line| line.starts_with("160000 ")) {
@@ -2586,6 +2612,29 @@ pub(super) fn workspace_unregister(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktree_scan_bounds_entries_and_does_not_follow_symlinks() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let catalog = root.join("catalog");
+            let outside = root.join("outside");
+            fs::create_dir_all(outside.join(".git"))?;
+            fs::write(catalog.join("a"), b"a")?;
+            fs::write(catalog.join("b"), b"b")?;
+            std::os::unix::fs::symlink(&outside, catalog.join("link"))?;
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let tree = fixture.root().closed_subdir(Path::new("catalog"))?;
+            let mut small_budget = 1;
+            assert!(scan_worktree(&tree, &mut small_budget, 0).is_err());
+            assert!(!nested_repository(&tree));
+            fs::create_dir_all(catalog.join("child/.git"))?;
+            assert!(nested_repository(&tree));
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
 
     #[test]
     fn branch_names_reject_ref_metacharacters_and_empty_segments() {

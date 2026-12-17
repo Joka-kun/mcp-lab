@@ -139,7 +139,7 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
             GIT_FAILED
         }
     })?;
-    if crate::extras::nested_repository(&repository.path) {
+    if crate::extras::nested_repository(&repository.worktree) {
         return Err(GIT_FAILED.into());
     }
     // _workspace(workspace_id, include_branch=True): toplevel, HEAD, branch.
