@@ -3019,6 +3019,30 @@ fn verify_published_migration(
     Ok(digest)
 }
 
+// Serialize migration and rollback across disposable MCP processes without
+// creating a lock file that could survive a rejected operation.
+struct MigrationLock(fs::File);
+
+impl Drop for MigrationLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn migration_lock(fixture: &Fixture<'_>) -> Result<MigrationLock, Failure> {
+    let fd = openat(
+        fixture.root().fd(),
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let file = fs::File::from(fd);
+    crate::fixture::require_owner_only(&fstat(&file)?)?;
+    file.try_lock()
+        .map_err(|_| "another store migration or rollback is in progress")?;
+    Ok(MigrationLock(file))
+}
+
 fn prepare_migration_receipt(
     fixture: &Fixture<'_>,
     workspace_id: &str,
@@ -3043,6 +3067,9 @@ fn prepare_migration_receipt(
     }
     if parent.lexists("receipt.json")? {
         return Err("this workspace already has a recorded migration".into());
+    }
+    if parent.lexists("rollback")? {
+        return Err("previous rollback cleanup is pending; preserve remaining copies".into());
     }
     Ok(parent)
 }
@@ -3108,6 +3135,7 @@ pub(super) fn workspace_store_migrate(
         return Err("a preview digest from workspace_store_migration_preview is required".into());
     }
     fixture.require_writable()?;
+    let _migration_lock = migration_lock(fixture)?;
     let (plan, root) = migrate_plan(fixture, &request.workspace_id)?;
     let digest = plan
         .get("preview_sha256")
@@ -3219,6 +3247,7 @@ pub(super) fn workspace_migration_rollback(
     }
     check_workspace_id(workspace_id)?;
     fixture.require_writable()?;
+    let _migration_lock = migration_lock(fixture)?;
     // Resolve the receipt below the pinned fixture, without following links
     // or crossing mounts. Missing and unsafe receipts are distinct failures.
     let missing = |error: Failure| -> Failure {
@@ -3240,171 +3269,270 @@ pub(super) fn workspace_migration_rollback(
         .map_err(missing)?;
     let recorded: serde_json::Value =
         crate::parse_unique_json(&data).map_err(|_| "unsupported migration receipt schema")?;
-    drop(data);
     if recorded.get("schema").and_then(|v| v.as_i64()) != Some(1) {
         return Err("unsupported migration receipt schema".into());
     }
     if recorded.get("workspace_id").and_then(|v| v.as_str()) != Some(workspace_id) {
         return Err("migration receipt workspace identity mismatch".into());
     }
-    let db = fixture.database()?;
-    db.execute_batch("BEGIN")?;
-    let root = db
-        .query_row(
-            "SELECT root_path FROM workspaces WHERE id = ?1",
-            [workspace_id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-        .map(PathBuf::from)
-        .ok_or("a registered workspace ID is required")?;
-    if crate::inventory::workspace_unregister_preview_counts(&db, workspace_id)? != (0, 0, 0) {
-        return Err("workspace has active workflows".into());
-    }
-    drop(db);
-    if recorded.get("path").and_then(|v| v.as_str()) != Some(root.display().to_string().as_str()) {
-        return Err("the workspace path changed since the migration".into());
-    }
-    let kinds = recorded
-        .get("kinds")
-        .and_then(|v| v.as_object())
-        .ok_or("the migration receipt lists no relocated trees")?;
-    if kinds.is_empty()
-        || !kinds
-            .keys()
-            .all(|k| matches!(k.as_str(), "beads" | "specs"))
-    {
-        return Err("the migration receipt lists an unknown tree".into());
-    }
-    let state = fixture.path().join("state");
-    // Validate every recorded store before creating or moving anything.
-    // A changed second store must not partially restore the first one.
-    let mut moves = Vec::with_capacity(kinds.len());
-    for (kind, entry) in kinds {
-        let target = PathBuf::from(
-            entry
-                .get("target")
-                .and_then(|v| v.as_str())
-                .ok_or("malformed receipt")?,
-        );
-        let quarantine = PathBuf::from(
-            entry
-                .get("quarantine")
-                .and_then(|v| v.as_str())
-                .ok_or("malformed receipt")?,
-        );
-        let source = root.join(if kind == "beads" {
-            ".beads"
-        } else {
-            "openspec"
-        });
-        if target != state.join(kind).join(workspace_id) {
-            return Err("the private store path changed since the migration".into());
-        }
-        let expected_quarantine = if kind == "beads" {
-            root.join(".migrated")
-        } else {
-            let stamp = recorded
-                .get("created_at")
-                .and_then(|v| v.as_str())
-                .filter(|stamp| {
-                    !stamp.is_empty()
-                        && stamp.len() <= 64
-                        && stamp.bytes().all(|b| {
-                            b.is_ascii_alphanumeric()
-                                || matches!(b, b'-' | b'_' | b':' | b'.' | b'+')
-                        })
-                })
-                .ok_or("malformed migration quarantine timestamp")?;
-            root.join(format!("openspec.migrated-{stamp}"))
-        };
-        if quarantine != expected_quarantine {
-            return Err("quarantine path does not match the recorded migration".into());
-        }
-        if crate::store_migration::path_exists(fixture, &source)? {
-            return Err("the original directory already exists; inspect both paths".into());
-        }
-        if crate::store_migration::tree_digest_path(fixture, &target, kind == "beads")?
-            != entry.get("digest").and_then(|v| v.as_str()).unwrap_or("")
-        {
-            return Err(format!(
-                "{kind} changed after migration; export the private store before rolling back"
+    let mut created = false;
+    let mut completed = Vec::new();
+    // Opening the write transaction also lets SQLite recover a hot rollback
+    // journal left by the interrupted attempt. Keep the active-work check
+    // and binding update in the same transaction as the filesystem moves.
+    let result = fixture.write(|tx| {
+        let root = tx
+            .query_row(
+                "SELECT root_path FROM workspaces WHERE id = ?1",
+                [workspace_id],
+                |row| row.get::<_, String>(0),
             )
-            .into());
+            .optional()?
+            .map(PathBuf::from)
+            .ok_or("a registered workspace ID is required")?;
+        if crate::inventory::workspace_unregister_preview_counts(tx, workspace_id)? != (0, 0, 0) {
+            return Err("workspace has active workflows".into());
         }
-        if crate::store_migration::tree_digest_path(fixture, &quarantine, kind == "beads")?
-            != entry.get("snapshot").and_then(|v| v.as_str()).unwrap_or("")
+        if recorded.get("path").and_then(|v| v.as_str())
+            != Some(root.display().to_string().as_str())
         {
-            return Err(
-                format!("{kind} quarantine changed after migration; inspect both paths").into(),
-            );
+            return Err("the workspace path changed since the migration".into());
         }
-        moves.push((kind, target, quarantine, source));
-    }
-    let retired = state.join(format!("rollback-{}", Uuid::new_v4().simple()));
-    fs::create_dir(&retired)?;
-    let mut restored = serde_json::Map::new();
-    let mut completed = Vec::with_capacity(moves.len());
-    let mut move_all = || -> Result<(), Failure> {
-        for (kind, target, quarantine, source) in &moves {
-            let retired_target = retired.join(kind);
-            crate::store_migration::rename_path(fixture, target, &retired_target)?;
-            if let Err(error) = crate::store_migration::rename_path(fixture, quarantine, source) {
-                if let Err(undo) =
-                    crate::store_migration::rename_path(fixture, &retired_target, target)
-                {
-                    return Err(format!("{error}; target restore failed: {undo}").into());
+        let kinds = recorded
+            .get("kinds")
+            .and_then(|v| v.as_object())
+            .ok_or("the migration receipt lists no relocated trees")?;
+        if kinds.is_empty()
+            || !kinds
+                .keys()
+                .all(|k| matches!(k.as_str(), "beads" | "specs"))
+        {
+            return Err("the migration receipt lists an unknown tree".into());
+        }
+        let state = fixture.path().join("state");
+        let retired_path = state.join("migrated").join(workspace_id).join("rollback");
+        let existing = if receipt_dir.lexists("rollback")? {
+            let dir = receipt_dir.closed_subdir(Path::new("rollback"))?;
+            crate::fixture::require_owner_only(&fstat(dir.fd())?)?;
+            for entry in dir.entries()? {
+                let entry = entry?;
+                let name = entry.file_name().to_str()?;
+                if !matches!(name, "." | "..") && !kinds.contains_key(name) {
+                    return Err("unexpected entry in rollback directory".into());
                 }
-                return Err(error);
             }
-            completed.push((target, quarantine, source, retired_target));
-            restored.insert(
-                (*kind).clone(),
-                serde_json::json!(source.display().to_string()),
+            Some(dir)
+        } else {
+            None
+        };
+        // Validate every recorded store before creating or moving anything.
+        // A changed second store must not partially restore the first one.
+        let mut moves = Vec::with_capacity(kinds.len());
+        for (kind, entry) in kinds {
+            let target = PathBuf::from(
+                entry
+                    .get("target")
+                    .and_then(|v| v.as_str())
+                    .ok_or("malformed receipt")?,
             );
+            let quarantine = PathBuf::from(
+                entry
+                    .get("quarantine")
+                    .and_then(|v| v.as_str())
+                    .ok_or("malformed receipt")?,
+            );
+            let source = root.join(if kind == "beads" {
+                ".beads"
+            } else {
+                "openspec"
+            });
+            if target != state.join(kind).join(workspace_id) {
+                return Err("the private store path changed since the migration".into());
+            }
+            let expected_quarantine = if kind == "beads" {
+                root.join(".migrated")
+            } else {
+                let stamp = recorded
+                    .get("created_at")
+                    .and_then(|v| v.as_str())
+                    .filter(|stamp| {
+                        !stamp.is_empty()
+                            && stamp.len() <= 64
+                            && stamp.bytes().all(|b| {
+                                b.is_ascii_alphanumeric()
+                                    || matches!(b, b'-' | b'_' | b':' | b'.' | b'+')
+                            })
+                    })
+                    .ok_or("malformed migration quarantine timestamp")?;
+                root.join(format!("openspec.migrated-{stamp}"))
+            };
+            if quarantine != expected_quarantine {
+                return Err("quarantine path does not match the recorded migration".into());
+            }
+            let retired_target = retired_path.join(kind);
+            let already_retired = match &existing {
+                Some(dir) => dir.lexists(kind)?,
+                None => false,
+            };
+            let target_exists = crate::store_migration::path_exists(fixture, &target)?;
+            let source_exists = crate::store_migration::path_exists(fixture, &source)?;
+            let quarantine_exists = crate::store_migration::path_exists(fixture, &quarantine)?;
+            if target_exists == already_retired
+                || source_exists == quarantine_exists
+                || (source_exists && !already_retired)
+            {
+                return Err("ambiguous migration rollback state; preserve all trees".into());
+            }
+            let private_copy = if already_retired {
+                &retired_target
+            } else {
+                &target
+            };
+            if crate::store_migration::tree_digest_path(fixture, private_copy, kind == "beads")?
+                != entry.get("digest").and_then(|v| v.as_str()).unwrap_or("")
+            {
+                return Err(format!(
+                    "{kind} changed after migration; export the private store before rolling back"
+                )
+                .into());
+            }
+            let original = if source_exists { &source } else { &quarantine };
+            if crate::store_migration::tree_digest_path(fixture, original, kind == "beads")?
+                != entry.get("snapshot").and_then(|v| v.as_str()).unwrap_or("")
+            {
+                return Err(format!(
+                    "{kind} quarantine changed after migration; inspect both paths"
+                )
+                .into());
+            }
+            moves.push((
+                kind,
+                target,
+                quarantine,
+                source,
+                retired_target,
+                already_retired,
+                source_exists,
+            ));
         }
-        Ok(())
-    };
-    let result = if kinds.contains_key("specs") {
-        fixture.write(|tx| {
-            // The restored OpenSpec tree is local. Legacy Rust receipts did
-            // not capture the original binding; never delete an existing Git
-            // anchor or infer one from those receipts.
+        // A private, receipt-relative directory is the durable rollback intent.
+        // Its children encode progress without a second per-step journal.
+        let retired = match existing {
+            Some(dir) => dir,
+            None => {
+                mkdirat(receipt_dir.fd(), "rollback", Mode::from_raw_mode(0o700))?;
+                created = true;
+                fsync(receipt_dir.fd())?;
+                receipt_dir.closed_subdir(Path::new("rollback"))?
+            }
+        };
+        if kinds.contains_key("specs") {
+            // Legacy Rust receipts did not capture the original binding.
+            // Release the private claim without deleting an existing Git anchor.
             tx.execute(
                 "UPDATE workspace_bindings SET private_specs = 0 WHERE workspace_id = ?1",
                 [workspace_id],
             )?;
-            move_all()
-        })
-    } else {
-        move_all()
-    };
-    if let Err(error) = result {
-        for (target, quarantine, source, retired_target) in completed.into_iter().rev() {
-            if let Err(undo) = crate::store_migration::rename_path(fixture, source, quarantine)
-                .and_then(|_| crate::store_migration::rename_path(fixture, &retired_target, target))
-            {
-                return Err(format!(
-                    "{error}; rollback compensation failed: {undo}; receipt retained"
-                )
-                .into());
-            }
         }
-        let _ = fs::remove_dir(&retired);
-        return Err(error);
-    }
-    unlinkat(receipt_dir.fd(), "receipt.json", AtFlags::empty())?;
-    if let Ok(current) = parent.closed_subdir(Path::new(workspace_id))
-        && current.same_directory(&receipt_dir).unwrap_or(false)
+        let mut restored = serde_json::Map::new();
+        for (kind, target, quarantine, source, retired_target, already_retired, already_restored) in
+            moves
+        {
+            if !already_retired {
+                crate::store_migration::rename_path(fixture, &target, &retired_target)?;
+                completed.push((target, retired_target));
+                rollback_crash("rollback-crash-after-retire");
+            }
+            if !already_restored {
+                crate::store_migration::rename_path(fixture, &quarantine, &source)?;
+                completed.push((quarantine, source.clone()));
+                rollback_crash("rollback-crash-after-restore");
+            }
+            restored.insert(
+                kind.clone(),
+                serde_json::json!(source.display().to_string()),
+            );
+        }
+        Ok((restored, retired, retired_path))
+    });
+    let (restored, retired, retired_path) = match result {
+        Ok(value) => value,
+        Err(error) => {
+            // Undo only the moves completed in this attempt. Older partial
+            // progress remains recorded and can be retried explicitly.
+            for (old, new) in completed.into_iter().rev() {
+                if let Err(undo) = crate::store_migration::rename_path(fixture, &new, &old) {
+                    return Err(format!(
+                        "{error}; rollback compensation failed: {undo}; receipt retained"
+                    )
+                    .into());
+                }
+            }
+            if created {
+                let _ = unlinkat(receipt_dir.fd(), "rollback", AtFlags::REMOVEDIR);
+                let _ = fsync(receipt_dir.fd());
+            }
+            return Err(error);
+        }
+    };
+    rollback_crash("rollback-crash-after-commit");
+    let current = parent.closed_subdir(Path::new(workspace_id))?;
+    if !current.same_directory(&receipt_dir)?
+        || !retired.same_directory(&receipt_dir.closed_subdir(Path::new("rollback"))?)?
     {
-        let _ = unlinkat(parent.fd(), workspace_id, AtFlags::REMOVEDIR);
+        return Err("rollback receipt directory changed; preserve all remaining copies".into());
     }
-    let _ = crate::store_migration::remove_tree_path(fixture, &retired);
-    Payload::object(serde_json::json!({
+    if receipt_dir.read_file("receipt.json", crate::migration_receipt::MAX_RECEIPT)? != data {
+        return Err("rollback receipt changed; preserve all remaining copies".into());
+    }
+    for (kind, source) in &restored {
+        let entry = &recorded["kinds"][kind];
+        let source = Path::new(source.as_str().ok_or("invalid restored path")?);
+        if crate::store_migration::tree_digest_path(fixture, source, kind == "beads")?
+            != entry["snapshot"].as_str().unwrap_or("")
+        {
+            return Err("restored tree changed; preserve all remaining copies".into());
+        }
+    }
+    // Do not discard the retired copies until receipt deletion is durable.
+    unlinkat(receipt_dir.fd(), "receipt.json", AtFlags::empty())?;
+    fsync(receipt_dir.fd())?;
+    let cleanup = (|| -> Result<(), Failure> {
+        for kind in restored.keys() {
+            let copy = retired_path.join(kind);
+            if crate::store_migration::tree_digest_path(fixture, &copy, kind == "beads")?
+                != recorded["kinds"][kind]["digest"].as_str().unwrap_or("")
+            {
+                return Err("retired tree changed; preserve remaining copies".into());
+            }
+            crate::store_migration::remove_tree_path(fixture, &copy)?;
+        }
+        unlinkat(receipt_dir.fd(), "rollback", AtFlags::REMOVEDIR)?;
+        fsync(receipt_dir.fd())?;
+        Ok(())
+    })();
+    let mut payload = serde_json::json!({
         "status": "rolled back",
         "workspace_id": workspace_id,
         "restored": restored,
-    }))
+    });
+    if cleanup.is_err() {
+        payload["cleanup_pending"] = serde_json::json!(retired_path);
+    } else if let Ok(current) = parent.closed_subdir(Path::new(workspace_id))
+        && current.same_directory(&receipt_dir).unwrap_or(false)
+    {
+        let _ = unlinkat(parent.fd(), workspace_id, AtFlags::REMOVEDIR);
+        let _ = fsync(parent.fd());
+    }
+    Payload::object(payload)
+}
+
+fn rollback_crash(stage: &str) {
+    // Fault injection is only reached from the explicitly writable,
+    // disposable fixture. Exit without running transaction destructors.
+    if crate::store_migration::fault_inject(stage) {
+        std::process::exit(86);
+    }
 }
 
 #[derive(Deserialize)]

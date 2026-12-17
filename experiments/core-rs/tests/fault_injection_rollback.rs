@@ -490,3 +490,201 @@ fn rollback_binding_failure_preserves_published_store_and_receipt() {
         .unwrap();
     assert_eq!(private, 1);
 }
+
+#[test]
+fn rollback_resumes_after_interrupted_renames_and_commit() {
+    for phase in ["retired", "restored", "committed"] {
+        let fixture = Fixture::new();
+        let mut server = Server::start(&fixture, None);
+        let (is_error, detail) = migrate(&mut server);
+        assert!(!is_error, "migration failed: {detail}");
+        drop(server);
+        let receipt_path = fixture.receipt();
+        let receipt: Value = serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+        let quarantine = Path::new(receipt["kinds"]["specs"]["quarantine"].as_str().unwrap());
+        let retired = receipt_path.parent().unwrap().join("rollback");
+        fs::create_dir(&retired).unwrap();
+        fs::set_permissions(&retired, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::rename(fixture.target(), retired.join("specs")).unwrap();
+        if phase != "retired" {
+            fs::rename(quarantine, fixture.ws().join("openspec")).unwrap();
+        }
+        if phase == "committed" {
+            Connection::open(fixture.db())
+                .unwrap()
+                .execute(
+                    "UPDATE workspace_bindings SET private_specs=0 WHERE workspace_id=?1",
+                    [WORKSPACE_ID],
+                )
+                .unwrap();
+        }
+        let mut restarted = Server::start(&fixture, None);
+        let (is_error, detail) = restarted.call(
+            4,
+            "workspace_migration_rollback",
+            json!({"workspace_id":WORKSPACE_ID,"confirmed":true}),
+        );
+        assert!(!is_error, "{phase}: {detail}");
+        assert_eq!(
+            fs::read(fixture.ws().join("openspec/spec.md")).unwrap(),
+            ORIGINAL
+        );
+        assert!(!fixture.target().exists());
+        assert!(!receipt_path.exists());
+        assert!(!retired.exists());
+        let private: i64 = Connection::open(fixture.db())
+            .unwrap()
+            .query_row(
+                "SELECT private_specs FROM workspace_bindings WHERE workspace_id=?1",
+                [WORKSPACE_ID],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(private, 0);
+    }
+}
+
+fn stop_during_rollback(fixture: &Fixture, stage: &str) {
+    let mut server = Server::start(fixture, Some(stage));
+    server.send(json!({"jsonrpc":"2.0","id":4,"method":"tools/call",
+        "params":{"name":"workspace_migration_rollback","arguments":{
+            "workspace_id":WORKSPACE_ID,"confirmed":true}}}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = server.child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(86), "{stage}: {status}");
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{stage}: process did not exit"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn rollback_recovers_after_real_process_exit_for_one_and_two_stores() {
+    for with_beads in [false, true] {
+        for stage in [
+            "rollback-crash-after-retire",
+            "rollback-crash-after-restore",
+            "rollback-crash-after-commit",
+        ] {
+            let fixture = Fixture::new();
+            if with_beads {
+                let beads = fixture.ws().join(".beads");
+                fs::create_dir_all(beads.join("embeddeddolt")).unwrap();
+                fs::write(beads.join("config.yaml"), b"fixture: true\n").unwrap();
+                fs::write(beads.join("embeddeddolt/data"), b"beads original").unwrap();
+            }
+            let mut initial = Server::start(&fixture, None);
+            let (is_error, detail) = migrate(&mut initial);
+            assert!(!is_error, "migration failed: {detail}");
+            drop(initial);
+            let receipt_before = fs::read(fixture.receipt()).unwrap();
+            stop_during_rollback(&fixture, stage);
+            assert_eq!(fs::read(fixture.receipt()).unwrap(), receipt_before);
+            let retired = fixture.receipt().parent().unwrap().join("rollback");
+            let first = if with_beads { "beads" } else { "specs" };
+            assert!(retired.join(first).is_dir(), "{stage}: no durable progress");
+            // Do not open the database here: the new MCP process must
+            // recover any rollback journal left by the original process.
+            let mut restarted = Server::start(&fixture, None);
+            let (is_error, detail) = restarted.call(
+                4,
+                "workspace_migration_rollback",
+                json!({"workspace_id":WORKSPACE_ID,"confirmed":true}),
+            );
+            assert!(!is_error, "{stage}, beads={with_beads}: {detail}");
+            assert_eq!(
+                fs::read(fixture.ws().join("openspec/spec.md")).unwrap(),
+                ORIGINAL
+            );
+            if with_beads {
+                assert_eq!(
+                    fs::read(fixture.ws().join(".beads/embeddeddolt/data")).unwrap(),
+                    b"beads original"
+                );
+                assert!(!fixture.state().join("beads").join(WORKSPACE_ID).exists());
+            }
+            assert!(!fixture.target().exists());
+            assert!(!fixture.receipt().exists());
+            assert!(!retired.exists());
+            let private: i64 = Connection::open(fixture.db())
+                .unwrap()
+                .query_row(
+                    "SELECT private_specs FROM workspace_bindings WHERE workspace_id=?1",
+                    [WORKSPACE_ID],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(private, 0);
+        }
+    }
+}
+
+#[test]
+fn rollback_refuses_changed_retired_copy_after_process_exit() {
+    let fixture = Fixture::new();
+    let mut server = Server::start(&fixture, None);
+    let (is_error, detail) = migrate(&mut server);
+    assert!(!is_error, "migration failed: {detail}");
+    drop(server);
+    let receipt_before = fs::read(fixture.receipt()).unwrap();
+    let receipt: Value = serde_json::from_slice(&receipt_before).unwrap();
+    let quarantine = Path::new(receipt["kinds"]["specs"]["quarantine"].as_str().unwrap());
+    stop_during_rollback(&fixture, "rollback-crash-after-retire");
+    let retired = fixture
+        .receipt()
+        .parent()
+        .unwrap()
+        .join("rollback/specs/spec.md");
+    fs::write(&retired, b"changed after interruption").unwrap();
+    let mut restarted = Server::start(&fixture, None);
+    let (is_error, detail) = restarted.call(
+        4,
+        "workspace_migration_rollback",
+        json!({"workspace_id":WORKSPACE_ID,"confirmed":true}),
+    );
+    assert!(is_error, "unexpected recovery: {detail}");
+    assert_eq!(fs::read(&retired).unwrap(), b"changed after interruption");
+    assert_eq!(fs::read(quarantine.join("spec.md")).unwrap(), ORIGINAL);
+    assert_eq!(fs::read(fixture.receipt()).unwrap(), receipt_before);
+    assert!(!fixture.ws().join("openspec").exists());
+    assert!(!fixture.target().exists());
+}
+
+#[test]
+fn rollback_refuses_concurrent_migration_lock_without_side_effects() {
+    let fixture = Fixture::new();
+    let mut server = Server::start(&fixture, None);
+    let (is_error, detail) = migrate(&mut server);
+    assert!(!is_error, "migration failed: {detail}");
+    let receipt_before = fs::read(fixture.receipt()).unwrap();
+    let lock = fs::File::open(&fixture.root).unwrap();
+    lock.try_lock().unwrap();
+    let (is_error, detail) = server.call(
+        4,
+        "workspace_migration_rollback",
+        json!({"workspace_id":WORKSPACE_ID,"confirmed":true}),
+    );
+    assert!(is_error, "unexpected rollback: {detail}");
+    assert_eq!(fs::read(fixture.receipt()).unwrap(), receipt_before);
+    assert!(fixture.target().is_dir());
+    assert!(
+        !fixture
+            .receipt()
+            .parent()
+            .unwrap()
+            .join("rollback")
+            .exists()
+    );
+    lock.unlock().unwrap();
+    let (is_error, detail) = server.call(
+        5,
+        "workspace_migration_rollback",
+        json!({"workspace_id":WORKSPACE_ID,"confirmed":true}),
+    );
+    assert!(!is_error, "rollback after unlock failed: {detail}");
+}
