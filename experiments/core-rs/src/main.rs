@@ -2112,8 +2112,23 @@ mod access_policy_tests {
         }
     }
 
+    // Test harness only. The Python oracle derives its expectations from
+    // create_server independently of DESCRIPTORS and access_class.
     #[test]
-    fn restricted_profiles_match_the_python_access_contract() {
+    #[ignore = "exercised by check_access_parity.py"]
+    fn emit_role_ceiling() {
+        let mut matrix = std::collections::BTreeMap::new();
+        for (descriptor, _, _) in DESCRIPTORS {
+            let tool: Tool = serde_json::from_str(descriptor).unwrap();
+            let allowed = [Profile::Full, Profile::ReadOnly, Profile::ProjectManagement]
+                .map(|profile| permission_allowed(&tool.name, profile, true, None));
+            assert!(matrix.insert(tool.name, allowed).is_none());
+        }
+        println!("ROLE_CEILING={}", serde_json::to_string(&matrix).unwrap());
+    }
+
+    #[test]
+    fn roles_match_the_declared_access_classes() {
         for (descriptor, _, _) in DESCRIPTORS {
             let tool: Tool = serde_json::from_str(descriptor).unwrap();
             let class = access_class(&tool.name).unwrap();
