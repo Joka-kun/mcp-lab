@@ -35,6 +35,32 @@ cd "$root"
 mode="${1:-checks}"
 sha="$(git rev-parse --verify 'HEAD^{commit}')"
 tree="$(git rev-parse --verify "$sha^{tree}")"
+# Until Rust-only cutover is qualified, both runtimes and their test inputs
+# must exist in the exact commit. Do not let a partial Git tree qualify.
+require_runtime_tree() {
+    local path entry
+    for path in \
+        src/mcp_lab/server.py src/mcp_lab/cli.py src/mcp_lab/state.py \
+        tests/__init__.py pyproject.toml uv.lock \
+        experiments/core-rs/Cargo.toml experiments/core-rs/Cargo.lock \
+        experiments/core-rs/src/main.rs \
+        experiments/worker-rs/Cargo.toml experiments/worker-rs/Cargo.lock \
+        experiments/worker-rs/src/lib.rs \
+        Dockerfile Dockerfile.worker compose.yaml versions/components.lock.json \
+        .github/workflows/ci.yml .github/workflows/core-rs-parity.yml
+    do
+        entry="$(git ls-tree "$sha" -- "$path")" || return 1
+        if [[ "$entry" != "100644 blob "* && "$entry" != "100755 blob "* ]]; then
+            echo "Qualification requires tracked regular file: $path" >&2
+            return 1
+        fi
+        if [[ ! -f "$path" || -L "$path" ]]; then
+            echo "Qualification checkout is missing regular file: $path" >&2
+            return 1
+        fi
+    done
+}
+require_runtime_tree
 state="${MCP_LAB_CI_STATE_DIR:-$(mktemp -d)}"
 receipt="${MCP_LAB_CI_RECEIPT:-$state/ci-receipt.json}"
 mkdir -p "$state" "$(dirname "$receipt")"
