@@ -460,6 +460,19 @@ fn verify_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Map<String, V
     Ok(manifest)
 }
 
+fn write_backup_manifest(dest: &impl rustix::fd::AsFd, manifest: &Value) -> Result<(), Failure> {
+    let raw = crate::json_bytes_bounded(manifest, MAX_MANIFEST as usize, false)
+        .map_err(|_| LabError("backup manifest exceeds size limit"))?;
+    let receipt = rustix::fs::openat(
+        dest,
+        MANIFEST,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    File::from(receipt).write_all(&raw)?;
+    Ok(())
+}
+
 fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
     let root = fixture.root().fd();
     let dir = backups_dir(fixture)?;
@@ -494,13 +507,7 @@ fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
             .unwrap_or_default(),
         "files": files,
     });
-    let receipt = rustix::fs::openat(
-        &dest,
-        MANIFEST,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o600),
-    )?;
-    File::from(receipt).write_all(&serde_json::to_vec(&manifest)?)?;
+    write_backup_manifest(&dest, &manifest)?;
     Ok(BackupRef {
         id: id.clone(),
         path: format!("{BACKUP_DIR}/{id}"),
@@ -939,6 +946,32 @@ mod backup_tests {
             check_database(&File::open(&path)?).unwrap_err().to_string(),
             "backup SQLite integrity check failed"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn backup_manifest_write_enforces_reader_limit_and_no_replace() -> Result<(), Failure> {
+        let root = std::env::temp_dir().join(format!("mcp-lab-manifest-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let fd = rustix::fs::open(&root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        // Escaping expands each newline to two bytes; the encoded limit matters.
+        let oversized = json!({"files": "\n".repeat(MAX_MANIFEST as usize / 2)});
+        assert!(write_backup_manifest(&fd, &oversized).is_err());
+        assert!(!root.join(MANIFEST).exists());
+        let valid = json!("a".repeat(MAX_MANIFEST as usize - 2));
+        write_backup_manifest(&fd, &valid)?;
+        let bytes = std::fs::read(root.join(MANIFEST))?;
+        assert_eq!(bytes.len(), MAX_MANIFEST as usize);
+        assert_eq!(serde_json::from_slice::<Value>(&bytes)?, valid);
+        assert!(write_backup_manifest(&fd, &json!({})).is_err());
+        assert_eq!(std::fs::read(root.join(MANIFEST))?, bytes);
         Ok(())
     }
 
