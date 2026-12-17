@@ -959,6 +959,8 @@ enum Profile {
     ProjectManagement,
 }
 
+// FixtureWrite is separate from Full: local fixture mutations require the
+// explicit writable opt-in; Full alone only grants the role ceiling.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AccessClass {
     ReadOnly,
