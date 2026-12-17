@@ -1778,7 +1778,6 @@ mod tests {
         assert!(coverage_path(ws, "-flag").is_err());
     }
 
-
     fn sample_receipt() -> Value {
         json!({
             "schema_version": CBM_SCHEMA,
