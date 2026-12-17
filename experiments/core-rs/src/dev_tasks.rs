@@ -306,6 +306,15 @@ fn ready(store: &Store) -> Vec<Value> {
         .collect()
 }
 
+fn valid_search_query(query: &str) -> bool {
+    const MAX_QUERY_CHARS: usize = 256;
+    // UTF-8 needs at most four bytes per scalar. ASCII control bytes
+    // cannot occur inside a multibyte scalar.
+    query.len() <= MAX_QUERY_CHARS * 4
+        && (query.len() <= MAX_QUERY_CHARS || query.chars().count() <= MAX_QUERY_CHARS)
+        && !query.bytes().any(|byte| byte < 32)
+}
+
 fn search(
     store: &Store,
     query: &str,
@@ -314,7 +323,7 @@ fn search(
     brief: bool,
 ) -> Result<Vec<Value>, Failure> {
     let query = query.trim();
-    if query.chars().count() > 256 || query.chars().any(|c| (c as u32) < 32) {
+    if !valid_search_query(query) {
         return Err(err(
             "task search query must be at most 256 printable characters",
         ));
@@ -815,7 +824,7 @@ pub(super) fn dev_task_search(
 ) -> Result<Payload, Failure> {
     let workspace = workspace_id(&args)?;
     let query = optional_str(&args, "query")?.unwrap_or_default();
-    if query.chars().count() > 256 || query.chars().any(|c| (c as u32) < 32) {
+    if !valid_search_query(&query) {
         return Err(err(
             "task search query must be at most 256 printable characters",
         ));
@@ -1361,6 +1370,23 @@ mod tests {
         assert_eq!(std::fs::read(path.join("store/issues.json"))?, saved);
         assert_eq!(std::fs::read_dir(path.join("store"))?.count(), 1);
         Ok(())
+    }
+
+    #[test]
+    fn search_query_validation_matches_previous_contract() {
+        for scalar in ["a", "é", "界", "🙂", "\n", "\0", "\u{7f}", "\u{85}"] {
+            for length in [0, 1, 255, 256, 257, 1024, 1025] {
+                let query = scalar.repeat(length);
+                let old = query.chars().count() <= 256 && !query.chars().any(|c| (c as u32) < 32);
+                assert_eq!(valid_search_query(&query), old, "{scalar:?} x {length}");
+            }
+        }
+        let mixed = format!("{}{}", "a".repeat(128), "🙂".repeat(128));
+        assert!(valid_search_query(&mixed));
+        assert!(!valid_search_query(&format!("{mixed}a")));
+        assert!(!valid_search_query(&format!("{}x", "🙂".repeat(256))));
+        assert!(!valid_search_query(&"🙂".repeat(262_144)));
+        assert!(!valid_search_query("a\t🙂"));
     }
 
     #[test]
