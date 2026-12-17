@@ -204,15 +204,17 @@ def sample(kind, env, warm=0, *, name="project_list", command=None):
         return value, metrics
 
 
-def concurrent_reads(session, name, count, expected):
+def concurrent_reads(session, name, count, expected, arguments=None):
     """Issue one bounded burst over a single stdio connection.
 
     Drain output while a writer sends requests, so pipe backpressure cannot
     deadlock the client. The enclosing stdio context owns the deadline and
     reaps the child on failure; no independent server or state is introduced.
+    The same argument object is sent for each request.
     """
     if not 1 <= count <= 100:
         raise ValueError("burst size must be from 1 to 100")
+    params = call_params(name, arguments or {})
     ids = range(session.seq + 1, session.seq + count + 1)
     session.seq += count
     pending = set(ids)
@@ -221,7 +223,7 @@ def concurrent_reads(session, name, count, expected):
     def send():
         try:
             for request_id in ids:
-                session.send("tools/call", call_params(name), id=request_id)
+                session.send("tools/call", params, id=request_id)
         except Exception as error:
             errors.append(error)
 
