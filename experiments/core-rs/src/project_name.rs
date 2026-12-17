@@ -63,23 +63,37 @@ pub(super) fn python_word(c: char) -> bool {
         || (!c.is_ascii() && contains_range(&DATA.alphanumeric, c))
 }
 
-fn nfc(value: &str) -> Cow<'_, str> {
+const MAX_NAME_CHARS: usize = 80;
+
+// Bound the normalized output, not the pre-normalized scalar count: an
+// accepted name may contain decomposed sequences that NFC composes.
+fn bounded_nfc(value: &str) -> Option<Cow<'_, str>> {
     if value.is_ascii() {
-        return Cow::Borrowed(value);
+        return (value.len() <= MAX_NAME_CHARS).then_some(Cow::Borrowed(value));
     }
     let mut normalized = String::new();
+    let mut remaining = MAX_NAME_CHARS;
+    let mut append = |ch| {
+        remaining = remaining.checked_sub(1)?;
+        normalized.push(ch);
+        Some(())
+    };
     let mut start = 0;
     for (index, c) in value.char_indices() {
         if contains_range(&DATA.unassigned, c) {
             // UAX #15: preserve earlier unassigned scalars as combining-class
             // zero boundaries when using a newer normalization implementation.
-            normalized.extend(value[start..index].nfc());
-            normalized.push(c);
+            for ch in value[start..index].nfc() {
+                append(ch)?;
+            }
+            append(c)?;
             start = index + c.len_utf8();
         }
     }
-    normalized.extend(value[start..].nfc());
-    Cow::Owned(normalized)
+    for ch in value[start..].nfc() {
+        append(ch)?;
+    }
+    Some(Cow::Owned(normalized))
 }
 
 pub(super) fn fold(value: &str) -> String {
@@ -130,8 +144,9 @@ impl std::fmt::Display for NameError {
 impl std::error::Error for NameError {}
 
 pub(super) fn name(value: &str) -> Result<(String, String), NameError> {
-    let normalized = nfc(value.trim_matches(python_whitespace));
-    if normalized.is_empty() || normalized.chars().count() > 80 {
+    let normalized = bounded_nfc(value.trim_matches(python_whitespace))
+        .ok_or(NameError("workspace name must contain 1-80 characters"))?;
+    if normalized.is_empty() {
         return Err(NameError("workspace name must contain 1-80 characters"));
     }
     if normalized.chars().any(|c| c.is_ascii_control()) {
@@ -229,6 +244,42 @@ mod tests {
             name(&format!("\0{}", "a".repeat(80))).unwrap_err().0,
             "workspace name must contain 1-80 characters"
         );
+    }
+
+    #[test]
+    fn bounded_normalization_matches_unbounded_reference() {
+        for scalar in [
+            "a",
+            "é",
+            "界",
+            "🙂",
+            "e\u{301}",
+            "A\u{1ad0}\u{301}",
+            "\u{1100}\u{1161}\u{11a8}",
+        ] {
+            for count in [0, 1, 26, 27, 79, 80, 81, 4096] {
+                let input = scalar.repeat(count);
+                let mut reference = String::new();
+                let mut start = 0;
+                for (index, ch) in input.char_indices() {
+                    if contains_range(&DATA.unassigned, ch) {
+                        reference.extend(input[start..index].nfc());
+                        reference.push(ch);
+                        start = index + ch.len_utf8();
+                    }
+                }
+                reference.extend(input[start..].nfc());
+                let expected =
+                    (reference.chars().count() <= MAX_NAME_CHARS).then_some(reference.as_str());
+                assert_eq!(
+                    bounded_nfc(&input).as_deref(),
+                    expected,
+                    "{scalar:?} x {count}"
+                );
+            }
+        }
+        // Reject large normalized output without retaining it.
+        assert!(bounded_nfc(&"é".repeat(262_144)).is_none());
     }
 
     #[test]
