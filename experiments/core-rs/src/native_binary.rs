@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{File, Metadata},
     io::{Read, Seek, Write},
-    os::unix::fs::MetadataExt,
+    os::{fd::AsRawFd, unix::fs::MetadataExt},
     path::Path,
 };
 pub(super) struct Pinned {
@@ -67,11 +67,11 @@ impl Pinned {
         })
     }
 
-    pub(super) fn executable<'a>(
+    pub(super) fn executable(
         &self,
         fixture: &Fixture<'_>,
-        cached: &'a mut Option<Sealed>,
-    ) -> Result<&'a File, Failure> {
+        cached: &mut Option<Sealed>,
+    ) -> Result<File, Failure> {
         let source = fixture
             .root()
             .subdir("native")
@@ -84,9 +84,50 @@ impl Pinned {
                     .map_err(|_| "missing pinned binary")?,
             );
         }
-        let file = &mut cached.as_mut().ok_or("missing pinned binary")?.file;
-        file.rewind().map_err(|_| "native component unavailable")?;
-        Ok(file)
+        let file = &cached.as_ref().ok_or("missing pinned binary")?.file;
+        // Opening the memfd through procfs creates a new open-file description
+        // with an independent offset. The cache's sealed descriptor is never
+        // rewound or shared with a running bwrap process.
+        open_read_handle(file)
+    }
+}
+
+fn open_read_handle(file: &File) -> Result<File, Failure> {
+    File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))
+        .map_err(|_| "native component unavailable".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn reopened_sealed_memfd_handles_have_independent_offsets() {
+        let mut cached = File::from(
+            memfd_create(
+                "mcp-lab-cache-test",
+                MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+            )
+            .unwrap(),
+        );
+        cached.write_all(b"abcdef").unwrap();
+        fcntl_add_seals(
+            &cached,
+            SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL,
+        )
+        .unwrap();
+
+        let mut first = open_read_handle(&cached).unwrap();
+        let mut second = open_read_handle(&cached).unwrap();
+        drop(cached);
+
+        let mut first_bytes = [0; 3];
+        let mut second_bytes = [0; 3];
+        first.read_exact(&mut first_bytes).unwrap();
+        second.read_exact(&mut second_bytes).unwrap();
+        assert_eq!(&first_bytes, b"abc");
+        assert_eq!(&second_bytes, b"abc");
     }
 }
 pub(super) fn system_library(name: &str) -> Result<std::path::PathBuf, Failure> {
