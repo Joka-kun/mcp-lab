@@ -247,3 +247,7 @@ Production updates require a separate owner confirmation.
 
 See [agent navigation](docs/agent-navigation.md), [delivery](docs/mcp-workflow.md)
 and [operator updates](docs/self-update.md).
+
+## Архитектурная чистка и перф (сессия 2026-12-17)
+
+Удалён мёртвый `deploy.container_health`; дубли `_utc_stamp`/`_remove` в `backup` и `store_migration` сведены в общий `mcp_lab._private`; `_workspace_profile_default` мемоизирован по `(raw, workspace_id, default_id)`, парсинг `MCP_LAB_DELIVERY_DESTINATIONS` в `dev_claim` мемоизирован по сырому значению. Полный набор: 11 предсуществующих ошибок окружения + 1 флаки (`test_qualification_coordinator`), регрессий по изменённым модулям нет.

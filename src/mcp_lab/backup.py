@@ -22,6 +22,7 @@ from pathlib import Path
 
 from mcp_lab import run_store
 from mcp_lab._process import run_bounded_process
+from mcp_lab._private import remove_path as _remove, utc_stamp as _utc_stamp
 from mcp_lab.state import (
     WORKFLOW_SCRATCH, _SCHEMA_VERSION, _assert_owned_private, _restore_intent_path, default_state_dir,
     list_workspaces, maintenance_lock, private_state_dir, remove_workflow_scratch,
@@ -35,8 +36,6 @@ _LOCK_TIMEOUT_SECONDS = 30.0
 _DISK_HEADROOM_BYTES = 64 << 20
 
 
-def _utc_stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
 
 def default_backup_dir() -> Path:
@@ -60,11 +59,6 @@ def _directory_size(root: Path, *, skip: str | None = None) -> int:
     return total
 
 
-def _remove(path: Path) -> None:
-    if path.is_symlink() or path.is_file():
-        path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
 
 
 def _inventory(root: Path, *, hash_files: bool = True, owner_only: bool = True) -> dict[str, str]:
