@@ -170,21 +170,48 @@ fn group_path(group: &str) -> Option<&str> {
 
 fn cpulist(text: &str) -> Option<u32> {
     let mut count = 0u32;
+    let mut last_end = None;
     for range in text.trim().split(',') {
         let index = |s: &str| {
             (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
                 .then(|| s.parse::<u32>().ok())
                 .flatten()
         };
-        let width = if let Some((lo, hi)) = range.split_once('-') {
-            index(hi)?.checked_sub(index(lo)?)?.checked_add(1)?
+        let (lo, hi) = if let Some((lo, hi)) = range.split_once('-') {
+            (index(lo)?, index(hi)?)
         } else {
-            index(range)?;
-            1
+            let cpu = index(range)?;
+            (cpu, cpu)
         };
+        // Linux emits ascending, disjoint ranges. Reject corrupt input rather
+        // than double-counting CPUs and overstating admission capacity.
+        if last_end.is_some_and(|end| lo <= end) {
+            return None;
+        }
+        let width = hi.checked_sub(lo)?.checked_add(1)?;
         count = count.checked_add(width)?;
+        last_end = Some(hi);
     }
     (count != 0).then_some(count)
+}
+
+#[test]
+fn cpulist_counts_disjoint_ranges_and_refuses_invalid_capacity() {
+    for (input, expected) in [
+        ("0-3,8\n", Some(5)),
+        ("0,1-3,7", Some(5)),
+        ("4294967295", Some(1)),
+        ("0,0", None),
+        ("0-3,2-5", None),
+        ("0-3,3", None),
+        ("8,0-3", None),
+        ("9-1", None),
+        ("0-4294967295", None),
+        ("0,", None),
+        ("", None),
+    ] {
+        assert_eq!(cpulist(input), expected, "{input:?}");
+    }
 }
 
 fn quota_fraction(quota: i128, period: i128) -> Option<f64> {
