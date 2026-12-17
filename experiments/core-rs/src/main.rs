@@ -1433,6 +1433,27 @@ impl ServerHandler for Spike {
             permission_allowed_for_class(access, self.profile, writable, params.arguments.as_ref());
         // Permission must be checked before processing arguments or touching the fixture.
         if !permitted {
+            // A full-profile request for these filesystem operations can
+            // fail the fixture opt-in independently of the connection role.
+            // Report the static reason without opening the fixture or
+            // processing arguments. Keep legacy role denials separate.
+            if self.profile == Profile::Full
+                && !writable
+                && matches!(
+                    read,
+                    FixtureTool::ProjectImport
+                        | FixtureTool::ProjectMove
+                        | FixtureTool::ProjectGitMergePreview
+                        | FixtureTool::ProjectGitMergeApply
+                        | FixtureTool::WorkspaceStoreMigrate
+                        | FixtureTool::WorkspaceMigrationRollback
+                )
+            {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                    "{unavailable}: writable fixture was not explicitly selected"
+                ))])
+                .into());
+            }
             if write_tools {
                 return Err(ErrorData::invalid_params(
                     "this connection does not authorize the requested write operation",
