@@ -445,6 +445,19 @@ pub(super) fn documents_list(collection_id: &str, path: &str) -> Result<Payload,
         0
     };
     let fd = doc_open_dir(&root, &parts)?;
+    let (entries, truncated) = list_document_entries(fd, max_child_length)?;
+    Payload::object(json!({
+        "collection_id": collection_id,
+        "path": path,
+        "entries": entries,
+        "truncated": truncated,
+    }))
+}
+
+fn list_document_entries(
+    fd: OwnedFd,
+    max_child_length: usize,
+) -> Result<(Vec<Value>, bool), Failure> {
     let mut entries: Vec<Value> = Vec::new();
     let mut truncated = false;
     let dir = rustix::fs::Dir::read_from(&fd);
@@ -464,12 +477,20 @@ pub(super) fn documents_list(collection_id: &str, path: &str) -> Result<Payload,
         let Ok(entry) = entry else {
             continue;
         };
+        let filename = entry.file_name();
+        // Dir includes dot entries, unlike Python scandir.
+        if matches!(filename.to_bytes(), b"." | b"..") {
+            continue;
+        }
         scanned += 1;
-        let name = entry.file_name().to_string_lossy().into_owned();
+        // Never advertise a lossy alias for an inaccessible Linux filename.
+        let Ok(name) = filename.to_str() else {
+            continue;
+        };
         if name.len() > max_child_length {
             continue;
         }
-        if doc_parts(&name, false).is_err() {
+        if doc_parts(name, false).is_err() {
             continue;
         }
         let file_type = entry.file_type();
@@ -508,12 +529,7 @@ pub(super) fn documents_list(collection_id: &str, path: &str) -> Result<Payload,
         an.cmp(&bn)
             .then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
     });
-    Payload::object(json!({
-        "collection_id": collection_id,
-        "path": path,
-        "entries": entries,
-        "truncated": truncated,
-    }))
+    Ok((entries, truncated))
 }
 
 fn read_document_data(mut file: std::fs::File, before: &Stat) -> Result<Vec<u8>, Failure> {
@@ -1987,6 +2003,33 @@ mod tests {
             "Codebase Memory receipt exceeds its size limit"
         );
         assert_eq!(growing.limit(), (limit - 1) as u64);
+    }
+
+    #[test]
+    fn documents_list_does_not_alias_non_utf8_names() -> Result<(), Failure> {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let root = std::env::temp_dir().join(format!("mcp-lab-doc-list-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        std::fs::write(root.join(OsStr::from_bytes(b"notes\xff.txt")), b"invalid")?;
+        std::fs::write(root.join("notes\u{fffd}.txt"), b"valid")?;
+        let fd = open(&root, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+        let (entries, truncated) = list_document_entries(fd, DOC_MAX_PATH)?;
+        assert!(!truncated);
+        assert_eq!(
+            entries,
+            vec![json!({
+                "name": "notes\u{fffd}.txt", "kind": "file",
+                "size_bytes": 5, "readable": true
+            })]
+        );
+        Ok(())
     }
 
     #[test]
