@@ -1,8 +1,9 @@
-//! Known-answer project/workspace inventory at the real Rust MCP stdio entry.
+//! Known-answer registry, catalog and read error checks at the Rust MCP stdio entry.
 use std::{
+    collections::HashSet,
     fs::{self, DirBuilder},
     io::{BufRead, BufReader, Read, Write},
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
@@ -44,9 +45,9 @@ impl StdioServer {
         let stdout = child.stdout.take().expect("piped stdout");
         let (sender, output) = mpsc::sync_channel(4);
         thread::spawn(move || {
-            // This exercise emits only a few small frames. Don't allow a
-            // malformed response to consume unbounded test-runner memory.
-            for line in BufReader::new(stdout.take(64 * 1024)).lines() {
+            // Allow one full catalog and several small responses, but don't
+            // let a malformed response consume unbounded test-runner memory.
+            for line in BufReader::new(stdout.take(256 * 1024)).lines() {
                 let Ok(frame) = line.and_then(|line| Ok(serde_json::from_str::<Value>(&line)?))
                 else {
                     return;
@@ -69,12 +70,36 @@ impl StdioServer {
         Ok(())
     }
 
-    fn request(&mut self, id: u32, method: &str, params: Value) -> Result<Value, Error> {
+    fn request_frame(&mut self, id: u32, method: &str, params: Value) -> Result<Value, Error> {
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
         let frame = self.output.recv_timeout(Duration::from_secs(10))?;
         assert_eq!(frame["id"], id, "{frame}");
+        Ok(frame)
+    }
+
+    fn request(&mut self, id: u32, method: &str, params: Value) -> Result<Value, Error> {
+        let frame = self.request_frame(id, method, params)?;
         assert!(!frame.as_object().unwrap().contains_key("error"), "{frame}");
         Ok(frame["result"].clone())
+    }
+
+    fn initialize(&mut self) -> Result<(), Error> {
+        let initialized = self.request(
+            1,
+            "initialize",
+            json!({"protocolVersion":"2025-11-25","capabilities":{},
+                   "clientInfo":{"name":"stdio-regression","version":"1"}}),
+        )?;
+        assert_eq!(initialized["protocolVersion"], "2025-11-25");
+        assert_eq!(initialized["capabilities"]["tools"]["listChanged"], true);
+        self.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+        let changed = self.output.recv_timeout(Duration::from_secs(10))?;
+        assert_eq!(
+            changed["method"], "notifications/tools/list_changed",
+            "{changed}"
+        );
+        assert!(changed.get("id").is_none(), "{changed}");
+        Ok(())
     }
 }
 
@@ -145,21 +170,7 @@ fn read_only_inventory_preserves_saved_metadata_and_order_in_every_stdio_profile
     for profile in [&[][..], &["--read-only"], &["--project-management"]] {
         {
             let mut server = StdioServer::start(&root, profile)?;
-            let initialized = server.request(
-                1,
-                "initialize",
-                json!({"protocolVersion":"2025-11-25","capabilities":{},
-                       "clientInfo":{"name":"inventory-regression","version":"1"}}),
-            )?;
-            assert_eq!(initialized["protocolVersion"], "2025-11-25");
-            assert_eq!(initialized["capabilities"]["tools"]["listChanged"], true);
-            server.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
-            let changed = server.output.recv_timeout(Duration::from_secs(10))?;
-            assert_eq!(
-                changed["method"], "notifications/tools/list_changed",
-                "{changed}"
-            );
-            assert!(changed.get("id").is_none(), "{changed}");
+            server.initialize()?;
             for (id, name, expected) in [
                 (2, "workspace_list", &workspaces),
                 (3, "project_list", &projects),
@@ -173,6 +184,131 @@ fn read_only_inventory_preserves_saved_metadata_and_order_in_every_stdio_profile
             fs::read(&database)?,
             original,
             "{profile:?} rewrote the snapshot"
+        );
+        let files = fs::read_dir(&root.0)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(files, ["workspace-snapshot.sqlite3"], "{profile:?}");
+    }
+    Ok(())
+}
+
+fn tool_error(message: &str) -> Value {
+    json!({"content":[{"type":"text","text":message}],"isError":true})
+}
+
+// Ignore atime: it can legitimately change when SQLite reads the snapshot.
+fn file_identity(path: &std::path::Path) -> std::io::Result<(u64, u64, u32, i64, i64, i64, i64)> {
+    let m = fs::metadata(path)?;
+    Ok((
+        m.dev(),
+        m.ino(),
+        m.mode(),
+        m.mtime(),
+        m.mtime_nsec(),
+        m.ctime(),
+        m.ctime_nsec(),
+    ))
+}
+
+#[test]
+fn catalog_and_read_error_boundaries_are_stable_across_stdio_profiles() -> Result<(), Error> {
+    let path = PathBuf::from("/tmp").join(format!("mcp-lab-access-{}", uuid::Uuid::new_v4()));
+    DirBuilder::new().mode(0o700).create(&path)?;
+    let root = FixtureRoot(path);
+    let database = root.0.join("workspace-snapshot.sqlite3");
+    Connection::open(&database)?.execute_batch(
+        "PRAGMA user_version=12;
+         CREATE TABLE workspaces(id TEXT PRIMARY KEY, root_path TEXT NOT NULL);
+         CREATE TABLE workspace_bindings(workspace_id TEXT PRIMARY KEY, private_specs INTEGER NOT NULL);",
+    )?;
+    fs::set_permissions(&database, fs::Permissions::from_mode(0o600))?;
+    let original = fs::read(&database)?;
+    let original_identity = file_identity(&database)?;
+    let mut full_catalog = None;
+    for profile in [&[][..], &["--read-only"], &["--project-management"]] {
+        {
+            let mut server = StdioServer::start(&root, profile)?;
+            server.initialize()?;
+            let catalog = server.request(2, "tools/list", json!({}))?;
+            if let Some(expected) = &full_catalog {
+                assert_eq!(
+                    &catalog, expected,
+                    "{profile:?} advertised a different catalog"
+                );
+            } else {
+                let tools = catalog["tools"].as_array().expect("tool descriptor array");
+                let names: HashSet<_> = tools
+                    .iter()
+                    .map(|tool| tool["name"].as_str().expect("tool name"))
+                    .collect();
+                assert_eq!(names.len(), tools.len(), "duplicate tool names");
+                for tool in ["dev_read_file", "workspace_metadata_status"] {
+                    assert!(names.contains(tool), "missing {tool} descriptor");
+                }
+                full_catalog = Some(catalog);
+            }
+
+            let unknown = server.request_frame(
+                3,
+                "tools/call",
+                json!({"name":"unregistered_stdio_test_tool","arguments":{}}),
+            )?;
+            assert_eq!(
+                unknown,
+                json!({"jsonrpc":"2.0","id":3,
+                                       "error":{"code":-32602,"message":"Unknown tool"}})
+            );
+
+            // Full validates the request. Restricted roles refuse before
+            // exposing argument diagnostics or opening any workspace files.
+            let expected = if profile.is_empty() {
+                "Error executing tool dev_read_file: workspace_id: Field required"
+            } else {
+                "Error executing tool dev_read_file: this connection does not authorize the requested operation"
+            };
+            let protected = server.request(
+                4,
+                "tools/call",
+                json!({"name":"dev_read_file","arguments":{}}),
+            )?;
+            assert_eq!(protected, tool_error(expected), "{profile:?}");
+
+            // This read-only tool validates arguments and permits a registry
+            // lookup in every role, but never provisions missing metadata.
+            let wrong_shape = server.request(
+                5,
+                "tools/call",
+                json!({"name":"workspace_metadata_status","arguments":{"workspace_id":42}}),
+            )?;
+            assert_eq!(
+                wrong_shape,
+                tool_error(
+                    "Error executing tool workspace_metadata_status: workspace_id: Input should be a valid string"
+                ),
+                "{profile:?}"
+            );
+            let missing = server.request(
+                6,
+                "tools/call",
+                json!({"name":"workspace_metadata_status",
+                       "arguments":{"workspace_id":"7218594b-2d38-4e16-999f-4e8dff8abce3"}}),
+            )?;
+            assert_eq!(
+                missing,
+                tool_error("Error executing tool workspace_metadata_status"),
+                "{profile:?}"
+            );
+        }
+        assert_eq!(
+            fs::read(&database)?,
+            original,
+            "{profile:?} rewrote the snapshot"
+        );
+        assert_eq!(
+            file_identity(&database)?,
+            original_identity,
+            "{profile:?} modified snapshot metadata"
         );
         let files = fs::read_dir(&root.0)?
             .map(|entry| entry.map(|entry| entry.file_name()))
