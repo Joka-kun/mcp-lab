@@ -1156,6 +1156,8 @@ pub(super) fn project_git_inspect(
         return Err("registered workspace is not the sole Git repository root".into());
     }
     scope.check_status_config(GIT_TIMEOUT)?;
+    crate::git_worktree::check_repository_index(&scope)
+        .map_err(|_| "registered workspace index could not be verified")?;
     let crate::project_catalog::RegisteredGit {
         workspace_id: id,
         path: root,
@@ -1167,10 +1169,6 @@ pub(super) fn project_git_inspect(
         return Err("registered workspace is not the Git repository root".into());
     }
     let repo = Repo { id, root, gitdir };
-    let index = git_checked(&repo.root, &repo.gitdir, &["ls-files", "--stage"])?;
-    if index.lines().any(|line| line.starts_with("160000 ")) {
-        return Err("registered workspace contains a nested Git repository".into());
-    }
     let facts = git_checked(
         &repo.root,
         &repo.gitdir,

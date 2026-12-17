@@ -159,20 +159,21 @@ class GitWorktreeParity(unittest.TestCase):
         with blank_fixture() as (base, fixture, original, _, snapshot, py_env, rust_env):
             root = fixture / "large-index"
             repo_at(base, root)
-            for i in range(600):
-                write(root / (f"{i:04}-" + "x" * 115 + ".txt"), b"fixture\n")
+            for i in range(2800):
+                write(root / (f"{i:04}-" + "x" * 155 + ".txt"), b"fixture\n")
             head = commit(base, root, "Large index")
             wid = register(py_env, "Large index", root)
             refresh(original, snapshot)
             with paired(py_env, allowed(rust_env), ()) as (py, rs):
                 self.assertTrue(self.exact(py, rs, STATUS, wid)["structuredContent"]["clean"])
+                self.assertFalse(self.exact(py, rs, INSPECT, wid)["structuredContent"]["dirty"])
             git(base, root, "update-index", "--add", "--cacheinfo", f"160000,{head},zz-missing-submodule")
             self.assertFalse((root / "zz-missing-submodule").exists())
             git_env = {"HOME": str(base), "PATH": os.defpath,
                        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
             index = subprocess.check_output(["git", "-C", str(root), "ls-files", "--stage"],
                                             env=git_env, timeout=5)
-            self.assertGreater(index.index(b"160000 "), 65_536)
+            self.assertGreater(index.index(b"160000 "), 512 * 1024)
             modes = subprocess.check_output(["git", "-C", str(root), "ls-files",
                                              "--format=%(objectmode)"], env=git_env, timeout=5)
             self.assertIn(b"160000", modes.splitlines())
@@ -180,8 +181,9 @@ class GitWorktreeParity(unittest.TestCase):
             before = path_footprint(base)
             for role, flags in PROFILES.items():
                 with self.subTest(role=role), paired(py_env, allowed(rust_env), flags) as (_, rs):
-                    result = call(rs, STATUS, {"workspace_id": wid})
-                    self.assertTrue(result.get("isError"), "large index hid a gitlink")
+                    for tool in (STATUS, INSPECT):
+                        result = call(rs, tool, {"workspace_id": wid})
+                        self.assertTrue(result.get("isError"), f"{tool}: large index hid a gitlink")
             self.assertEqual(path_footprint(base), before)
 
     def test_scope_and_opt_in_precede_file_contents(self):

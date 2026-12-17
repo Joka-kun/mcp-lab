@@ -108,6 +108,16 @@ fn check_index_modes(index: Result<String, ReadError>) -> Result<(), ReadError> 
     Ok(())
 }
 
+// Both worktree readers must reject gitlinks using the same bounded proof.
+pub(super) fn check_repository_index(repository: &RegisteredGit) -> Result<(), ReadError> {
+    check_index_modes(git(
+        repository,
+        &["ls-files", "--format=%(objectmode)"],
+        MAX_INDEX_MODES,
+        false,
+    ))
+}
+
 // Only output overflow justifies reduced detail. Do not mask Git errors.
 fn status_listing(repository: &RegisteredGit) -> Result<(String, &'static str), ReadError> {
     for (mode_arg, detail) in STATUS_FALLBACKS {
@@ -206,12 +216,7 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
     repository.check_status_config(std::time::Duration::from_secs(60))?;
     // Do not materialize paths or object IDs just to check the index mode.
     // In contrast to ordinary status detail, incomplete safety evidence must fail closed.
-    check_index_modes(git(
-        &repository,
-        &["ls-files", "--format=%(objectmode)"],
-        MAX_INDEX_MODES,
-        false,
-    ))?;
+    check_repository_index(&repository)?;
     let identity = git(
         &repository,
         &[
