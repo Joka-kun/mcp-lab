@@ -159,6 +159,8 @@ def minimal_arguments(schema, directory):
                 return "00000000-0000-4000-8000-000000000001"
             if spec.get("format") == "uuid":
                 return "00000000-0000-4000-8000-000000000001"
+            if spec.get("pattern") == "^[a-f0-9]{64}$":
+                return "0" * 64
             if name in {"run_id", "attempt_id", "plan_id"}:
                 return "0" * 32
             if name in {"commit_sha", "base_commit", "expected_head", "expected_base", "tree_sha"}:
@@ -502,7 +504,7 @@ class AccessParity(unittest.TestCase):
                             for action in ("list", "verify"):
                                 arguments = dict(backup, action=action)
                                 if action == "verify":
-                                    arguments["path"] = str(directory / "missing-backup")
+                                    arguments["reference"] = str(directory / "missing-backup")
                                 reply = session.rpc(
                                     "tools/call", {"name": "lab_backup", "arguments": arguments}
                                 )
@@ -513,7 +515,16 @@ class AccessParity(unittest.TestCase):
                                     blocks and "does not authorize" in blocks[0].get("text", ""),
                                     (runtime, profile, action, reply),
                                 )
-                                self.assertEqual(fixture_snapshot(directory), before)
+                                # Python backup list initializes a private state directory and
+                                # an empty maintenance lock. No other changes are allowed.
+                                expected_snapshot = before
+                                if runtime == "python":
+                                    expected_snapshot = sorted([
+                                        *before,
+                                        ("registry", "directory", 0o700),
+                                        ("registry.maintenance.lock", "file", 0o600, b""),
+                                    ])
+                                self.assertEqual(fixture_snapshot(directory), expected_snapshot)
 
     def test_role_ceiling_matches_python(self):
         expected = python_guards(SERVER.read_text(encoding="utf-8"))
