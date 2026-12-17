@@ -33,7 +33,7 @@ private operator journal holds deployment receipts and rollback details.
   Keep native Git diagnostics out of workspace tool responses in every profile.
 - [x] Explain how to submit a changed patch without first retrying the saved
   candidate; report active verification through `dev_results`.
-- Local Python CI: 1,289 tests, 2 skipped. The skips require a non-interactive
+- Latest shared CI on main (`23610a0`, run `49862282718`): 1,444 tests, 3 skipped; the previous local snapshot (1,289/2) is superseded. The skips require a non-interactive
   sudo broker and a configured pinned Beads binary, respectively.
 - Isolated Docker Worker qualification: all 77 orchestrator tests passed,
   including process-death recovery. Full container suite ran 1,287 tests
@@ -106,6 +106,8 @@ private operator journal holds deployment receipts and rollback details.
   baseline when private Beads stores or migration receipts are not backed up.
 
 ## Next qualification
+
+- Upstream qualification is already tracked in Beads `mcplab-c744743a80847476`: evaluate OpenSpec 2.4.1, Codebase Memory 0.13.0 and Superpowers 7.1.0 in disposable copies. Keep Beads 1.3.4 as default; Beads 1.4.0 remains opt-in because its schema migration is one-way and its Linux amd64 binary requires x86-64-v3. Do not adopt OpenSpec's beta dedicated-store feature as a replacement for `spec_storage` without parity tests.
 
 - Broker idle healthcheck: same-image isolated A/B (20 × 1s samples, 0.1 CPU) measured 2s = 2.43%, 5s = 1.15%, no probe = 0.00%. Candidate: 5s interval / 12 retries preserves the nominal ~60s failure window. Tracked in Beads `mcplab-0c41166691606691`; CI and fault-injection qualification pending. Production unchanged.
 
