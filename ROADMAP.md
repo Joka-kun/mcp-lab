@@ -8,6 +8,8 @@
 
 ### Текущая проверка
 
+**Rust Codebase Memory · `34008fff`:** `git_snapshot` теперь проверяет returncode обеих Git-команд; повреждённый индекс не считается успешным clean snapshot. Регрессия с реальным Git и исходным `native_process.rs` в изолированном crate на mini-PC: baseline FAIL, candidate PASS. Удалено клонирование буфера документа до 256 KiB и дублирующий HEX encoder; rustfmt изменённых функций PASS. Полная компиляция/CI и performance benchmark не подтверждены. Production не изменён.
+
 **Rust Worker protocol · `39c5ecde`:** успешный envelope без object result отклоняется; `cancelled=false` допускается только для terminal states текущего Python Broker; проверка canonical worker ID не выделяет повторную строку. На mini-PC, isolated crate с точными исходниками кандидата: 17/17 unit tests PASS, Clippy `--lib -- -D warnings` PASS, broker.rs отформатирован rustfmt. В этот прогон входят и тесты общего I/O deadline из параллельного изменения. Integration tests, общий CI/parity, bounded connect и production E2E ещё не подтверждены; производительность не измерялась. Production не изменён.
 
 **Rust Worker Broker I/O:** один общий elapsed budget для частичных write/read вместо сбрасываемых socket timeouts; успешный JSON result извлекается из envelope без deep clone. Добавлены проверки trickle-response и истёкшего бюджета на готовом сокете. Connect пока отдельный blocking шаг; request serialization и production Broker/Worker E2E остаются отдельными задачами. Изменения опубликованы для проверки CI; локальная компиляция и benchmark не подтверждены.
