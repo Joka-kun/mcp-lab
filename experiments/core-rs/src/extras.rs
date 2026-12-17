@@ -581,14 +581,15 @@ fn scan_worktree(
     depth: usize,
 ) -> Result<bool, Failure> {
     use rustix::fs::{AtFlags, FileType, fstat, statat};
+    use std::os::unix::ffi::OsStrExt;
 
     if depth > MAX_NESTED_DEPTH {
         return Err("worktree scan depth exceeded".into());
     }
     for entry in directory.entries()? {
         let entry = entry?;
-        let name = entry.file_name().to_str()?;
-        if matches!(name, "." | "..") {
+        let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
+        if name == "." || name == ".." {
             continue;
         }
         *remaining = remaining
@@ -3217,6 +3218,39 @@ mod tests {
             assert!(scan_worktree(&tree, &mut small_budget, 0).is_err());
             assert!(!nested_repository(&tree));
             fs::create_dir_all(catalog.join("child/.git"))?;
+            assert!(nested_repository(&tree));
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn worktree_scan_accepts_non_utf8_names_but_keeps_safety_guards() -> Result<(), Failure> {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let catalog = root.join("catalog");
+            let file = catalog.join(OsStr::from_bytes(b"file-\xff"));
+            let child = catalog.join(OsStr::from_bytes(b"dir-\xfe"));
+            let link = catalog.join(OsStr::from_bytes(b"link-\xfd"));
+            fs::write(&file, b"inert")?;
+            fs::create_dir(&child)?;
+            fs::write(child.join("ordinary"), b"inert")?;
+            std::os::unix::fs::symlink(&child, &link)?;
+            let tree = Directory::from_fd(rustix::fs::open(
+                &catalog,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )?);
+            assert!(!nested_repository(&tree));
+            let alias = child.join("alias");
+            fs::hard_link(&file, &alias)?;
+            assert!(nested_repository(&tree));
+            fs::remove_file(alias)?;
+            assert!(!nested_repository(&tree));
+            fs::create_dir(child.join(".git"))?;
             assert!(nested_repository(&tree));
             Ok(())
         })();
