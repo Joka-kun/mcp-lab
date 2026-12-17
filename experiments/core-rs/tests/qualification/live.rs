@@ -576,79 +576,24 @@ fn live_test_profiles_use_operator_policy_only() {
 }
 
 #[test]
-fn live_writable_enables_beads_and_write_operations() {
+fn live_writable_fails_before_opening_disposable_or_operational_state() {
     let lab = Lab::new();
-    // matrix::seed privates beads/<id> but not the beads/ parent; the fixture
-    // Beads path requires every ancestor to be owner-only.
-    private(&lab.root.join("beads"));
-    // Read-only live never advertises the write/Beads tools.
-    let mut ro = lab.observe();
-    ro.send("tools/list", json!({}));
-    let ro_names: Vec<String> = ro.receive()["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap().to_owned())
-        .collect();
-    for name in [
-        "dev_task_create",
-        "dev_tasks",
-        "workspace_rename",
-        "lab_backup",
-    ] {
-        assert!(
-            !ro_names.iter().any(|n| n == name),
-            "{name} leaked into read-only live"
-        );
-    }
-    // Explicit --live-writable advertises them; the matrix still gates writes.
+    let before = fs::read(&lab.db).unwrap();
     let mut cmd = Session::command();
-    cmd.env("HOME", lab._home.path())
+    let output = cmd
+        .env("HOME", lab._home.path())
         .env("MCP_LAB_STATE_DIR", &lab.root)
         .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
-        .args(["server", "run", "--live-writable"]);
-    let mut s = Session::connect(cmd, &[], true);
-    s.send("tools/list", json!({}));
-    let names: Vec<String> = s.receive()["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap().to_owned())
-        .collect();
-    for name in [
-        "dev_task_create",
-        "dev_tasks",
-        "workspace_rename",
-        "lab_backup",
-    ] {
-        assert!(
-            names.iter().any(|n| n == name),
-            "{name} missing from live-writable catalog"
-        );
-    }
-    // The shared seed lacks the Task struct's required priority/issue_type
-    // fields; write a valid Beads store so the live-writable Beads path has
-    // something to read and mutate.
-    file(
-        &lab.root.join("beads").join(ID).join("issues.json"),
-        r#"[{"id":"mcp-1","title":"seed","status":"open","priority":2,"issue_type":"task"}]"#,
-    );
-    // Native Beads read against the live registry's seeded store.
-    let tasks = s.call("dev_tasks", json!({"workspace_id": ID}));
-    assert!(tasks["result"]["structuredContent"].is_object(), "{tasks}");
-    // Write operation mutates the live registry's Beads store in place.
-    let beads = lab.root.join("beads").join(ID).join("issues.json");
-    let before = fs::read(&beads).unwrap();
-    let created = s.call(
-        "dev_task_create",
-        json!({"workspace_id": ID, "title": "live write", "description": "d", "idempotency_key": "live-write-key-0001"}),
-    );
+        .args(["server", "run", "--live-writable"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
     assert!(
-        created["result"]["structuredContent"].is_object(),
-        "{created}"
+        String::from_utf8_lossy(&output.stderr)
+            .contains("live writable mode requires a qualified operational backend")
     );
-    let after = fs::read(&beads).unwrap();
-    assert_ne!(before, after, "live write did not mutate the Beads store");
+    assert!(output.stdout.is_empty());
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
 }
 
 #[test]
@@ -858,16 +803,38 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
         .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
         .env("MCP_LAB_HOST_GATEWAY", &gateway)
         .env("MCP_LAB_HOST_SOCKETS", config.to_string())
-        .args(["server", "run", "--live-writable"]);
+        .args(["server", "run", "--live-full-read-only"]);
     let mut s = Session::connect(cmd, &[], true);
     s.send("tools/list", json!({}));
-    assert!(
-        s.receive()["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["name"] == "host_targets")
+    let catalog = s.receive();
+    let mut names: Vec<_> = catalog["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "dev_test_profiles",
+            "host_targets",
+            "lab_status",
+            "project_list",
+            "workspace_list"
+        ]
     );
+    assert_eq!(invoke(&mut s, "lab_status")["access_profile"], "full");
+    for name in [
+        "dev_tasks",
+        "dev_task_create",
+        "workspace_rename",
+        "lab_backup",
+        "host_add",
+    ] {
+        let reply = s.call(name, json!({}));
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    }
     for args in [
         json!({"target":42}),
         json!({"target":"../remote"}),
@@ -957,7 +924,7 @@ fn live_full_host_targets_without_gateway_uses_static_socket() {
         .env("MCP_LAB_STATE_DIR", &lab.root)
         .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
         .env("MCP_LAB_HOST_SOCKETS", &config)
-        .args(["server", "run", "--live-writable"]);
+        .args(["server", "run", "--live-full-read-only"]);
     let mut full = Session::connect(cmd, &[], true);
     let expected = json!({"targets":["another","test-host"]});
     assert_eq!(invoke(&mut full, "host_targets"), expected);

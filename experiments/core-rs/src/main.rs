@@ -1244,7 +1244,6 @@ async fn run_async<T: Send + 'static>(
 
 struct Spike {
     native_owner: bool,
-    live_writable: bool,
     observer: Option<Arc<observer::Observer>>,
     dir: PathBuf,
     writable: bool,
@@ -1466,11 +1465,20 @@ impl ServerHandler for Spike {
             };
             return Ok(result.into());
         }
-        if let Some(obs) = self.observer.clone()
-            && (!self.live_writable || !observer::Observer::live_writable(&params.name))
-        {
+        // Live dispatch is closed: it must never fall through to Fixture.
+        if let Some(obs) = self.observer.clone() {
             let name = params.name;
             let mut args = params.arguments.unwrap_or_default();
+            if name == "host_targets" && self.profile == Profile::Full {
+                reject_undeclared(&args, &["target"], "unexpected host arguments")?;
+                let target = arg_opt_string(&args, "target")?;
+                let result =
+                    match blocking!(move || infrastructure::host_targets(target.as_deref())) {
+                        Some(Ok(payload)) => payload.into_result(),
+                        _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
+                    };
+                return Ok(result.into());
+            }
             if name == "openspec_read_artifact" {
                 reject_undeclared(&args, openspec::ARGUMENTS, "unexpected artifact arguments")?;
                 let request = serde_json::from_value(serde_json::Value::Object(args))
@@ -1501,7 +1509,12 @@ impl ServerHandler for Spike {
                     None,
                 ));
             }
-            let result = match blocking!(move || obs.call(&name, id.as_deref())) {
+            let access_profile = if self.profile == Profile::Full {
+                "full"
+            } else {
+                "read_only"
+            };
+            let result = match blocking!(move || obs.call(&name, id.as_deref(), access_profile)) {
                 Some(Ok(payload)) => payload.into_result(),
                 _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
             };
@@ -1878,9 +1891,6 @@ impl ServerHandler for Spike {
             }),
             FixtureTool::HostTargets => {
                 let args = params.arguments.unwrap_or_default();
-                if self.live_writable {
-                    reject_undeclared(&args, &["target"], "unexpected host arguments")?;
-                }
                 let target = arg_opt_string(&args, "target")?;
                 blocking!(move || infrastructure::host_targets(target.as_deref()))
             }
@@ -2375,14 +2385,17 @@ async fn main() -> Result<(), Failure> {
         }
         flag => flag,
     };
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--live-writable")) {
+        return Err("live writable mode requires a qualified operational backend".into());
+    }
     let workspace_reads =
         flag.as_deref() == Some(std::ffi::OsStr::new("--live-workspace-read-only"));
     let live_read_only = flag.as_deref() == Some(std::ffi::OsStr::new("--live-read-only"));
-    let live_writable = flag.as_deref() == Some(std::ffi::OsStr::new("--live-writable"));
-    let live = workspace_reads || live_read_only || live_writable;
+    let live_full = flag.as_deref() == Some(std::ffi::OsStr::new("--live-full-read-only"));
+    let live = workspace_reads || live_read_only || live_full;
     let scope = local_transport::Scope::select(flag.as_deref())?;
     let profile = match flag {
-        _ if live_writable => Profile::Full,
+        _ if live_full => Profile::Full,
         _ if live || scope.is_some() => Profile::ReadOnly,
         None => Profile::Full,
         Some(flag) if flag == "--read-only" => Profile::ReadOnly,
@@ -2397,7 +2410,7 @@ async fn main() -> Result<(), Failure> {
         .transpose()?
         .map(Arc::new);
     let writable = if live {
-        live_writable
+        false
     } else {
         match env::var_os("MCP_LAB_SPIKE_WRITABLE") {
             None => false,
@@ -2423,12 +2436,11 @@ async fn main() -> Result<(), Failure> {
         (!live
             || observer::Observer::supports(name)
             || (workspace_reads && observer::Observer::workspace_tool(name))
-            || (live_writable && observer::Observer::live_writable(name)))
+            || (live_full && name == "host_targets"))
             && (!native_owner || dev_tasks::owner::supports(name))
     })?;
     let server = Spike {
         native_owner,
-        live_writable,
         dir: match &observer {
             Some(o) => o.registry.path.clone(),
             None => env::var_os("MCP_LAB_SPIKE_DIR")

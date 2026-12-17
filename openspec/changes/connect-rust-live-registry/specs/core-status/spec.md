@@ -83,3 +83,17 @@ The workspace observer SHALL read only allowlisted OpenSpec artifacts from the r
 #### Scenario: Unsafe or conflicting store
 - **WHEN** a request contains an undeclared argument, invalid name, symlink, conflicting store or active maintenance barrier
 - **THEN** the observer refuses the read without falling back to another store
+
+### Requirement: Explicit Full observer does not authorize writes
+
+The operator MAY select `--live-full-read-only` to use the four base observation tools and `host_targets` via the configured Host Gateway. The access profile SHALL be Full, but the live catalog SHALL NOT advertise mutation tools or fall through to disposable fixture dispatch. The unqualified `--live-writable` flag SHALL fail before opening state. Both existing ReadOnly modes SHALL retain their separate catalogs and MUST NOT access Full-only host targets.
+
+#### Scenario: Explicit Full observation
+
+- **WHEN** the operator selects `--live-full-read-only`
+- **THEN** `lab_status` reports `full` and `host_targets` uses the configured gateway; registry and task writes are unavailable.
+
+#### Scenario: Unqualified writable mode
+
+- **WHEN** the operator selects `--live-writable`
+- **THEN** startup fails without modifying state.

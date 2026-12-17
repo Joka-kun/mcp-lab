@@ -198,27 +198,6 @@ impl Observer {
         )
     }
 
-    // Additional tools for the explicitly selected Full live connection.
-    // Includes the existing Host Gateway adapter, Beads and registry operations.
-    // Gated in main by the same fail-closed permission matrix as fixtures.
-    pub(super) fn live_writable(name: &str) -> bool {
-        matches!(
-            name,
-            "dev_tasks"
-                | "dev_task_search"
-                | "dev_task_create"
-                | "dev_task_update"
-                | "dev_task_complete"
-                | "dev_task_dependency"
-                | "dev_session_open"
-                | "workspace_rename"
-                | "workspace_unregister"
-                | "project_import"
-                | "project_move"
-                | "lab_backup"
-                | "host_targets"
-        )
-    }
     pub(super) fn read_artifact(
         &self,
         request: &crate::openspec::ArtifactRequest,
@@ -284,7 +263,12 @@ impl Observer {
         })
     }
 
-    pub(super) fn call(&self, name: &str, id: Option<&str>) -> Result<Payload, Failure> {
+    pub(super) fn call(
+        &self,
+        name: &str,
+        id: Option<&str>,
+        access_profile: &str,
+    ) -> Result<Payload, Failure> {
         if name == "dev_test_profiles" {
             return crate::test_profiles::discover_live(id);
         }
@@ -317,7 +301,7 @@ impl Observer {
                     .and_then(|root| broker_health::capacity_payload(&root, None).ok())
                     .and_then(broker_health::public_capacity);
                 let (counts, host) = snapshot.unzip();
-                lab::status_payload("read_only", counts, host.as_ref(), broker)
+                lab::status_payload(access_profile, counts, host.as_ref(), broker)
             }
             _ => Err("unsupported observation".into()),
         }
