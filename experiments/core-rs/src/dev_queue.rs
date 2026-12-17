@@ -156,7 +156,7 @@ fn blank(id: &str) -> bool {
 }
 
 fn broker(fixture: &Fixture<'_>) -> Result<Option<Value>, Failure> {
-    match broker_health::capacity_payload(fixture, None) {
+    match broker_health::capacity_payload(fixture.root(), None) {
         Ok(value) => Ok(Some(value)),
         Err(HealthError::UnsafeEndpoint | HealthError::WrongPeer) => {
             Err(QueueError("unsafe fixture Broker endpoint").into())

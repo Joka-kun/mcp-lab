@@ -16,6 +16,8 @@ use rustix::{
 };
 use serde::Deserialize;
 
+use crate::fixture::Directory;
+#[cfg(test)]
 use crate::fixture::Fixture;
 
 const NAME: &str = "broker.sock";
@@ -122,8 +124,8 @@ fn decode(frame: &[u8]) -> Result<Health, HealthError> {
     }
 }
 
-fn socket_stat(fixture: &Fixture<'_>) -> Result<Stat, HealthError> {
-    let stat = statat(fixture.root().fd(), NAME, AtFlags::SYMLINK_NOFOLLOW).map_err(|error| {
+fn socket_stat(directory: &Directory) -> Result<Stat, HealthError> {
+    let stat = statat(directory.fd(), NAME, AtFlags::SYMLINK_NOFOLLOW).map_err(|error| {
         if error == Errno::NOENT {
             HealthError::Missing
         } else {
@@ -160,15 +162,15 @@ fn ready(fd: &OwnedFd, interest: PollFlags, deadline: Instant) -> Result<(), Hea
     }
 }
 
-fn connect_fixture(
-    fixture: &Fixture<'_>,
+fn connect_health(
+    directory: &Directory,
     peer: Option<Pid>,
     deadline: Instant,
 ) -> Result<OwnedFd, HealthError> {
-    let before = socket_stat(fixture)?;
-    // Linux connect has no dirfd argument. The opened, owner-private fixture
+    let before = socket_stat(directory)?;
+    // Linux connect has no dirfd argument. The opened, owner-private directory
     // FD anchors the only socket name, independent of path aliases.
-    let path = format!("/proc/self/fd/{}/{}", fixture.root().fd().as_raw_fd(), NAME);
+    let path = format!("/proc/self/fd/{}/{}", directory.fd().as_raw_fd(), NAME);
     let addr = SocketAddrUnix::new(path.as_str()).map_err(|_| HealthError::UnsafeEndpoint)?;
     let fd = socket_with(
         AddressFamily::UNIX,
@@ -188,8 +190,8 @@ fn connect_fixture(
         Err(Errno::AGAIN) => return Err(HealthError::Busy),
         Err(_) => return Err(HealthError::Unavailable),
     }
-    // Send no bytes until the endpoint and fixture process are verified.
-    let after = socket_stat(fixture)?;
+    // Send no bytes until the endpoint and peer process are verified.
+    let after = socket_stat(directory)?;
     if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) {
         return Err(HealthError::UnsafeEndpoint);
     }
@@ -271,26 +273,26 @@ fn read_frame(fd: &OwnedFd, deadline: Instant) -> Result<Vec<u8>, HealthError> {
     }
 }
 
-fn exchange(fixture: &Fixture<'_>, peer: Option<Pid>) -> Result<Vec<u8>, HealthError> {
+fn exchange(directory: &Directory, peer: Option<Pid>) -> Result<Vec<u8>, HealthError> {
     let deadline = Instant::now() + Duration::from_secs(1);
-    let fd = connect_fixture(fixture, peer, deadline)?;
+    let fd = connect_health(directory, peer, deadline)?;
     send_health(&fd, deadline)?;
     read_frame(&fd, deadline)
 }
 
 #[cfg(test)]
-fn query(fixture: &Fixture<'_>, peer: Pid) -> Result<Health, HealthError> {
-    decode(&exchange(fixture, Some(peer))?)
+fn query(directory: &Directory, peer: Pid) -> Result<Health, HealthError> {
+    decode(&exchange(directory, Some(peer))?)
 }
 
 // The capacity projection validates its fields independently: a partial
 // authenticated reply can still prove exhaustion. The strict health test
 // above continues to validate the entire canonical Broker response.
 pub(super) fn capacity_payload(
-    fixture: &Fixture<'_>,
+    directory: &Directory,
     peer: Option<Pid>,
 ) -> Result<serde_json::Value, HealthError> {
-    decode_reply(&exchange(fixture, peer)?)
+    decode_reply(&exchange(directory, peer)?)
 }
 
 pub(super) fn public_capacity(value: &serde_json::Value) -> Option<serde_json::Value> {
@@ -427,7 +429,7 @@ fn matches_actual_broker_health() {
             .unwrap(),
     )
     .unwrap();
-    let result = query(&fixture, peer);
+    let result = query(fixture.root(), peer);
     match oracle {
         Oracle::Health { result: expected } => assert_eq!(result, Ok(expected)),
         Oracle::Error { error } => assert_eq!(result, Err(error)),

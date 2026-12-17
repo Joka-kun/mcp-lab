@@ -23,3 +23,26 @@ An explicitly selected Rust observer SHALL restrict its tools to lab_status, wor
 
 - **WHEN** the caller attempts to select a profile, path or mutation
 - **THEN** the observer rejects that call before state access
+
+### Requirement: Shared operator registry reads
+
+The Rust CLI SHALL read workspace list, project list, project show by ID
+and workflow list (default 20, limit 1–100) from an explicitly configured
+existing v10 registry. It SHALL share the observer's non-provisioning,
+read-only transaction boundary, not launch Python, access a Broker socket
+or open a checkout. Ordinary fixtures SHALL remain confined under /tmp.
+
+#### Scenario: Operator state outside /tmp
+
+- **WHEN** an operator selects a private rollback-journal registry on a trusted mount
+- **THEN** CLI inventory and MCP observation agree with the canonical metadata and use their respective JSON formats
+
+#### Scenario: Repeated activity
+
+- **WHEN** many events refer to the same run
+- **THEN** workflow list returns distinct recent receipts in last-activity order, then receipts without events, never raw request bodies
+
+#### Scenario: Unavailable registry
+
+- **WHEN** fixture settings conflict, maintenance is exclusive, recovery is pending or the registry is missing or unsafe
+- **THEN** reads fail without a partial result, provisioning, repair or fallback

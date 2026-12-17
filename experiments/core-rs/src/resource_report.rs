@@ -405,7 +405,12 @@ impl<'a> RegistrySampler<'a> {
 
 /// The caller must have validated its closed database through the same fixture.
 pub(super) fn observe_validated_snapshot(fixture: &Fixture<'_>) -> ResourceReport {
-    report(&LinuxProbe::new(fixture.root().fd()))
+    observe_registry(fixture.root().fd())
+}
+
+/// Keep resource observation on the same validated registry descriptor.
+pub(super) fn observe_registry(directory: BorrowedFd<'_>) -> ResourceReport {
+    report(&LinuxProbe::new(directory))
 }
 
 #[cfg(test)]

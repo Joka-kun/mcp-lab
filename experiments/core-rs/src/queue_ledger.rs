@@ -1,4 +1,4 @@
-//! Global/default queue metadata on an explicitly selected existing v10 fixture.
+//! Shared recent-run metadata on an existing v10 connection; fixture queue overview.
 //! No capacity samples, worker admission, legacy import, or MCP descriptor.
 use std::{
     sync::LazyLock,
@@ -15,7 +15,7 @@ use crate::{
     fixture::{Fixture, FixtureSchemaError},
 };
 
-const RECENT_RUNS: usize = 10;
+const RECENT_RUNS: u8 = 10;
 const MAX_BUSY_WAIT: Duration = Duration::from_millis(150);
 
 /// The Python candidate and overview projections use the same receipt rule.
@@ -135,7 +135,6 @@ fn read_in(db: &Connection) -> Result<Snapshot, Error> {
             }
         }
     }
-    let (ids, _) = latest_ids(db)?;
     let queued = counts.get("queued").and_then(Value::as_i64).unwrap_or(0);
     let running = counts.get("running").and_then(Value::as_i64).unwrap_or(0);
     Ok(Snapshot {
@@ -143,7 +142,7 @@ fn read_in(db: &Connection) -> Result<Snapshot, Error> {
         failure_counts,
         queued,
         running,
-        recent_runs: recent_metadata(db, &ids)?,
+        recent_runs: recent_runs(db, RECENT_RUNS)?,
     })
 }
 
@@ -157,10 +156,15 @@ const DISTINCT_RECENT: &str = "WITH RECURSIVE ids(id) AS (
             ORDER BY run_id LIMIT 1) FROM ids WHERE id IS NOT NULL
 ) SELECT id FROM ids WHERE id IS NOT NULL
   ORDER BY (SELECT MAX(sequence) FROM workflow_events WHERE run_id=ids.id) DESC
-  LIMIT 10";
+  LIMIT ?1";
 
-fn latest_ids(db: &Connection) -> Result<(Vec<String>, i32), Error> {
-    let mut ids = Vec::with_capacity(RECENT_RUNS);
+pub(super) fn recent_runs(db: &Connection, limit: u8) -> Result<Vec<Value>, Error> {
+    let (ids, _) = latest_ids(db, limit)?;
+    recent_metadata(db, &ids)
+}
+
+fn latest_ids(db: &Connection, limit: u8) -> Result<(Vec<String>, i32), Error> {
+    let mut ids = Vec::with_capacity(usize::from(limit));
     let mut steps = 0;
     let mut dense_tail = false;
     for (phase, sql) in [
@@ -178,9 +182,13 @@ fn latest_ids(db: &Connection) -> Result<(Vec<String>, i32), Error> {
             ids.clear();
         }
         let mut query = db.prepare_cached(sql)?;
-        let mut rows = query.query([])?;
+        let mut rows = if phase == 1 {
+            query.query([limit])?
+        } else {
+            query.query([])?
+        };
         let mut scanned = 0;
-        while ids.len() < RECENT_RUNS {
+        while ids.len() < usize::from(limit) {
             let Some(row) = rows.next()? else { break };
             // Repeated events need no owned String. Only materialize IDs
             // entering the bounded result; row.get retains the type/UTF-8 checks.
@@ -199,7 +207,7 @@ fn latest_ids(db: &Connection) -> Result<(Vec<String>, i32), Error> {
         }
         drop(rows);
         steps += query.get_status(StatementStatus::VmStep);
-        if ids.len() == RECENT_RUNS {
+        if ids.len() == usize::from(limit) {
             return Ok((ids, steps));
         }
     }
@@ -277,7 +285,7 @@ fn older_events_do_not_change_recent_query_work_when_the_tail_suffices() {
              INSERT INTO workflow_events(run_id) VALUES ('14'), ('13'), ('14');",
         )
         .unwrap();
-        latest_ids(&db).unwrap()
+        latest_ids(&db, RECENT_RUNS).unwrap()
     }
     let small = cost(0);
     let large = cost(24_000);
@@ -316,12 +324,12 @@ fn repeated_events_keep_unique_order_and_fallback_ids() {
     )
     .unwrap();
     assert_eq!(
-        latest_ids(&db).unwrap().0,
+        latest_ids(&db, RECENT_RUNS).unwrap().0,
         ["a", "b", "fallback-new", "fallback-old"]
     );
     db.execute("INSERT INTO workflow_events(run_id) VALUES (x'ff')", [])
         .unwrap();
-    assert!(latest_ids(&db).is_err());
+    assert!(latest_ids(&db, RECENT_RUNS).is_err());
 }
 
 #[test]
@@ -342,7 +350,7 @@ fn dense_tail_skips_duplicates_and_preserves_receipt_fallback() {
             [duplicates],
         )
         .unwrap();
-        latest_ids(&db).unwrap()
+        latest_ids(&db, RECENT_RUNS).unwrap()
     }
     let short = cost(4);
     let dense = cost(24_000);

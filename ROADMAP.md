@@ -44,6 +44,11 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Reuse the Rust observer's read-only v10 registry for operator
+  `workspace list`, `project list/show` and `workflow list`. Check the
+  non-/tmp layout independently of disposable fixtures. See OpenSpec
+  `connect-rust-live-registry`. No primary routing, writer or installer switch.
+
 - [x] Rehearse one isolated Rust task owner and atomic recovery on closed
   disposable v10 data. See OpenSpec `qualify-rust-task-owner`. Native writes
   and `bd backup` run only in the opt-in owner mode. No live task leases,

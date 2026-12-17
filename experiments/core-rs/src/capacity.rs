@@ -551,7 +551,7 @@ fn matches_actual_queue_capacity() {
                                     .unwrap(),
                             )
                             .unwrap();
-                            match (endpoint, capacity_payload(&broker_fixture, Some(pid))) {
+                            match (endpoint, capacity_payload(broker_fixture.root(), Some(pid))) {
                                 (Endpoint::Real, Ok(reply)) => Some(reply),
                                 (Endpoint::Missing, Err(HealthError::Missing)) => None,
                                 _ => {

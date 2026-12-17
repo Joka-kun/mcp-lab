@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! MCP stdio experiment. Only --live-read-only can read the operational registry.
+//! MCP and operator CLI. Only observation and explicit inventory commands read live state.
 mod broker_health;
 mod capacity;
 mod codebase_docs;
@@ -24,6 +24,7 @@ mod project_catalog;
 mod project_name;
 mod project_remotes;
 mod queue_ledger;
+mod registry_cli;
 mod resource_report;
 mod scoped_queue;
 mod sessions;
@@ -2134,10 +2135,15 @@ impl ServerHandler for Spike {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
-    let mut args = env::args_os().skip(1);
+    let mut args = env::args_os().skip(1).peekable();
     // Both the canonical stdio argv and the short fixture form use the same guards.
     let flag = match args.next() {
-        Some(cmd) if cmd == "workspace" => std::process::exit(workspace_cli::run(args)),
+        Some(cmd) if cmd == "workspace" && args.peek().is_some_and(|s| s == "add") => {
+            std::process::exit(workspace_cli::run(args))
+        }
+        Some(cmd) if cmd == "workspace" || cmd == "project" || cmd == "workflow" => {
+            std::process::exit(registry_cli::run(cmd, args))
+        }
         Some(cmd) if cmd == "server" => {
             if args.next().is_none_or(|action| action != "run") {
                 return Err("expected server run".into());
@@ -2188,7 +2194,7 @@ async fn main() -> Result<(), Failure> {
     let server = Spike {
         native_owner,
         dir: match &observer {
-            Some(o) => o.registry.clone(),
+            Some(o) => o.registry.path.clone(),
             None => env::var_os("MCP_LAB_SPIKE_DIR")
                 .ok_or("MCP_LAB_SPIKE_DIR is required")?
                 .into(),

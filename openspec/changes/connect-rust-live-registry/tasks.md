@@ -20,3 +20,23 @@
 - Release gate returned 3. Complete invocation and permission checks, native
   Beads ownership, authenticated HTTP and tunnel, Broker/Worker execution,
   Compose cutover and recovery remain open. No fallback or dual writes.
+
+## 2. Shared read-only registry and CLI
+
+Base 474abf8f529554233034f0f5d414bb4219943d993a835ed921aa575b0eb7b300.
+On an isolated /dev/shm v10 registry, Python returned 0 for all four
+commands. The Rust binary returned 2, 1, 1, 1; both MCP lists failed and
+lab_status reported unavailable. The path restriction in 3e127c5 applies
+to the observer as well as disposable fixtures.
+
+- [x] 2.1 Restore observation outside /tmp without relaxing fixture containment.
+- [x] 2.2 Match operator JSON and recent-run ordering, including dense event histories.
+- [ ] 2.3 Check missing and locked state, interrupted writes, conflicting modes,
+  schema and path failures, then rerun the Rust checks and differential oracles.
+
+CLI and observer rehearsals use an isolated /dev/shm registry, not a live
+deployment. The temporary Python oracle uses the same src/mcp_lab as main
+23610a0c. Recheck on integration base
+a19cb6ed8098c94f644a9287c7f5fedbdb6bbafb3d09387eff55bf218be3563a.
+Run check_registry_cli.py and check_live_observer.py against the exact
+candidate. Broker health requires an environment permitting local Unix sockets.

@@ -1,63 +1,151 @@
-//! Explicit live observer. Operator paths are never derived from an MCP request.
+//! Operator-selected, non-provisioning reads. Never open live state as a Fixture.
 use crate::{
-    Failure, Payload, broker_health, fixture::Fixture, inventory, lab,
-    resource_report::observe_validated_snapshot,
+    Failure, Payload, broker_health,
+    fixture::{Directory, SCHEMA, checked_path},
+    inventory, lab,
+    resource_report::observe_registry,
 };
 use rusqlite::{Connection, OpenFlags};
-use rustix::{fs::OFlags, process::getuid};
+use rustix::{
+    fs::{CWD, Mode, OFlags, ResolveFlags, fstat, openat2},
+    process::getuid,
+};
 use std::{
     env,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::Read,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(super) struct Observer {
-    pub(super) registry: PathBuf,
+    pub(super) registry: Registry,
     socket_dir: PathBuf,
+}
+
+pub(super) struct Registry {
+    pub(super) path: PathBuf,
     // Closing a separate database fd can release POSIX locks held by SQLite in this process.
     reader: std::sync::Mutex<()>,
 }
 
-fn private_file(path: &Path) -> Result<File, Failure> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-        .open(path)?;
+// Accept the deployed owner/group-traversable state parent (2710) but
+// never a shared writer. The registry and Broker directories are private.
+// NO_SYMLINKS applies to the whole walk, not just the final component.
+fn operator_directory(path: &Path, private: bool) -> Result<Directory, Failure> {
+    let fd = openat2(
+        CWD,
+        path,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?;
+    let stat = fstat(&fd)?;
+    let forbidden = if private { 0o077 } else { 0o022 };
+    if stat.st_uid != getuid().as_raw() || stat.st_mode & forbidden != 0 {
+        return Err("untrusted operator directory".into());
+    }
+    Ok(Directory::from_fd(fd))
+}
+
+fn private_file(dir: &Directory, name: &str) -> Result<File, Failure> {
+    let file = dir.open_file(name, u64::MAX)?;
     let m = file.metadata()?;
-    if !m.is_file() || m.nlink() != 1 || m.uid() != getuid().as_raw() || m.mode() & 0o7777 != 0o600
-    {
+    if m.uid() != getuid().as_raw() || m.mode() & 0o7777 != 0o600 {
         return Err("expected private registry file".into());
     }
     Ok(file)
 }
 
-impl Observer {
+impl Registry {
     pub(super) fn configured() -> Result<Self, Failure> {
-        for name in [
-            "MCP_LAB_SPIKE_DIR",
-            "MCP_LAB_SPIKE_QUEUE",
-            "MCP_LAB_SPIKE_WRITABLE",
-        ] {
-            if env::var_os(name).is_some() {
-                return Err("live and fixture settings are mutually exclusive".into());
+        if env::vars_os().any(|(key, _)| key.as_encoded_bytes().starts_with(b"MCP_LAB_SPIKE_")) {
+            return Err("live and fixture settings are mutually exclusive".into());
+        }
+        let path = checked_path(
+            env::var("MCP_LAB_STATE_DIR").map_err(|_| "missing or invalid registry setting")?,
+        )?;
+        Ok(Self {
+            reader: std::sync::Mutex::new(()),
+            path: path.into(),
+        })
+    }
+
+    pub(super) fn read<T>(
+        &self,
+        f: impl FnOnce(&Connection, &Directory) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        let _reader = self
+            .reader
+            .lock()
+            .map_err(|_| "registry reader unavailable")?;
+        let parent_path = self.path.parent().ok_or("missing registry parent")?;
+        let parent = operator_directory(parent_path, false)?;
+        let name = self
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("invalid registry name")?;
+        let lock_name = format!("{name}.maintenance.lock");
+        let lock = private_file(&parent, &lock_name)?;
+        lock.try_lock_shared()?;
+        if parent.lexists(&format!("{name}.restore-pending"))? {
+            return Err("restore pending".into());
+        }
+        let root = parent
+            .optional_private_subdir(name)?
+            .ok_or("missing registry")?;
+        if root.lexists("state.sqlite3-wal")? || root.lexists("state.sqlite3-shm")? {
+            return Err("unexpected registry sidecar".into());
+        }
+        if root.lexists("state.sqlite3-journal")? {
+            // A concurrent writer may have a normal rollback journal. SQLite
+            // itself must refuse any hot journal requiring write recovery.
+            private_file(&root, "state.sqlite3-journal")?;
+        }
+        let mut file = private_file(&root, "state.sqlite3")?;
+        let mut header = [0u8; 20];
+        file.read_exact(&mut header)?;
+        if &header[..16] != b"SQLite format 3\0" || header[18..] != [1, 1] {
+            return Err("expected rollback journal registry".into());
+        }
+        // Keep SQLite's own NOFOLLOW protection on the canonical path. Compare
+        // both names against the pre-opened descriptors before returning data.
+        let path = self.path.join("state.sqlite3");
+        let mut db = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        db.progress_handler(512, Some(move || Instant::now() >= deadline))?;
+        db.busy_timeout(Duration::from_millis(500))?;
+        db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; BEGIN DEFERRED;")?;
+        if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != SCHEMA {
+            return Err("invalid live registry".into());
+        }
+        let result = f(&db, &root)?;
+        for (opened, current) in [(&lock, parent_path.join(lock_name)), (&file, path)] {
+            let m = opened.metadata()?;
+            let now = fs::symlink_metadata(current)?;
+            if (m.dev(), m.ino()) != (now.dev(), now.ino()) || now.nlink() != 1 {
+                return Err("registry changed during read".into());
             }
         }
-        let registry =
-            PathBuf::from(env::var_os("MCP_LAB_STATE_DIR").ok_or("missing registry setting")?);
-        let socket =
-            PathBuf::from(env::var_os("MCP_LAB_BROKER_SOCKET").ok_or("missing Broker setting")?);
-        if !registry.is_absolute()
-            || registry.file_name().is_none()
-            || !socket.is_absolute()
-            || !socket.ends_with("broker.sock")
-        {
+        Ok(result)
+    }
+}
+
+impl Observer {
+    pub(super) fn configured() -> Result<Self, Failure> {
+        let registry = Registry::configured()?;
+        let socket = PathBuf::from(checked_path(
+            env::var("MCP_LAB_BROKER_SOCKET").map_err(|_| "missing or invalid Broker setting")?,
+        )?);
+        if !socket.ends_with("broker.sock") {
             return Err("invalid live observation settings".into());
         }
         Ok(Self {
-            reader: std::sync::Mutex::new(()),
             registry,
             socket_dir: socket.parent().ok_or("missing socket directory")?.into(),
         })
@@ -67,72 +155,16 @@ impl Observer {
         matches!(name, "lab_status" | "workspace_list" | "project_list")
     }
 
-    fn read<T>(
-        &self,
-        f: impl FnOnce(&Connection, &Fixture<'_>) -> Result<T, Failure>,
-    ) -> Result<T, Failure> {
-        let _reader = self
-            .reader
-            .lock()
-            .map_err(|_| "registry reader unavailable")?;
-        let parent = self.registry.parent().ok_or("missing registry parent")?;
-        if parent.canonicalize()?.as_os_str() != parent.as_os_str() {
-            return Err("unsafe registry parent".into());
-        }
-        let name = self
-            .registry
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("invalid registry name")?;
-        let lock = private_file(&parent.join(format!("{name}.maintenance.lock")))?;
-        lock.try_lock_shared()?;
-        match fs::symlink_metadata(parent.join(format!("{name}.restore-pending"))) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            _ => return Err("restore pending".into()),
-        }
-        let root = Fixture::open(&self.registry, false)?;
-        let path = self.registry.join("state.sqlite3");
-        for suffix in ["-wal", "-shm", "-journal"] {
-            match fs::symlink_metadata(self.registry.join(format!("state.sqlite3{suffix}"))) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                Ok(m)
-                    if suffix == "-journal"
-                        && m.is_file()
-                        && m.nlink() == 1
-                        && m.uid() == getuid().as_raw() => {}
-                _ => return Err("unexpected registry sidecar".into()),
-            }
-        }
-        let mut file = private_file(&path)?;
-        let mut header = [0u8; 20];
-        file.read_exact(&mut header)?;
-        if &header[..16] != b"SQLite format 3\0" || header[18..] != [1, 1] {
-            return Err("expected rollback journal registry".into());
-        }
-        let db = Connection::open_with_flags(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        db.busy_timeout(Duration::from_millis(500))?;
-        db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; BEGIN DEFERRED;")?;
-        let m = file.metadata()?;
-        let current = fs::symlink_metadata(&path)?;
-        if (m.dev(), m.ino()) != (current.dev(), current.ino())
-            || db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?
-                != crate::fixture::SCHEMA
-        {
-            return Err("invalid live registry".into());
-        }
-        f(&db, &root)
-    }
-
     pub(super) fn call(&self, name: &str) -> Result<Payload, Failure> {
         match name {
-            "workspace_list" => self.read(|db, _| Payload::rows(inventory::workspaces(db)?)),
-            "project_list" => self.read(|db, _| Payload::rows(inventory::projects(db)?)),
+            "workspace_list" => {
+                Payload::rows(self.registry.read(|db, _| inventory::workspaces(db))?)
+            }
+            "project_list" => Payload::rows(self.registry.read(|db, _| inventory::projects(db))?),
             "lab_status" => {
                 // Close the read transaction and release the barrier before IPC.
                 let snapshot = self
+                    .registry
                     .read(|db, root| {
                         let counts = db.query_row(
                             "SELECT (SELECT count(*) FROM workspaces),
@@ -142,10 +174,10 @@ impl Observer {
                             [],
                             |r| Ok((r.get::<_, u32>(0)? as usize, r.get(1)?, r.get(2)?)),
                         )?;
-                        Ok((counts, observe_validated_snapshot(root)))
+                        Ok((counts, observe_registry(root.fd())))
                     })
                     .ok();
-                let broker = Fixture::open(&self.socket_dir, false)
+                let broker = operator_directory(&self.socket_dir, true)
                     .ok()
                     .and_then(|root| broker_health::capacity_payload(&root, None).ok())
                     .and_then(|v| broker_health::public_capacity(&v));

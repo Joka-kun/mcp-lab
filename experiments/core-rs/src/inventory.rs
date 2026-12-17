@@ -1,4 +1,4 @@
-//! Workspace metadata and registry projections on private v10 fixtures.
+//! Workspace metadata and registry projections. Only fixtures support mutation.
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -61,12 +61,15 @@ fn read_rows<T>(
     Ok(items)
 }
 
+const WORKSPACE_LIST: &str =
+    "SELECT id, name, root_path, created_at FROM workspaces ORDER BY name_key, root_path LIMIT ?1";
+
 pub(super) fn workspaces(db: &Connection) -> Result<Vec<WorkspaceInfo>, Failure> {
-    read_rows(
-        db,
-        "SELECT id, name, root_path, created_at FROM workspaces ORDER BY name_key, root_path LIMIT ?1",
-        workspace_row,
-    )
+    read_rows(db, WORKSPACE_LIST, workspace_row)
+}
+
+pub(super) fn operator_workspaces(db: &Connection) -> Result<Vec<Workspace>, Failure> {
+    read_rows(db, WORKSPACE_LIST, checked_workspace)
 }
 
 fn workspace_label(id: &str, name: &str) -> String {
@@ -130,18 +133,24 @@ pub(super) fn workspace_by_id_or_name(
         .optional()?)
 }
 
+fn checked_workspace(row: &Row<'_>) -> Result<Workspace, Failure> {
+    let mut record = workspace_record(row)?;
+    record.path = checked_path(record.path)?;
+    Ok(record)
+}
+
 fn workspace_row(row: &Row<'_>) -> Result<WorkspaceInfo, Failure> {
     let Workspace {
         id,
         name,
         path,
         created_at,
-    } = workspace_record(row)?;
+    } = checked_workspace(row)?;
     Ok(WorkspaceInfo {
         label: workspace_label(&id, &name),
         id,
         name,
-        path: checked_path(path)?,
+        path,
         created_at,
     })
 }
@@ -443,6 +452,12 @@ pub(super) fn project_for_workspace(
 ) -> Result<Option<ProjectInfo>, Failure> {
     let mut query = db.prepare_cached(&format!("{PROJECT_SELECT} WHERE p.workspace_id = ?1"))?;
     let mut rows = query.query([workspace_id])?;
+    rows.next()?.map(project_row).transpose()
+}
+
+pub(super) fn project_by_id(db: &Connection, id: &str) -> Result<Option<ProjectInfo>, Failure> {
+    let mut query = db.prepare_cached(&format!("{PROJECT_SELECT} WHERE p.id = ?1"))?;
+    let mut rows = query.query([id])?;
     rows.next()?.map(project_row).transpose()
 }
 
