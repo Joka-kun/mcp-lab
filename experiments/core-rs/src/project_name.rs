@@ -1,5 +1,5 @@
 //! NFC/name keys compatible with the Python fixture's Unicode 15 data.
-use std::{collections::HashMap, sync::LazyLock};
+use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -63,9 +63,9 @@ pub(super) fn python_word(c: char) -> bool {
         || (!c.is_ascii() && contains_range(&DATA.alphanumeric, c))
 }
 
-fn nfc(value: &str) -> String {
+fn nfc(value: &str) -> Cow<'_, str> {
     if value.is_ascii() {
-        return value.to_owned();
+        return Cow::Borrowed(value);
     }
     let mut normalized = String::new();
     let mut start = 0;
@@ -79,7 +79,7 @@ fn nfc(value: &str) -> String {
         }
     }
     normalized.extend(value[start..].nfc());
-    normalized
+    Cow::Owned(normalized)
 }
 
 pub(super) fn fold(value: &str) -> String {
@@ -133,7 +133,7 @@ pub(super) fn name(value: &str) -> Result<(String, String), NameError> {
         ));
     }
     let key = fold(&normalized);
-    Ok((normalized, key))
+    Ok((normalized.into_owned(), key))
 }
 
 #[cfg(test)]
@@ -173,6 +173,32 @@ mod tests {
         assert_eq!(query(&format!("{}a", " ".repeat(159))).unwrap(), "a");
         assert!(query(&format!("{}a", " ".repeat(160))).is_err());
         assert!(query(&"🙂".repeat(262_144)).is_err());
+    }
+
+    #[test]
+    fn name_limits_apply_after_trim_and_normalization() {
+        for scalar in ["a", "é", "界", "🙂", "e\u{301}"] {
+            let at_limit = scalar.repeat(80);
+            let accepted = name(&format!(" \u{2003}{at_limit}\x1f ")).unwrap();
+            assert_eq!(accepted.0.chars().count(), 80);
+            assert_eq!(accepted.1, fold(&accepted.0));
+            assert_eq!(
+                name(&scalar.repeat(81)).unwrap_err().0,
+                "workspace name must contain 1-80 characters"
+            );
+        }
+        assert_eq!(
+            name(&"a".repeat(1_048_576)).unwrap_err().0,
+            "workspace name must contain 1-80 characters"
+        );
+        assert_eq!(
+            name("a\0b").unwrap_err().0,
+            "workspace name must not contain control characters"
+        );
+        assert_eq!(
+            name(&format!("\0{}", "a".repeat(80))).unwrap_err().0,
+            "workspace name must contain 1-80 characters"
+        );
     }
 
     #[test]
