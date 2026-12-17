@@ -560,29 +560,46 @@ fn write_backup_manifest(dest: &impl rustix::fd::AsFd, manifest: &Value) -> Resu
 }
 
 fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
-    let root = fixture.root().fd();
-    let dir = backups_dir(fixture)?;
+    let dir = Directory::from_fd(backups_dir(fixture)?);
     let id = new_backup_id()?;
-    if rustix::fs::statat(&dir, &id, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok() {
-        return Err(
-            LabError("choose a new backup destination outside the active state directory").into(),
-        );
+    match mkdirat(dir.fd(), &id, Mode::from_raw_mode(0o700)) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::EXIST) => {
+            return Err(LabError(
+                "choose a new backup destination outside the active state directory",
+            )
+            .into());
+        }
+        Err(error) => return Err(error.into()),
     }
-    mkdirat(&dir, &id, Mode::from_raw_mode(0o700))?;
     let dest = rustix::fs::openat(
-        &dir,
+        dir.fd(),
         &id,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    mkdirat(&dest, "state", Mode::from_raw_mode(0o700))?;
+    if let Err(error) = populate_backup(fixture, &dest) {
+        // Remove only the directory created for this attempt, never an alias
+        // or a pre-existing backup. Preserve the original failure on success.
+        crate::store_migration::remove_pinned_tree(&dir, &id, &dest)
+            .map_err(|_| LabError("backup creation failed; cleanup requires reconciliation"))?;
+        return Err(error);
+    }
+    Ok(BackupRef {
+        path: format!("{BACKUP_DIR}/{id}"),
+        id,
+    })
+}
+
+fn populate_backup(fixture: &Fixture<'_>, dest: &OwnedFd) -> Result<(), Failure> {
+    mkdirat(dest, "state", Mode::from_raw_mode(0o700))?;
     let content = rustix::fs::openat(
-        &dest,
+        dest,
         "state",
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    copy_tree(&root, &content, BACKUP_DIR)?;
+    copy_tree(&fixture.root().fd(), &content, BACKUP_DIR)?;
     let content = Directory::from_fd(content);
     let files = inventory(&content)?;
     // Reject an unverifiable registry before publishing the manifest.
@@ -597,11 +614,7 @@ fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
             .unwrap_or_default(),
         "files": files,
     });
-    write_backup_manifest(&dest, &manifest)?;
-    Ok(BackupRef {
-        id: id.clone(),
-        path: format!("{BACKUP_DIR}/{id}"),
-    })
+    write_backup_manifest(dest, &manifest)
 }
 
 fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, Failure> {
@@ -1265,8 +1278,17 @@ mod backup_tests {
                 std::fs::write(root.join(STATE_DATABASE), vec![0x42; 4096])?;
             }
             let fixture = Fixture::open(&root, false)?;
+            let previous = root.join(BACKUP_DIR).join("previous");
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&previous)?;
+            std::fs::write(previous.join("sentinel"), b"keep")?;
             assert!(create_backup(&fixture).is_err(), "{scenario}");
             assert!(list_backups(&fixture)?.is_empty(), "{scenario}");
+            assert_eq!(std::fs::read(previous.join("sentinel"))?, b"keep");
+            assert_eq!(std::fs::read_dir(root.join(BACKUP_DIR))?.count(), 1);
+            assert_eq!(std::fs::read_dir(&previous)?.count(), 1);
         }
         Ok(())
     }
