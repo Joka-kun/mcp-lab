@@ -1,4 +1,4 @@
-//! One allowlisted artifact from a registered, disposable OpenSpec fixture.
+//! Bounded artifact reads from registered OpenSpec stores.
 use std::path::PathBuf;
 
 use rustix::io::Errno;
@@ -208,7 +208,7 @@ pub(super) fn read_artifact_in(
 
 fn read_artifact_from(
     request: &ArtifactRequest,
-    home: impl FnOnce() -> Result<Option<Selected>, StoreError>,
+    mut select_home: impl FnMut() -> Result<Option<Selected>, StoreError>,
 ) -> Result<Payload, Failure> {
     let change = request.change.as_str();
     if !is_item(change) {
@@ -223,22 +223,41 @@ fn read_artifact_from(
         ("spec_delta", Some(cap)) if is_item(cap) => (Some(cap), "spec.md"),
         _ => return Err("invalid OpenSpec artifact or capability".into()),
     };
-    let home = home()
+    let home = select_home()
         .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
         .ok_or("no OpenSpec store")?;
     let change_dir = home.openspec.subdir("changes")?.subdir(change)?;
     // Native OpenSpec change marker, read through the same bounded directory.
     std::str::from_utf8(&change_dir.read_file(".openspec.yaml", MAX_ARTIFACT)?)?;
-    let (parent, path) = match tail {
-        Some(cap) => (
-            change_dir.subdir("specs")?.subdir(cap)?,
-            format!("openspec/changes/{change}/specs/{cap}/{filename}"),
-        ),
-        None => (change_dir, format!("openspec/changes/{change}/{filename}")),
+    let capability_dir = tail
+        .map(|cap| change_dir.subdir("specs")?.subdir(cap))
+        .transpose()?;
+    let parent = capability_dir.as_ref().unwrap_or(&change_dir);
+    let path = match tail {
+        Some(cap) => format!("openspec/changes/{change}/specs/{cap}/{filename}"),
+        None => format!("openspec/changes/{change}/{filename}"),
     };
     let data = parent.read_file(filename, MAX_ARTIFACT)?;
     if data.contains(&0) {
         return Err("artifact is not UTF-8 text".into());
+    }
+    // The pinned descriptor prevents traversal into a replacement, but it
+    // does not prove that the store is still selected by the registered path.
+    let current = select_home()
+        .map_err(|_| "OpenSpec storage changed during read")?
+        .ok_or("OpenSpec storage disappeared during read")?;
+    if current.workspace != home.workspace || !home.openspec.same_directory(&current.openspec)? {
+        return Err("OpenSpec storage changed during read".into());
+    }
+    let current_change = current.openspec.subdir("changes")?.subdir(change)?;
+    if !change_dir.same_directory(&current_change)? {
+        return Err("OpenSpec change changed during read".into());
+    }
+    if let Some(cap) = tail {
+        let current_parent = current_change.subdir("specs")?.subdir(cap)?;
+        if !parent.same_directory(&current_parent)? {
+            return Err("OpenSpec artifact directory changed during read".into());
+        }
     }
     let size_bytes = data.len();
     let sha256 = crate::lower_hex(&Sha256::digest(&data));
@@ -257,6 +276,83 @@ fn read_artifact_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artifact_reader_rejects_replaced_store_before_return() {
+        use rustix::fs::{Mode, OFlags, open};
+        use std::{cell::Cell, fs};
+
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("original");
+        let replacement = temp.path().join("replacement");
+        for dir in [&original, &replacement] {
+            let change = dir.join("changes/seed-change");
+            fs::create_dir_all(&change).unwrap();
+            fs::write(change.join(".openspec.yaml"), "seed: true\n").unwrap();
+            fs::write(change.join("proposal.md"), "# Proposal\n").unwrap();
+        }
+        let request = ArtifactRequest {
+            workspace_id: "00000000-0000-4000-8000-000000000000".into(),
+            change: "seed-change".into(),
+            artifact: "proposal".into(),
+            capability: None,
+        };
+        let selection = |path: &std::path::Path| {
+            Ok(Some(Selected {
+                openspec: Directory::from_fd(
+                    open(
+                        path,
+                        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                        Mode::empty(),
+                    )
+                    .unwrap(),
+                ),
+                workspace: temp.path().to_owned(),
+            }))
+        };
+        assert!(read_artifact_from(&request, || selection(&original)).is_ok());
+        let calls = Cell::new(0);
+        let result = read_artifact_from(&request, || {
+            let previous = calls.replace(calls.get() + 1);
+            selection(if previous == 0 {
+                &original
+            } else {
+                &replacement
+            })
+        });
+        assert!(
+            result.is_err(),
+            "returned data from a replaced OpenSpec store"
+        );
+
+        for nested in ["changes/seed-change", "changes/seed-change/specs/seed-cap"] {
+            let change = original.join("changes/seed-change");
+            let cap = change.join("specs/seed-cap");
+            fs::create_dir_all(&cap).unwrap();
+            fs::write(change.join(".openspec.yaml"), "seed: true\n").unwrap();
+            fs::write(cap.join("spec.md"), "# Delta\n").unwrap();
+            let delta = ArtifactRequest {
+                workspace_id: request.workspace_id.clone(),
+                change: request.change.clone(),
+                artifact: "spec_delta".into(),
+                capability: Some("seed-cap".into()),
+            };
+            assert!(read_artifact_from(&delta, || selection(&original)).is_ok());
+            let target = original.join(nested);
+            let saved = temp.path().join("saved");
+            let calls = Cell::new(0);
+            let result = read_artifact_from(&delta, || {
+                if calls.replace(calls.get() + 1) == 1 {
+                    fs::rename(&target, &saved).unwrap();
+                    fs::create_dir_all(&cap).unwrap();
+                }
+                selection(&original)
+            });
+            assert!(result.is_err(), "returned data after replacing {nested}");
+            fs::remove_dir_all(&target).unwrap();
+            fs::rename(&saved, &target).unwrap();
+        }
+    }
 
     #[test]
     fn artifact_arguments_are_exactly_the_declared_set() {
