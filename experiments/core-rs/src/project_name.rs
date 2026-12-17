@@ -100,7 +100,12 @@ pub(super) fn fold(value: &str) -> String {
 }
 
 pub(super) fn query(value: &str) -> Result<String, Failure> {
-    if value.chars().count() > 160 {
+    const MAX_QUERY_CHARS: usize = 160;
+    // UTF-8 scalars occupy 1–4 bytes. Avoid scanning definitely short or
+    // definitely oversized input; only the bounded middle needs counting.
+    if value.len() > MAX_QUERY_CHARS * 4
+        || (value.len() > MAX_QUERY_CHARS && value.chars().count() > MAX_QUERY_CHARS)
+    {
         return Err("project query exceeds the fixture contract".into());
     }
     Ok(fold(value.trim_matches(python_whitespace)))
@@ -152,6 +157,22 @@ mod tests {
         assert_eq!(fold("ZETA \"Y\""), fold("zeta \"y\""));
         // fold lowercases and Unicode-folds but preserves whitespace.
         assert_eq!(fold("  A  "), "  a  ");
+    }
+
+    #[test]
+    fn query_preserves_unicode_length_and_pretrim_boundaries() {
+        for scalar in ["A", "é", "界", "🙂"] {
+            let at_limit = scalar.repeat(160);
+            assert_eq!(query(&at_limit).unwrap(), fold(&at_limit));
+            assert!(query(&scalar.repeat(161)).is_err());
+        }
+        let mixed = format!("{}{}", "A".repeat(80), "🙂".repeat(80));
+        assert_eq!(query(&mixed).unwrap(), fold(&mixed));
+        assert!(query(&format!("{mixed}a")).is_err());
+        assert!(query(&format!("{}a", "🙂".repeat(160))).is_err());
+        assert_eq!(query(&format!("{}a", " ".repeat(159))).unwrap(), "a");
+        assert!(query(&format!("{}a", " ".repeat(160))).is_err());
+        assert!(query(&"🙂".repeat(262_144)).is_err());
     }
 
     #[test]
