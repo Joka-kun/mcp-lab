@@ -769,3 +769,116 @@ fn full_only_host_targets_is_not_advertised_in_live_read_only() {
     }
     assert_eq!(fs::read(&lab.db).unwrap(), before);
 }
+
+#[test]
+fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
+    let lab = Lab::new();
+    let before = fs::read(&lab.db).unwrap();
+    let gateway = lab._home.path().join("gateway.sock");
+    let listener = UnixListener::bind(&gateway).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let static_socket = lab._home.path().join("static.sock");
+    let config = json!({"static": static_socket});
+    let mut ro = lab.command();
+    ro.env("MCP_LAB_HOST_GATEWAY", &gateway)
+        .env("MCP_LAB_HOST_SOCKETS", config.to_string());
+    let mut s = Session::connect(ro, &[], true);
+    for args in [json!({}), json!({"target":"remote"})] {
+        let reply = s.call("host_targets", args);
+        assert!(reply.get("error").is_some() || reply["result"]["isError"] == true);
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    drop(s);
+
+    let mut cmd = Session::command();
+    cmd.env("HOME", lab._home.path())
+        .env("MCP_LAB_STATE_DIR", &lab.root)
+        .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
+        .env("MCP_LAB_HOST_GATEWAY", &gateway)
+        .env("MCP_LAB_HOST_SOCKETS", config.to_string())
+        .args(["server", "run", "--live-writable"]);
+    let mut s = Session::connect(cmd, &[], true);
+    s.send("tools/list", json!({}));
+    assert!(
+        s.receive()["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "host_targets")
+    );
+    for args in [
+        json!({"target":42}),
+        json!({"target":"../remote"}),
+        json!({"gateway":"/tmp/forbidden.sock"}),
+        json!({"target":"remote","action":"add"}),
+    ] {
+        let reply = s.call("host_targets", args);
+        assert!(
+            reply.get("error").is_some() || reply["result"]["isError"] == true,
+            "{reply}"
+        );
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let worker = thread::spawn(move || {
+        for (request, response) in [
+            (
+                json!({"action":"devices"}),
+                json!({"ok":true,"targets":["remote","static"]}),
+            ),
+            (
+                json!({"action":"devices"}),
+                json!({"ok":true,"targets":["remote","static"]}),
+            ),
+            (
+                json!({"action":"remote","target":"remote","request":{"action":"list"}}),
+                json!({"ok":true,"host":"test-host","user":"test-user"}),
+            ),
+        ] {
+            let start = Instant::now();
+            let mut client = loop {
+                match listener.accept() {
+                    Ok((client, _)) => break client,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && start.elapsed() < Duration::from_secs(5) =>
+                    {
+                        thread::sleep(Duration::from_millis(2))
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            };
+            client
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new((&client).take(1024))
+                .read_line(&mut line)
+                .unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), request);
+            writeln!(client, "{response}").unwrap();
+        }
+    });
+    for args in [json!({}), json!({"target":null})] {
+        let reply = s.call("host_targets", args);
+        assert_eq!(
+            reply["result"]["structuredContent"],
+            json!({"targets":["remote","static"]}),
+            "{reply}"
+        );
+    }
+    let reply = s.call("host_targets", json!({"target":"remote"}));
+    assert_eq!(
+        reply["result"]["structuredContent"],
+        json!({"ok":true,"host":"test-host","user":"test-user"}),
+        "{reply}"
+    );
+    worker.join().unwrap();
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+    assert!(!lab.socket.exists());
+}

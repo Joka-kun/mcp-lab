@@ -1876,11 +1876,14 @@ impl ServerHandler for Spike {
                     limit,
                 )
             }),
-            FixtureTool::HostTargets => blocking!(move || {
+            FixtureTool::HostTargets => {
                 let args = params.arguments.unwrap_or_default();
+                if self.live_writable {
+                    reject_undeclared(&args, &["target"], "unexpected host arguments")?;
+                }
                 let target = arg_opt_string(&args, "target")?;
-                infrastructure::host_targets(target.as_deref())
-            }),
+                blocking!(move || infrastructure::host_targets(target.as_deref()))
+            }
             FixtureTool::HostAdd => blocking!(move || {
                 let args = params.arguments.unwrap_or_default();
                 let target = arg_string(&args, "target")?;

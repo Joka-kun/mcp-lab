@@ -198,8 +198,8 @@ impl Observer {
         )
     }
 
-    // Tools the live Core may mutate when the operator explicitly selects
-    // --live-writable. Native Beads task tools plus registry write operations.
+    // Additional tools for the explicitly selected Full live connection.
+    // Includes the existing Host Gateway adapter, Beads and registry operations.
     // Gated in main by the same fail-closed permission matrix as fixtures.
     pub(super) fn live_writable(name: &str) -> bool {
         matches!(
@@ -216,6 +216,7 @@ impl Observer {
                 | "project_import"
                 | "project_move"
                 | "lab_backup"
+                | "host_targets"
         )
     }
     pub(super) fn read_artifact(
