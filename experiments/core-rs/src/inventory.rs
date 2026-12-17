@@ -17,6 +17,20 @@ pub(super) fn workspace_list(fixture: &Fixture<'_>) -> Result<Payload, Failure> 
     Payload::rows(workspaces(&fixture.database()?)?)
 }
 
+/// Project only the bound workspace. Never fetch the other registry rows
+/// and filter just the structured result: the text response must match.
+pub(super) fn scoped_workspace(fixture: &Fixture<'_>, id: &str) -> Result<WorkspaceInfo, Failure> {
+    let db = fixture.database()?;
+    let mut query =
+        db.prepare("SELECT id, name, root_path, created_at FROM workspaces WHERE id = ?1")?;
+    let mut rows = query.query([id])?;
+    let row = workspace_row(rows.next()?.ok_or("missing transport workspace")?)?;
+    if row.id != id || rows.next()?.is_some() || !fixture.workspace_is_dir(Path::new(&row.path))? {
+        return Err("invalid transport workspace".into());
+    }
+    Ok(row)
+}
+
 pub(super) fn project_list(fixture: &Fixture<'_>) -> Result<Payload, Failure> {
     Payload::rows(projects(&fixture.database()?)?)
 }

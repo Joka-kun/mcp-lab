@@ -42,6 +42,11 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Rehearse one isolated Rust task owner and atomic recovery on closed
+  disposable v10 data. See OpenSpec `qualify-rust-task-owner`. Native writes
+  and `bd backup` run only in the opt-in owner mode. No live task leases,
+  worker dispatch, primary cutover or production restore are qualified here.
+
 - [x] Rehearse native Rust ready-task discovery and search on closed Beads 1.3.4
   snapshots. See OpenSpec `read-native-beads-snapshot`. Live task ownership,
   leases and worker dispatch remain blocked pending coordinated native writes.
@@ -161,6 +166,10 @@ private operator journal holds deployment receipts and rollback details.
 - Rust Core PR #281 current: 89/89 descriptors; prompts/resources empty-catalog and unknown-item errors verified in all three profiles; explicit `AccessClass` map covers every descriptor. [Independent permission checks](experiments/core-rs/check_access_parity.py) compare compiled Rust decisions against Python guards for all three profiles, including helper calls. Local verification on base 69705413 covered 89 tools (53 protected). The check covers role decisions only. Rust `host_sudo` is fail-closed until trusted MCP approval round-trip exists.
 - Rust Core dispatch indexes the ordered MCP catalog and stores each tool's existing access class at startup. The independent Python check still exercises the compiled role decisions. The opt-in `benchmark_indexed_dispatch` only measures dispatch lookup and classification, not MCP request latency.
 - Keep Rust Core PR #281 experimental until native Beads/Dolt lifecycle and single task-state owner; end-to-end authorization checks including argument-dependent exceptions; fixture write/path confinement for `dev_tasks` and project Git import/move/merge; atomic backup/restore across registry, Beads and Codebase Memory; canonical Codebase Memory receipt publication; Broker/Docker/Compose/Tunnel E2E; mixed-load admission/fairness and p95/p99 all pass the release gate. Keep Docker Bake PR #299 unmerged until real image builds show a measurable benefit.
+- Rust PR #281: [local transport checks](experiments/core-rs/check_local_transports.py)
+  cover authenticated loopback Streamable HTTP and the private stdio child on
+  one read-only fixture workspace. Hosted Tunnel routing, full-profile calls
+  and cutover are unqualified. See OpenSpec `qualify-rust-local-transports`.
 - Reconcile the 15 active OpenSpec changes and the live Beads store before opening
   new work. Three active change folders have all task checkboxes complete but
   remain unarchived; do not duplicate their scope.
@@ -173,6 +182,10 @@ private operator journal holds deployment receipts and rollback details.
 - Compare v10 queue reads and write costs on representative datasets.
   Keep a pre-migration snapshot: v9 cannot open a v10 registry.
 - Exercise real cross-chat interruptions and recovery over a shared transport.
+- [Worker receipt experiment](experiments/worker-rs/README.md): 14 Rust tests
+  and a separate ten-trace replay with Python BrokerService and simulated Docker.
+  Verify real Broker UDS, Docker, durable attempt recovery and MCP integration
+  before considering a queue switch. This does not qualify a production Worker.
 - Qualify mixed-language workloads and resource limits on additional hosts.
 - Rehearse a full backup restore on a separate machine.
 - Rehearse guarded Compose rollback with private Beads stores on a separate

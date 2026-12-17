@@ -13,6 +13,7 @@ mod git_worktree;
 mod infrastructure;
 mod inventory;
 mod lab;
+mod local_transport;
 mod migration_receipt;
 mod native_binary;
 mod native_process;
@@ -1147,6 +1148,7 @@ async fn run_async<T: Send + 'static>(
 }
 
 struct Spike {
+    native_owner: bool,
     observer: Option<Arc<observer::Observer>>,
     dir: PathBuf,
     writable: bool,
@@ -1155,6 +1157,7 @@ struct Spike {
     sessions: sessions::Sessions,
     blocking: Arc<Semaphore>,
     catalog: Catalog,
+    scope: Option<local_transport::Scope>,
 }
 
 impl ServerHandler for Spike {
@@ -1181,7 +1184,11 @@ impl ServerHandler for Spike {
             env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions("Experimental MCP on private fixtures only; writes require explicit fixture write access.")
+        .with_instructions(if self.scope.is_some() {
+            "Single-workspace read-only fixture: workspace_list, workspace_metadata_status, dev_tasks and dev_task_search only."
+        } else {
+            "Experimental MCP on private fixtures only; writes require explicit fixture write access."
+        })
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
@@ -1281,6 +1288,16 @@ impl ServerHandler for Spike {
             };
             return Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into());
         }
+        if self
+            .scope
+            .as_ref()
+            .is_some_and(|scope| !scope.permits(&params))
+        {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                "operation outside the read-only workspace scope",
+            )])
+            .into());
+        }
         let dir = self.dir.clone();
         macro_rules! blocking {
             ($work:expr) => {
@@ -1291,6 +1308,25 @@ impl ServerHandler for Spike {
             ($work:expr $(,)?) => {
                 run_async(&self.blocking, context.ct.cancelled(), $work).await
             };
+        }
+        if self.native_owner && !matches!(read, FixtureTool::DevSessionOpen) {
+            // Role checks above also apply to this restricted catalog. No
+            // request can switch the backend, supply an actor or a state path.
+            let args = params.arguments.unwrap_or_default();
+            let token = arg_opt_string(&args, "session_token")?;
+            let Ok(actor) = self.sessions.principal(token.as_deref()) else {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+            };
+            let name = params.name;
+            let response = blocking!(move || dev_tasks::owner::call(&dir, &name, args, &actor));
+            let result = match response {
+                Some(Ok(payload)) => payload.into_result(),
+                Some(Err(error)) if error.is::<dev_tasks::TaskError>() => CallToolResult::error(
+                    vec![ContentBlock::text(format!("{unavailable}: {error}"))],
+                ),
+                _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
+            };
+            return Ok(result.into());
         }
         if let Some(obs) = self.observer.clone() {
             if params.arguments.is_some_and(|args| !args.is_empty()) {
@@ -1550,18 +1586,21 @@ impl ServerHandler for Spike {
                     &params.arguments.unwrap_or_default(),
                 )
             }),
-            FixtureTool::DevTasks => blocking!(move || {
-                dev_tasks::dev_tasks(
-                    &Fixture::open(&dir, writable)?,
-                    params.arguments.unwrap_or_default(),
-                )
-            }),
-            FixtureTool::DevTaskSearch => blocking!(move || {
-                dev_tasks::dev_task_search(
-                    &Fixture::open(&dir, writable)?,
-                    params.arguments.unwrap_or_default(),
-                )
-            }),
+            FixtureTool::DevTasks | FixtureTool::DevTaskSearch => {
+                let scope = self.scope.clone();
+                blocking!(move || {
+                    let fixture = match scope {
+                        Some(scope) => scope.fixture(&dir)?,
+                        None => Fixture::open(&dir, writable)?,
+                    };
+                    let args = params.arguments.unwrap_or_default();
+                    if matches!(read, FixtureTool::DevTasks) {
+                        dev_tasks::dev_tasks(&fixture, args)
+                    } else {
+                        dev_tasks::dev_task_search(&fixture, args)
+                    }
+                })
+            }
             FixtureTool::DevTaskCreate => blocking!(move || {
                 dev_tasks::dev_task_create(
                     &Fixture::open(&dir, writable)?,
@@ -1986,7 +2025,15 @@ impl ServerHandler for Spike {
                         None,
                     ));
                 }
-                blocking!(move || read(&Fixture::open(&dir, writable)?))
+                if let Some(scope) = &self.scope {
+                    let id = scope.workspace_id.clone();
+                    blocking!(move || Payload::rows(vec![inventory::scoped_workspace(
+                        &Fixture::open_rollback_snapshot(&dir)?,
+                        &id
+                    )?]))
+                } else {
+                    blocking!(move || read(&Fixture::open(&dir, writable)?))
+                }
             }
             FixtureTool::OneString { argument, read } => {
                 let mut args = params.arguments.unwrap_or_default();
@@ -2100,8 +2147,9 @@ async fn main() -> Result<(), Failure> {
         flag => flag,
     };
     let live = flag.as_deref() == Some(std::ffi::OsStr::new("--live-read-only"));
+    let scope = local_transport::Scope::select(flag.as_deref())?;
     let profile = match flag {
-        _ if live => Profile::ReadOnly,
+        _ if live || scope.is_some() => Profile::ReadOnly,
         None => Profile::Full,
         Some(flag) if flag == "--read-only" => Profile::ReadOnly,
         Some(flag) if flag == "--project-management" => Profile::ProjectManagement,
@@ -2119,15 +2167,26 @@ async fn main() -> Result<(), Failure> {
         Some(value) if value == "1" => true,
         Some(_) => return Err("MCP_LAB_SPIKE_WRITABLE must be explicitly 1 or unset".into()),
     };
-    if let Some(mode) = env::var_os("MCP_LAB_SPIKE_BEADS")
-        && (mode != "1" || live || writable)
-    {
-        return Err("native Beads requires an offline read-only snapshot".into());
-    }
+    let native_owner = match env::var_os("MCP_LAB_SPIKE_BEADS") {
+        None => false,
+        Some(mode) if mode == "1" && !live && !writable => false,
+        Some(mode)
+            if mode == "owner"
+                && !live
+                && writable
+                && env::var_os("MCP_LAB_SPIKE_QUEUE").is_none()
+                && env::var_os("MCP_LAB_STATE_DIR").is_none() =>
+        {
+            true
+        }
+        _ => return Err("invalid or conflicting native Beads fixture settings".into()),
+    };
     let catalog = Catalog::new(&DESCRIPTORS, |name| {
-        !live || observer::Observer::supports(name)
+        (!live || observer::Observer::supports(name))
+            && (!native_owner || dev_tasks::owner::supports(name))
     })?;
     let server = Spike {
+        native_owner,
         dir: match &observer {
             Some(o) => o.registry.clone(),
             None => env::var_os("MCP_LAB_SPIKE_DIR")
@@ -2143,7 +2202,14 @@ async fn main() -> Result<(), Failure> {
             std::thread::available_parallelism().map_or(1, |count| count.get()),
         )),
         catalog,
+        scope,
     };
+    if let Some(scope) = &server.scope {
+        scope.fixture(&server.dir)?;
+        if scope.http {
+            return local_transport::serve_http(server).await;
+        }
+    }
     server.serve(stdio()).await?.waiting().await?;
     Ok(())
 }

@@ -296,7 +296,7 @@ fn open_regular(dir: &impl rustix::fd::AsFd, name: &str) -> Result<File, Failure
     Ok(file)
 }
 
-fn hash_reader(mut reader: impl Read) -> Result<String, Failure> {
+pub(super) fn hash_reader(mut reader: impl Read) -> Result<String, Failure> {
     let mut digest = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {

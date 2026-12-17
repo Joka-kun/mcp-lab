@@ -1,0 +1,267 @@
+use mcp_lab_worker_lifecycle::{
+    Outcome, Phase, ReserveError, Supervisor,
+    check::{
+        Check, Completion, Disposition, Error, Operation, Refusal, Reply, Target, Ticket,
+        WorkerState,
+    },
+};
+use std::num::NonZeroI32;
+
+fn supervisor() -> Supervisor {
+    Supervisor::new(1.try_into().unwrap())
+}
+
+fn request(check: &mut Check, operation: Operation, target: &Target) -> Ticket {
+    let ticket = check.take_request().unwrap();
+    assert_eq!(ticket.operation(), operation);
+    assert_eq!(ticket.target(), target);
+    assert!(check.take_request().is_none());
+    ticket
+}
+
+fn start(check: &mut Check) -> Ticket {
+    request(check, Operation::Start, &key())
+}
+
+fn key() -> Target {
+    Target::Key("0000000000000000000000000000000a:0000000000000000000000000000000b:check".into())
+}
+
+#[test]
+fn synchronous_check_keeps_reservation_until_journal_commit() {
+    let mut dispatcher = supervisor();
+    let mut check = dispatcher.reserve_check(10, 11).unwrap();
+    dispatcher.request_stop();
+    assert_eq!(dispatcher.phase(), Phase::Draining);
+    let first = start(&mut check);
+    check
+        .receive(&first, Reply::Report(2, WorkerState::Done))
+        .unwrap();
+    let expected = Completion {
+        run_id: 10,
+        attempt_id: 11,
+        worker_id: Some(2),
+        disposition: Disposition::Passed,
+    };
+    assert_eq!(
+        dispatcher.finish_check(&mut check, |result| {
+            assert_eq!(result, expected);
+            false
+        }),
+        Err(Error::NotCommitted)
+    );
+    assert_eq!(dispatcher.in_flight(), 1);
+    assert!(check.take_request().is_none());
+    assert_eq!(dispatcher.exit_outcome(), None);
+    assert_eq!(check.receive(&first, Reply::Uncertain), Err(Error::Stale));
+    dispatcher
+        .finish_check(&mut check, |result| result == expected)
+        .unwrap();
+    assert_eq!(dispatcher.exit_outcome(), Some(Outcome::Clean));
+    assert_eq!(
+        dispatcher.finish_check(&mut check, |_| panic!()),
+        Err(Error::Stale)
+    );
+}
+
+#[test]
+fn lost_start_and_poll_reconcile_without_relaunch() {
+    let mut dispatcher = supervisor();
+    let mut check = dispatcher.reserve_check(10, 11).unwrap();
+    let first = start(&mut check);
+    check.receive(&first, Reply::Uncertain).unwrap();
+    let lookup = request(&mut check, Operation::Status, &key());
+    check
+        .receive(&lookup, Reply::Report(8, WorkerState::Running))
+        .unwrap();
+    let poll = request(&mut check, Operation::Status, &Target::Worker(8));
+    check.receive(&poll, Reply::Uncertain).unwrap();
+    let poll = request(&mut check, Operation::Status, &Target::Worker(8));
+    assert_eq!(
+        check.receive(&poll, Reply::Report(9, WorkerState::Done)),
+        Err(Error::WrongWorker)
+    );
+    assert_eq!(
+        check.receive(&poll, Reply::StartRefused(Refusal::Admission)),
+        Err(Error::WrongReply)
+    );
+    assert_eq!(
+        dispatcher.finish_check(&mut check, |_| panic!()),
+        Err(Error::NotFinished)
+    );
+    let failed = WorkerState::Failed(NonZeroI32::new(124));
+    check.receive(&poll, Reply::Report(8, failed)).unwrap();
+    let result = request(&mut check, Operation::Result, &Target::Worker(8));
+    assert_eq!(
+        check.receive(&result, Reply::Report(8, WorkerState::Done)),
+        Err(Error::WrongReply)
+    );
+    check.receive(&result, Reply::Uncertain).unwrap();
+    let result = request(&mut check, Operation::Result, &Target::Worker(8));
+    check.receive(&result, Reply::Report(8, failed)).unwrap();
+    dispatcher
+        .finish_check(&mut check, |r| {
+            r.disposition == Disposition::Failed(NonZeroI32::new(124))
+        })
+        .unwrap();
+    dispatcher.request_stop();
+    assert_eq!(dispatcher.exit_outcome(), Some(Outcome::Failed));
+}
+
+#[test]
+fn cancellation_overtakes_launch_and_waits_for_an_exit() {
+    let mut dispatcher = supervisor();
+    let mut check = dispatcher.reserve_check(10, 11).unwrap();
+    let first = start(&mut check);
+    check.request_cancel();
+    let cancel = request(&mut check, Operation::Cancel, &key());
+    check.request_cancel();
+    assert_eq!(
+        check.receive(&first, Reply::Report(40, WorkerState::Done)),
+        Err(Error::Stale)
+    );
+    check.receive(&cancel, Reply::CancelAck(40, true)).unwrap();
+    let poll = request(&mut check, Operation::Result, &Target::Worker(40));
+    assert_eq!(
+        check.receive(&poll, Reply::Report(40, WorkerState::Done)),
+        Err(Error::WrongReply)
+    );
+    check
+        .receive(&poll, Reply::Report(40, WorkerState::Cancelled(None)))
+        .unwrap();
+    assert_eq!(
+        dispatcher.finish_check(&mut check, |_| panic!()),
+        Err(Error::NotFinished)
+    );
+    assert_eq!(
+        dispatcher.reserve_check(11, 12).unwrap_err(),
+        ReserveError::SlotsFull
+    );
+    dispatcher.request_stop();
+    let done = request(&mut check, Operation::Result, &Target::Worker(40));
+    check
+        .receive(&done, Reply::Report(40, WorkerState::Cancelled(Some(0))))
+        .unwrap();
+    dispatcher
+        .finish_check(&mut check, |r| r.disposition == Disposition::Cancelled)
+        .unwrap();
+    assert_eq!(dispatcher.exit_outcome(), Some(Outcome::Failed));
+}
+
+#[test]
+fn cancel_before_launch_never_contacts_broker() {
+    let mut dispatcher = supervisor();
+    let mut check = dispatcher.reserve_check(10, 11).unwrap();
+    check.request_cancel();
+    assert!(check.take_request().is_none());
+    dispatcher
+        .finish_check(&mut check, |r| {
+            r.disposition == Disposition::Cancelled && r.worker_id.is_none()
+        })
+        .unwrap();
+}
+
+#[test]
+fn retry_cancel_only_if_status_proves_worker_still_running() {
+    let mut dispatcher = supervisor();
+    let mut check = dispatcher.reserve_check(10, 11).unwrap();
+    let first = start(&mut check);
+    check
+        .receive(&first, Reply::Report(5, WorkerState::Running))
+        .unwrap();
+    check.request_cancel();
+    let cancel = request(&mut check, Operation::Cancel, &Target::Worker(5));
+    check.receive(&cancel, Reply::Uncertain).unwrap();
+    let lookup = request(&mut check, Operation::Status, &Target::Worker(5));
+    check
+        .receive(&lookup, Reply::Report(5, WorkerState::Running))
+        .unwrap();
+    let cancel = request(&mut check, Operation::Cancel, &Target::Worker(5));
+    check.receive(&cancel, Reply::CancelAck(5, false)).unwrap();
+    let result = request(&mut check, Operation::Result, &Target::Worker(5));
+    check
+        .receive(&result, Reply::Report(5, WorkerState::Done))
+        .unwrap();
+    dispatcher
+        .finish_check(&mut check, |r| r.disposition == Disposition::Passed)
+        .unwrap();
+}
+
+#[test]
+fn temporary_pressure_defers_but_impossible_denied_and_launch_fail() {
+    for refusal in [
+        Refusal::Admission,
+        Refusal::Impossible,
+        Refusal::Denied,
+        Refusal::Launch,
+    ] {
+        let mut dispatcher = supervisor();
+        let mut check = dispatcher.reserve_check(10, 11).unwrap();
+        let ticket = start(&mut check);
+        check
+            .receive(&ticket, Reply::StartRefused(refusal))
+            .unwrap();
+        let (expected, aggregate) = if refusal == Refusal::Admission {
+            (Disposition::Deferred, Outcome::Clean)
+        } else {
+            (Disposition::Refused(refusal), Outcome::Failed)
+        };
+        dispatcher
+            .finish_check(&mut check, |r| {
+                r.disposition == expected && r.worker_id.is_none()
+            })
+            .unwrap();
+        dispatcher.request_stop();
+        assert_eq!(dispatcher.exit_outcome(), Some(aggregate));
+    }
+}
+
+#[test]
+fn reused_run_and_foreign_supervisors_never_accept_old_completions() {
+    let mut dispatcher = supervisor();
+    let mut other = supervisor();
+    let mut original = dispatcher.reserve_check(10, 11).unwrap();
+    let first = start(&mut original);
+    original
+        .receive(&first, Reply::Report(5, WorkerState::Done))
+        .unwrap();
+    dispatcher.finish_check(&mut original, |_| true).unwrap();
+    let mut retry = dispatcher.reserve_check(10, 12).unwrap();
+    let mut foreign = other.reserve_check(10, 12).unwrap();
+    let second = retry.take_request().unwrap();
+    let wrong = foreign.take_request().unwrap();
+    assert_ne!(first.target(), second.target());
+    for stale in [first, wrong] {
+        assert_eq!(
+            retry.receive(&stale, Reply::Report(5, WorkerState::Done)),
+            Err(Error::Stale)
+        );
+    }
+    retry
+        .receive(&second, Reply::Report(6, WorkerState::Done))
+        .unwrap();
+    assert_eq!(
+        other.finish_check(&mut retry, |_| panic!()),
+        Err(Error::Stale)
+    );
+    dispatcher
+        .finish_check(&mut retry, |r| r.attempt_id == 12 && r.worker_id == Some(6))
+        .unwrap();
+    assert_eq!(other.in_flight(), 1);
+}
+
+#[test]
+fn lost_contact_never_reports_a_clean_drain() {
+    let mut dispatcher = supervisor();
+    let mut check = dispatcher.reserve_check(10, 11).unwrap();
+    dispatcher.request_stop();
+    let first = start(&mut check);
+    check.receive(&first, Reply::Uncertain).unwrap();
+    for _ in 0..5 {
+        let status = request(&mut check, Operation::Status, &key());
+        check.receive(&status, Reply::Uncertain).unwrap();
+    }
+    drop(check);
+    assert_eq!(dispatcher.phase(), Phase::Draining);
+    assert_eq!(dispatcher.exit_outcome(), None);
+}

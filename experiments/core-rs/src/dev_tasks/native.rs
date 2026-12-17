@@ -1,11 +1,11 @@
-//! Offline Beads qualification on closed stores only. No live lock sharing.
+//! Pinned Beads in an isolated sandbox. Snapshots never receive writable binds.
 use super::{PREVIEW_CHARS, digest, task_id_valid};
 use crate::{
     Failure, Payload,
     fixture::{Directory, Fixture},
     inventory,
     native_binary::{Pinned, Sealed, system_library},
-    native_process::bounded_utf8,
+    native_process::{Output, bounded_utf8},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -44,12 +44,19 @@ pub(super) fn registered(root: &Fixture<'_>, id: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-struct Reader<'a> {
-    root: &'a Fixture<'a>,
-    store: Directory,
+pub(super) enum Access<'a> {
+    Read,
+    Write,
+    Export(&'a Directory, &'a str),
+    Restore(&'a Directory, &'a str),
 }
 
-impl<'a> Reader<'a> {
+pub(super) struct Client<'a> {
+    pub(super) root: &'a Fixture<'a>,
+    pub(super) store: Directory,
+}
+
+impl<'a> Client<'a> {
     fn open(root: &'a Fixture<'a>, id: &str) -> Result<Self, Failure> {
         registered(root, id)?;
         let parent = root
@@ -64,18 +71,30 @@ impl<'a> Reader<'a> {
         Ok(Self { root, store })
     }
 
-    fn read(&self, words: &[&str]) -> Result<Vec<Value>, Failure> {
+    pub(super) fn run(&self, words: &[&str], access: Access<'_>) -> Result<Output, Failure> {
         let mut state = CACHE.try_lock().map_err(|_| "Beads busy")?;
         let bin = BD.executable(self.root, &mut state)?;
         let fd = self.store.fd();
         // Embedded Dolt opens LOCK for writing even in readonly mode. Only
-        // private tmpfs gets writes. Never substitute a live directory bind.
-        let mut cmd = Command::new("/usr/bin/bwrap");
+        // private tmpfs gets writes during reads and exports.
+        // Create the network namespace without starting loopback. bwrap's
+        // --unshare-net additionally configures lo via NETLINK_ROUTE, which
+        // needlessly requires socket access in a disconnected CI runner.
+        // Fail closed on either exec or namespace error, never run on host net.
+        let mut cmd = Command::new("/usr/bin/unshare");
         cmd.env_clear()
             .current_dir("/")
             .args([
-                "--unshare-all",
-                "--unshare-net",
+                "--user",
+                "--map-current-user",
+                "--net",
+                "--",
+                "/usr/bin/bwrap",
+                "--unshare-user",
+                "--unshare-ipc",
+                "--unshare-pid",
+                "--unshare-uts",
+                "--unshare-cgroup-try",
                 "--die-with-parent",
                 "--new-session",
                 "--cap-drop",
@@ -94,10 +113,30 @@ impl<'a> Reader<'a> {
                 "--file",
             ])
             .arg(bin.as_raw_fd().to_string())
-            .arg("/bd")
-            .arg("--overlay-src")
-            .arg(format!("/proc/self/fd/{}", fd.as_raw_fd()))
-            .args(["--tmp-overlay", "/store", "--chdir", "/tmp", "--ro-bind"])
+            .arg("/bd");
+        let store = format!("/proc/self/fd/{}", fd.as_raw_fd());
+        match access {
+            Access::Read | Access::Export(..) => {
+                cmd.args(["--overlay-src", &store, "--tmp-overlay", "/store"]);
+            }
+            Access::Write | Access::Restore(..) => {
+                cmd.args(["--bind", &store, "/store"]);
+            }
+        }
+        let mut pass = vec![bin.as_fd(), fd];
+        if let Access::Export(dir, id) | Access::Restore(dir, id) = access {
+            if !crate::fixture::is_canonical_uuid(id) {
+                return Err("invalid export binding".into());
+            }
+            // Only a new export directory or a private staged copy, never
+            // the published bundle itself.
+            let file = dir.fd();
+            cmd.arg("--bind")
+                .arg(format!("/proc/self/fd/{}", file.as_raw_fd()))
+                .arg(format!("/tmp/export/{id}"));
+            pass.push(file);
+        }
+        cmd.args(["--chdir", "/tmp", "--ro-bind"])
             .arg(system_library("ld-linux-x86-64.so.2")?)
             .arg("/lib64/ld-linux-x86-64.so.2")
             .arg("--ro-bind")
@@ -110,21 +149,32 @@ impl<'a> Reader<'a> {
             ("BD_DISABLE_METRICS", "1"),
             ("PATH", "/bin"),
             ("CI", "true"),
+            ("BD_NON_INTERACTIVE", "1"),
             ("LD_LIBRARY_PATH", "/libs"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
         ] {
             cmd.args(["--setenv", k, v]);
         }
-        cmd.args(["--", "/bd", "--readonly", "--sandbox"])
-            .args(words);
-        let output = bounded_utf8(
-            &mut cmd,
-            &[bin.as_fd(), fd],
-            Duration::from_secs(30),
+        cmd.args(["--", "/bd", "--sandbox"]);
+        if matches!(access, Access::Read) {
+            cmd.arg("--readonly");
+        }
+        let timeout = match words.first() {
+            Some(&"init" | &"backup") => 120,
+            _ => 30,
+        };
+        bounded_utf8(
+            cmd.args(words),
+            &pass,
+            Duration::from_secs(timeout),
             1024 * 1024,
         )
-        .map_err(|_| "Beads process failed")?;
+        .map_err(|_| "Beads process failed".into())
+    }
+
+    pub(super) fn read(&self, words: &[&str]) -> Result<Vec<Value>, Failure> {
+        let output = self.run(words, Access::Read)?;
         if output.returncode != 0 {
             return Err("Beads read failed".into());
         }
@@ -147,11 +197,15 @@ fn fields(row: &Value, keys: &[&str]) -> Value {
 }
 
 pub(super) fn ready(root: &Fixture<'_>, id: &str) -> Result<Payload, Failure> {
-    let rows = Reader::open(root, id)?.read(&["ready", "--brief", "--limit", "0", "--json"])?;
+    ready_from(&Client::open(root, id)?)
+}
+
+pub(super) fn ready_from(client: &Client<'_>) -> Result<Payload, Failure> {
+    let rows = client.read(&["ready", "--brief", "--limit", "0", "--json"])?;
     Payload::json_rows(rows.iter().map(|r| fields(r, READY)).collect())
 }
 
-fn project(row: &Value, brief: bool) -> Result<Value, Failure> {
+fn project(row: &Value, brief: bool, detailed: bool) -> Result<Value, Failure> {
     let mut result = fields(row, FIELDS);
     if brief {
         return Ok(result);
@@ -181,17 +235,23 @@ fn project(row: &Value, brief: bool) -> Result<Value, Failure> {
             result[key] = Value::Array(selected);
         }
     }
-    if let Some(value) = row.get("description") {
-        let text = if value.is_null() {
-            ""
-        } else {
-            value.as_str().ok_or("invalid description")?
-        };
+    if detailed
+        && row["lease_expires_at"]
+            .as_str()
+            .is_some_and(|s| s.chars().count() <= 40)
+    {
+        result["lease_expires_at"] = row["lease_expires_at"].clone();
+    }
+    for field in ["description", "notes"] {
+        if !detailed && (field == "notes" || row.get(field).is_none()) {
+            continue;
+        }
+        let text = text_value(row, field)?;
         let count = text.chars().count();
-        result["description"] = json!(text.chars().take(PREVIEW_CHARS).collect::<String>());
-        result["description_truncated"] = json!(count > PREVIEW_CHARS);
-        result["description_sha256"] = json!(digest(text));
-        result["description_length"] = json!(count);
+        result[field] = json!(text.chars().take(PREVIEW_CHARS).collect::<String>());
+        result[format!("{field}_truncated")] = json!(count > PREVIEW_CHARS);
+        result[format!("{field}_sha256")] = json!(digest(text));
+        result[format!("{field}_length")] = json!(count);
     }
     Ok(result)
 }
@@ -204,7 +264,22 @@ pub(super) fn search(
     offset: i64,
     brief: bool,
 ) -> Result<Payload, Failure> {
-    let reader = Reader::open(root, id)?;
+    Payload::json_rows(search_from(
+        &Client::open(root, id)?,
+        query,
+        limit,
+        offset,
+        brief,
+    )?)
+}
+
+pub(super) fn search_from(
+    reader: &Client<'_>,
+    query: &str,
+    limit: i64,
+    offset: i64,
+    brief: bool,
+) -> Result<Vec<Value>, Failure> {
     let count = if limit == 0 {
         0
     } else {
@@ -235,7 +310,7 @@ pub(super) fn search(
     }
     let mut result = Vec::new();
     for (i, row) in rows.iter().filter(|r| r["title"].is_string()).enumerate() {
-        let value = project(row, brief)?;
+        let value = project(row, brief, false)?;
         if i < offset as usize {
             continue;
         }
@@ -244,5 +319,17 @@ pub(super) fn search(
             break;
         }
     }
-    Payload::json_rows(result)
+    Ok(result)
+}
+
+pub(super) fn text_value<'a>(row: &'a Value, field: &str) -> Result<&'a str, Failure> {
+    match &row[field] {
+        Value::Null => Ok(""),
+        Value::String(text) => Ok(text),
+        _ => Err("invalid native field".into()),
+    }
+}
+
+pub(super) fn detail(row: &Value) -> Result<Value, Failure> {
+    project(row, false, true)
 }

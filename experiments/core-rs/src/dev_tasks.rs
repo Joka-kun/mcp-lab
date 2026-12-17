@@ -1,6 +1,7 @@
 //! Port of the dev_task_* tool suite from src/mcp_lab/server.py.
 //! Argument validation, CAS semantics and projections mirror src/mcp_lab/beads.py;
 mod native;
+pub(super) mod owner;
 use std::collections::HashMap;
 
 use regex_lite::Regex;
@@ -76,10 +77,10 @@ fn task_id_valid(value: &str) -> bool {
 
 fn bounded_text(value: &str, label: &str, maximum: usize) -> Result<String, Failure> {
     let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > maximum {
+    if trimmed.is_empty() || value.chars().count() > maximum {
         return Err(err(format!("{label} must contain 1-{maximum} characters")));
     }
-    if trimmed
+    if value
         .chars()
         .any(|c| c == '\0' || (c < ' ' && !matches!(c, '\n' | '\r' | '\t')))
     {
@@ -161,7 +162,7 @@ impl Store {
     fn read_prefix(store: &Directory) -> Result<String, Failure> {
         static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
         let re = RE.get_or_init(|| {
-            Regex::new(r#"(?m)^\s*issue-prefix\s*:\s*['"]?([a-z][a-z0-9-]{0,30})['"]?"#)
+            Regex::new(r#"(?m)^\s*issue-prefix\s*:\s*['"]?([a-z][a-z0-9-]{0,30})['"]?\s*(?:#.*)?$"#)
                 .expect("valid prefix regex")
         });
         let raw = store
@@ -308,14 +309,13 @@ fn search(
     Ok(selected)
 }
 
-fn create(
-    store: &mut Store,
+fn creation(
     title: &str,
     description: &str,
     key: &str,
     priority: i64,
     issue_type: &str,
-) -> Result<Payload, Failure> {
+) -> Result<(String, String), Failure> {
     let title = bounded_text(title, "task title", 200)?;
     let description = bounded_text(description, "task description", MAX_TASK_TEXT)?;
     if !key
@@ -336,6 +336,18 @@ fn create(
     if !TASK_TYPES.contains(&issue_type) {
         return Err(err("unsupported Beads task type"));
     }
+    Ok((title, description))
+}
+
+fn create(
+    store: &mut Store,
+    title: &str,
+    description: &str,
+    key: &str,
+    priority: i64,
+    issue_type: &str,
+) -> Result<Payload, Failure> {
+    let (title, description) = creation(title, description, key, priority, issue_type)?;
     let task_id = format!("{}-{}", store.prefix, &digest(key)[..16]);
     if let Ok(existing) = store.find(&task_id) {
         let matches = existing.title == title
@@ -550,13 +562,12 @@ fn close(
     Payload::object(json!({"changed": true, "task": project(task, false)}))
 }
 
-fn dependency(
-    store: &mut Store,
+fn validate_edge(
     task_id: &str,
     depends_on: &str,
     operation: &str,
     dependency_type: &str,
-) -> Result<Payload, Failure> {
+) -> Result<(), Failure> {
     if !task_id_valid(task_id) || !task_id_valid(depends_on) {
         return Err(err("both task IDs must be valid Beads IDs"));
     }
@@ -569,6 +580,17 @@ fn dependency(
     if !DEPENDENCY_TYPES.contains(&dependency_type) {
         return Err(err("unsupported Beads dependency type"));
     }
+    Ok(())
+}
+
+fn dependency(
+    store: &mut Store,
+    task_id: &str,
+    depends_on: &str,
+    operation: &str,
+    dependency_type: &str,
+) -> Result<Payload, Failure> {
+    validate_edge(task_id, depends_on, operation, dependency_type)?;
     store.find(task_id)?;
     store.find(depends_on)?;
     let receipt = |changed: bool| {

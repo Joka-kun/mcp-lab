@@ -1,0 +1,272 @@
+//! Decision engine for a single already-authorized CI check. No launcher,
+//! socket, credentials, command arguments, output logs or storage live here.
+use crate::{Outcome, Reservation, ReserveError, RunId, Supervisor};
+use std::{num::NonZeroI32, sync::Arc};
+
+pub type AttemptId = u128; // verification evidence, NOT the owner's bearer token
+pub type WorkerId = u128;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Operation {
+    Start,
+    Status,
+    Cancel,
+    Result,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Target {
+    Key(String),
+    Worker(WorkerId),
+}
+
+/// One transport round trip. Old or foreign tickets cannot discharge a check.
+#[must_use]
+#[derive(Debug)]
+pub struct Ticket {
+    identity: Arc<()>,
+    operation: Operation,
+    target: Target,
+}
+
+impl Ticket {
+    pub fn operation(&self) -> Operation {
+        self.operation
+    }
+
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkerState {
+    Running,
+    Done, // validated zero exit
+    Failed(Option<NonZeroI32>),
+    Cancelled(Option<i32>),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Refusal {
+    Admission,
+    Impossible,
+    Launch,
+    Denied,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reply {
+    Report(WorkerId, WorkerState),
+    CancelAck(WorkerId, bool),
+    StartRefused(Refusal),
+    /// Unknown status is not a definitive refusal. Never retry a launch on it.
+    Uncertain,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Disposition {
+    Passed,
+    Failed(Option<NonZeroI32>),
+    Cancelled,
+    Deferred,
+    Refused(Refusal),
+}
+
+/// Process evidence only. A successful check alone must not approve a tree.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Completion {
+    pub run_id: RunId,
+    pub attempt_id: AttemptId,
+    pub worker_id: Option<WorkerId>,
+    pub disposition: Disposition,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Stale,
+    WrongReply,
+    WrongWorker,
+    NotFinished,
+    NotCommitted,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    Next(Operation),
+    Commit(Disposition),
+    Closed,
+}
+
+#[must_use = "uncommitted checks retain their reservations"]
+#[derive(Debug)]
+pub struct Check {
+    reservation: Reservation,
+    attempt: AttemptId,
+    worker: Option<WorkerId>,
+    next: Step,
+    sent: Option<Arc<()>>,
+    cancelling: bool,
+    expected_result: Option<WorkerState>,
+}
+
+impl Supervisor {
+    pub fn reserve_check(&mut self, run: RunId, attempt: AttemptId) -> Result<Check, ReserveError> {
+        Ok(Check {
+            reservation: self.reserve(run)?,
+            attempt,
+            worker: None,
+            next: Step::Next(Operation::Start),
+            sent: None,
+            cancelling: false,
+            expected_result: None,
+        })
+    }
+
+    /// The callback must atomically accept the current attempt (or confirm its
+    /// identical committed receipt). On failure retry here, not at worker.start.
+    pub fn finish_check(
+        &mut self,
+        check: &mut Check,
+        commit: impl FnOnce(Completion) -> bool,
+    ) -> Result<(), Error> {
+        let reservation = &check.reservation;
+        if !self
+            .active
+            .get(&reservation.run_id)
+            .is_some_and(|id| Arc::ptr_eq(id, &reservation.identity))
+        {
+            return Err(Error::Stale);
+        }
+        let Step::Commit(disposition) = check.next else {
+            return Err(Error::NotFinished);
+        };
+        if !commit(Completion {
+            run_id: reservation.run_id,
+            attempt_id: check.attempt,
+            worker_id: check.worker,
+            disposition,
+        }) {
+            return Err(Error::NotCommitted);
+        }
+        let outcome = match disposition {
+            Disposition::Passed | Disposition::Deferred => Outcome::Clean,
+            _ => Outcome::Failed,
+        };
+        self.complete(reservation, outcome)
+            .map_err(|_| Error::Stale)?;
+        check.next = Step::Closed;
+        Ok(())
+    }
+}
+
+impl Check {
+    /// At most one current ticket per check. Caller enforces deadlines and
+    /// backoff, and resolves a lost reply as Uncertain rather than guessing.
+    pub fn take_request(&mut self) -> Option<Ticket> {
+        let Step::Next(operation) = self.next else {
+            return None;
+        };
+        if self.sent.is_some() {
+            return None;
+        }
+        let target = match self.worker {
+            Some(id) => Target::Worker(id),
+            None => Target::Key(format!(
+                "{:032x}:{:032x}:check",
+                self.reservation.run_id, self.attempt
+            )),
+        };
+        let identity = Arc::new(());
+        self.sent = Some(Arc::clone(&identity));
+        Some(Ticket {
+            identity,
+            operation,
+            target,
+        })
+    }
+
+    /// An explicit cancellation is separate from supervisor shutdown.
+    /// Retire the outstanding ticket: its late response cannot supersede us.
+    pub fn request_cancel(&mut self) {
+        let Step::Next(operation) = self.next else {
+            return;
+        };
+        if self.cancelling || operation == Operation::Result {
+            return;
+        }
+        self.cancelling = true;
+        self.next = if operation == Operation::Start && self.sent.is_none() {
+            Step::Commit(Disposition::Cancelled)
+        } else {
+            Step::Next(Operation::Cancel)
+        };
+        self.sent = None;
+    }
+
+    /// Invalid replies leave the outstanding ticket and reservation intact.
+    pub fn receive(&mut self, ticket: &Ticket, reply: Reply) -> Result<(), Error> {
+        if !self
+            .sent
+            .as_ref()
+            .is_some_and(|id| Arc::ptr_eq(id, &ticket.identity))
+        {
+            return Err(Error::Stale);
+        }
+        let op = ticket.operation;
+        let mut worker = self.worker;
+        let mut expected_result = self.expected_result;
+        if let Reply::Report(id, _) | Reply::CancelAck(id, _) = reply {
+            if worker.is_some_and(|known| known != id) {
+                return Err(Error::WrongWorker);
+            }
+            worker = Some(id);
+        }
+        use Operation::{Cancel, Result as Fetch, Start, Status};
+        use Step::{Commit, Next};
+        let next = match reply {
+            Reply::Uncertain => Next(if op == Fetch { Fetch } else { Status }),
+            Reply::StartRefused(Refusal::Admission) if op == Start => Commit(Disposition::Deferred),
+            Reply::StartRefused(reason) if op == Start => Commit(Disposition::Refused(reason)),
+            Reply::CancelAck(_, accepted) if op == Cancel => {
+                expected_result = accepted.then_some(WorkerState::Cancelled(None));
+                Next(Fetch)
+            }
+            Reply::Report(_, state) if op != Cancel => {
+                if let Some(expected) = expected_result
+                    && expected != state
+                    && !matches!(
+                        (expected, state),
+                        (
+                            WorkerState::Cancelled(None),
+                            WorkerState::Cancelled(Some(_))
+                        )
+                    )
+                {
+                    return Err(Error::WrongReply);
+                }
+                match state {
+                    WorkerState::Running if op == Fetch => return Err(Error::WrongReply),
+                    WorkerState::Running => Next(if self.cancelling { Cancel } else { Status }),
+                    WorkerState::Cancelled(None) => {
+                        expected_result = Some(state);
+                        Next(Fetch)
+                    }
+                    _ if op == Status => {
+                        expected_result = Some(state);
+                        Next(Fetch)
+                    }
+                    WorkerState::Done => Commit(Disposition::Passed),
+                    WorkerState::Failed(code) => Commit(Disposition::Failed(code)),
+                    WorkerState::Cancelled(Some(_)) => Commit(Disposition::Cancelled),
+                }
+            }
+            _ => return Err(Error::WrongReply),
+        };
+        self.next = next;
+        self.worker = worker;
+        self.expected_result = expected_result;
+        self.sent = None;
+        Ok(())
+    }
+}
