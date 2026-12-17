@@ -169,7 +169,7 @@ impl Store {
         }
         let prefix = Self::read_prefix(&store)?;
         let raw = store
-            .read_file("issues.json", 8 * 1024 * 1024)
+            .read_file("issues.json", MAX_STORE_BYTES as u64)
             .map_err(|_| err("Beads store issues.json is unreadable"))?;
         let tasks: Vec<Task> = serde_json::from_slice(&raw)
             .map_err(|_| err("Beads store issues.json is not valid task JSON"))?;
@@ -200,12 +200,11 @@ impl Store {
 
     fn save(&self) -> Result<(), Failure> {
         use rustix::fs::{AtFlags, Mode, OFlags, openat, renameat, unlinkat};
-        use std::{fs::File, io::Write};
+        use std::{
+            fs::File,
+            io::{BufWriter, Write},
+        };
         let store = self.directory.as_ref().ok_or("no fixture store")?;
-        let data = serde_json::to_vec(&self.tasks)?;
-        if data.len() > 8 * 1024 * 1024 {
-            return Err(err("task fixture exceeds limit"));
-        }
         let name = format!(".issues-{}.tmp", uuid::Uuid::new_v4().simple());
         let fd = openat(
             store.fd(),
@@ -215,7 +214,13 @@ impl Store {
         )?;
         let mut output = File::from(fd);
         let write = || -> Result<(), Failure> {
-            output.write_all(&data)?;
+            // Stream directly to the private temporary file, with the same
+            // byte ceiling as load. No full-size serialized copy in RAM.
+            {
+                let mut buffered = BufWriter::with_capacity(64 * 1024, &mut output);
+                write_tasks(&mut buffered, &self.tasks)?;
+                buffered.flush()?;
+            }
             output.sync_all()?;
             drop(output);
             renameat(store.fd(), &name, store.fd(), "issues.json")?;
@@ -244,6 +249,40 @@ impl Store {
     }
 }
 
+const MAX_STORE_BYTES: usize = 8 * 1024 * 1024;
+
+fn write_tasks(output: &mut impl std::io::Write, tasks: &[Task]) -> Result<(), Failure> {
+    use std::io::{self, Write};
+    struct Limited<'a, W> {
+        output: &'a mut W,
+        remaining: usize,
+    }
+    impl<W: Write> Write for Limited<'_, W> {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if data.len() > self.remaining {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            let written = self.output.write(data)?;
+            self.remaining -= written;
+            Ok(written)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.output.flush()
+        }
+    }
+    let mut limited = Limited {
+        output,
+        remaining: MAX_STORE_BYTES,
+    };
+    serde_json::to_writer(&mut limited, tasks).map_err(|error| {
+        if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+            err("task fixture exceeds limit")
+        } else {
+            error.into()
+        }
+    })
+}
+
 fn project(task: &Task, brief: bool) -> Value {
     let mut row = json!({
         "id": task.id,
@@ -263,13 +302,15 @@ fn project(task: &Task, brief: bool) -> Value {
             .collect::<String>();
         let notes = task.notes.chars().take(PREVIEW_CHARS).collect::<String>();
         row["description"] = json!(description);
-        row["description_truncated"] = json!(task.description.chars().count() > PREVIEW_CHARS);
+        let description_length = task.description.chars().count();
+        let notes_length = task.notes.chars().count();
+        row["description_truncated"] = json!(description_length > PREVIEW_CHARS);
         row["description_sha256"] = json!(digest(&task.description));
-        row["description_length"] = json!(task.description.chars().count());
+        row["description_length"] = json!(description_length);
         row["notes"] = json!(notes);
-        row["notes_truncated"] = json!(task.notes.chars().count() > PREVIEW_CHARS);
+        row["notes_truncated"] = json!(notes_length > PREVIEW_CHARS);
         row["notes_sha256"] = json!(digest(&task.notes));
-        row["notes_length"] = json!(task.notes.chars().count());
+        row["notes_length"] = json!(notes_length);
     }
     row
 }
@@ -389,8 +430,9 @@ fn create(
         dependencies: Vec::new(),
         dependents: Vec::new(),
     };
-    store.tasks.push(task.clone());
-    Payload::object(json!({"created": true, "task": project(&task, false)}))
+    let result = Payload::object(json!({"created": true, "task": project(&task, false)}))?;
+    store.tasks.push(task);
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1278,6 +1320,42 @@ mod tests {
         assert!(store.find("ml-0").unwrap().dependents.is_empty());
         let added = dependency(&mut store, "ml-0", "ml-4095", "add", "blocks").unwrap();
         assert_eq!(added.structured["changed"], true);
+    }
+
+    #[test]
+    fn oversized_store_save_keeps_previous_file_and_cleans_temp() -> Result<(), Failure> {
+        use std::os::unix::fs::DirBuilderExt;
+        let path = std::env::temp_dir().join(format!(
+            "mcp-lab-task-save-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        struct Cleanup<'a>(&'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&path);
+        let fixture = Fixture::open(&path, true)?;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path.join("store"))?;
+        let mut store = store(vec![task("ml-a", "open", &[])]);
+        store.directory = Some(fixture.root().subdir("store")?);
+        store.save()?;
+        let saved = std::fs::read(path.join("store/issues.json"))?;
+        assert_eq!(saved, serde_json::to_vec(&store.tasks)?);
+        // Escaping expands the actual serialized size, not merely source length.
+        store.tasks[0].notes = "\n".repeat(MAX_STORE_BYTES / 2);
+        let refused = store.save();
+        assert_eq!(
+            refused.err().unwrap().to_string(),
+            "task fixture exceeds limit"
+        );
+        assert_eq!(std::fs::read(path.join("store/issues.json"))?, saved);
+        assert_eq!(std::fs::read_dir(path.join("store"))?.count(), 1);
+        Ok(())
     }
 
     #[test]
