@@ -855,8 +855,9 @@ fn validate_receipt(data: &Value) -> Result<(), Failure> {
 }
 
 fn read_receipt(path: &Path) -> Result<Option<Value>, Failure> {
-    let stat = match statat_at(path) {
-        Ok(stat) => stat,
+    // Open once, then validate the exact object that will be read.
+    let fd = match openat_at(path) {
+        Ok(fd) => fd,
         Err(Errno::NOENT) => return Ok(None),
         Err(_) => {
             return Err(fail(
@@ -864,6 +865,7 @@ fn read_receipt(path: &Path) -> Result<Option<Value>, Failure> {
             ));
         }
     };
+    let stat = fstat(&fd).map_err(|_| fail("Codebase Memory receipt cannot be safely read"))?;
     if !matches!(FileType::from_raw_mode(stat.st_mode), FileType::RegularFile) {
         return Err(fail("Codebase Memory receipt is not a regular file"));
     }
@@ -877,12 +879,15 @@ fn read_receipt(path: &Path) -> Result<Option<Value>, Failure> {
             "Codebase Memory receipt must have exact owner-only mode 0600",
         ));
     }
-    if stat.st_size > CBM_MAX_RECEIPT {
+    if !(0..=CBM_MAX_RECEIPT).contains(&stat.st_size) {
         return Err(fail("Codebase Memory receipt exceeds its size limit"));
     }
-    let fd =
-        openat_at(path).map_err(|_| fail("Codebase Memory receipt cannot be safely opened"))?;
-    let data = read_receipt_bytes(std::fs::File::from(fd), stat.st_size as usize)?;
+    let file = std::fs::File::from(fd);
+    let data = read_receipt_bytes(&file, stat.st_size as usize)?;
+    let after = fstat(&file).map_err(|_| fail("Codebase Memory receipt cannot be safely read"))?;
+    if data.len() as i64 != stat.st_size || !crate::fixture::same_file_version(&stat, &after) {
+        return Err(fail("Codebase Memory receipt changed while being read"));
+    }
     let value: Value = serde_json::from_slice(&data)
         .map_err(|_| fail("Codebase Memory receipt is malformed UTF-8 JSON"))?;
     validate_receipt(&value)?;
@@ -912,7 +917,8 @@ fn openat_at(path: &Path) -> Result<OwnedFd, Errno> {
         name,
         OFlags::RDONLY
             .union(OFlags::NOFOLLOW)
-            .union(OFlags::NONBLOCK),
+            .union(OFlags::NONBLOCK)
+            .union(OFlags::CLOEXEC),
         Mode::empty(),
     )
 }
@@ -2081,6 +2087,41 @@ mod tests {
             assert!(defaulted(args, TRACE_DIRECTION).is_err());
             assert!(defaulted(args, GRAPH_LIMIT).is_err());
         }
+    }
+
+    #[test]
+    fn receipt_read_validates_opened_file_and_refuses_unsafe_entries() -> Result<(), Failure> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let fixture = TestDirectory::new("mcp-lab-cbm-open")?;
+        let path = fixture.0.join("receipt.json");
+        assert!(read_receipt(&path)?.is_none());
+        let receipt = sample_receipt();
+        write_receipt(&path, &receipt)?;
+        assert_eq!(read_receipt(&path)?, Some(receipt));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        assert_eq!(
+            read_receipt(&path).unwrap_err().to_string(),
+            "Codebase Memory receipt must have exact owner-only mode 0600"
+        );
+        let target = fixture.0.join("target.json");
+        std::fs::rename(&path, &target)?;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))?;
+        symlink(&target, &path)?;
+        assert!(read_receipt(&path).is_err());
+        std::fs::remove_file(&path)?;
+        std::fs::create_dir(&path)?;
+        assert_eq!(
+            read_receipt(&path).unwrap_err().to_string(),
+            "Codebase Memory receipt is not a regular file"
+        );
+        std::fs::remove_dir(&path)?;
+        std::fs::write(&path, vec![b' '; CBM_MAX_RECEIPT as usize + 1])?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        assert_eq!(
+            read_receipt(&path).unwrap_err().to_string(),
+            "Codebase Memory receipt exceeds its size limit"
+        );
+        Ok(())
     }
 
     #[test]
