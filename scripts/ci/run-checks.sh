@@ -238,11 +238,34 @@ check "whitespace"          git diff --check
 
 # Phase 2 — bootstrap the pinned Developer Ecosystem when something is missing,
 # then resolve the checksum-verified component binaries for the smokes.
-bin_json="$("$rust_bin" components list)"
+capture_components() {
+    local name="$1" started=$SECONDS stderr rc
+    stderr="$(mktemp "$logs/$name.stderr.XXXXXXXX")"
+    if bin_json="$("$rust_bin" components list 2>"$stderr")"; then
+        cat -- "$stderr" >&2
+        rm -f -- "$stderr"
+        return 0
+    else
+        rc=$?
+    fi
+
+    results+=("$name fail $((SECONDS - started))")
+    fail=$((fail + 1))
+    printf 'FAIL %s (exit %s)\n' "$name" "$rc" >&2
+    # Prefix lines to keep child output out of GitHub's workflow command channel.
+    printf 'stdout (last 4096 bytes):\n' >&2
+    printf '%s\n' "$bin_json" | tail -c 4096 | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/  | /' >&2 || :
+    printf 'stderr (last 4096 bytes):\n' >&2
+    tail -c 4096 -- "$stderr" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/  | /' >&2 || :
+    rm -f -- "$stderr" || :
+    return "$rc"
+}
+
+capture_components components-inventory
 if ! printf '%s' "$bin_json" | jq -e 'all(.[]; .installed) and ([.[].id] | contains(["beads","openspec","codebase-memory"]))' >/dev/null; then
     echo "== bootstrapping Developer Ecosystem =="
     "$rust_bin" bootstrap
-    bin_json="$("$rust_bin" components list)"
+    capture_components components-inventory-after-bootstrap
 fi
 echo "== resolving component binaries =="
 BEADS_BIN="$(printf '%s' "$bin_json" | jq -r '.[] | select(.id=="beads") | .binary')"

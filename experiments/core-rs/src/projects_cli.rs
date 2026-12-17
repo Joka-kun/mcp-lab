@@ -167,21 +167,21 @@ pub(super) fn project_github(
                     selected.insert((*field).to_string(), value.clone());
                 }
             }
-            if matches!(section, "branches" | "commits") {
-                if let Some(commit) = selected.get("commit").and_then(Value::as_object) {
-                    let keep: &[&str] = if section == "branches" {
-                        &["sha"]
-                    } else {
-                        &["message"]
-                    };
-                    let mut sub = serde_json::Map::new();
-                    for field in keep {
-                        if let Some(value) = commit.get(*field) {
-                            sub.insert((*field).to_string(), value.clone());
-                        }
+            if matches!(section, "branches" | "commits")
+                && let Some(commit) = selected.get("commit").and_then(Value::as_object)
+            {
+                let keep: &[&str] = if section == "branches" {
+                    &["sha"]
+                } else {
+                    &["message"]
+                };
+                let mut sub = serde_json::Map::new();
+                for field in keep {
+                    if let Some(value) = commit.get(*field) {
+                        sub.insert((*field).to_string(), value.clone());
                     }
-                    selected.insert("commit".into(), Value::Object(sub));
                 }
+                selected.insert("commit".into(), Value::Object(sub));
             }
             Value::Object(selected)
         })
