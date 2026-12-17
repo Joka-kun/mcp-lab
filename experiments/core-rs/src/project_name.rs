@@ -83,10 +83,18 @@ fn nfc(value: &str) -> Cow<'_, str> {
 }
 
 pub(super) fn fold(value: &str) -> String {
-    if value.is_ascii() {
-        return value.to_ascii_lowercase();
-    }
     let mut folded = String::with_capacity(value.len());
+    fold_into(value, &mut folded);
+    folded
+}
+
+pub(super) fn fold_into(value: &str, folded: &mut String) {
+    folded.clear();
+    if value.is_ascii() {
+        folded.push_str(value);
+        folded.make_ascii_lowercase();
+        return;
+    }
     for c in value.chars() {
         if c.is_ascii() {
             folded.push(c.to_ascii_lowercase());
@@ -96,7 +104,6 @@ pub(super) fn fold(value: &str) -> String {
             folded.push(c);
         }
     }
-    folded
 }
 
 pub(super) fn query(value: &str) -> Result<String, Failure> {
@@ -157,6 +164,29 @@ mod tests {
         assert_eq!(fold("ZETA \"Y\""), fold("zeta \"y\""));
         // fold lowercases and Unicode-folds but preserves whitespace.
         assert_eq!(fold("  A  "), "  a  ");
+    }
+
+    #[test]
+    fn reusable_fold_buffer_preserves_casefold_and_clears_previous_content() {
+        let mut scratch = String::new();
+        for (value, expected) in [
+            ("Longer ASCII NAME", "longer ascii name"),
+            ("ſecret", "secret"),
+            ("STRAẞE", "strasse"),
+            ("ΟΣ Ꭰ ﬁ", "οσ Ꭰ fi"),
+            ("A", "a"),
+            ("", ""),
+        ] {
+            fold_into(value, &mut scratch);
+            assert_eq!(scratch, expected);
+            assert_eq!(fold(value), expected);
+        }
+        let capacity = scratch.capacity();
+        for _ in 0..512 {
+            fold_into("src", &mut scratch);
+            assert_eq!(scratch, "src");
+            assert_eq!(scratch.capacity(), capacity);
+        }
     }
 
     #[test]

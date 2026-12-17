@@ -14,7 +14,7 @@ use crate::{
     fixture::{Directory, Fixture, same_file_version},
     native_process::{ProcessError, bounded_utf8},
     project_catalog::{RegisteredGit, fixture_git_command, git_oid, registered_git},
-    project_name::fold,
+    project_name::fold_into,
 };
 
 const MAX_FILE: usize = 256 * 1024;
@@ -101,7 +101,7 @@ fn safe_relative_path(path: &str) -> Result<Vec<&str>, ReadError> {
     // Keep the folded final component for the filename policy below.
     let mut name = String::new();
     for component in &parts {
-        name = fold(component);
+        fold_into(component, &mut name);
         if matches!(
             name.as_str(),
             ".git"
@@ -469,6 +469,10 @@ mod snapshot_tests {
         }
         assert!(safe_relative_path("src/.ENV.Example").is_ok());
         assert!(safe_relative_path("src/ſafe.txt").is_ok());
+        let deep = format!("{}/README.md", "src/".repeat(200).trim_end_matches('/'));
+        assert_eq!(safe_relative_path(&deep).unwrap().len(), 201);
+        assert!(safe_relative_path(&format!("{deep}/ſecrets/file")).is_err());
+        assert!(safe_relative_path("long-component/A/.ENV").is_err());
     }
 
     #[test]
