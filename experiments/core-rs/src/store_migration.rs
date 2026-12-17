@@ -605,9 +605,7 @@ pub(super) fn remove_tree_path(
     let parent = open_relative_directory(fixture, parent_relative)?;
     let pinned = pin(parent.fd(), Path::new(name))?;
     let before = fstat(&pinned)?;
-    if FileType::from_raw_mode(before.st_mode) != FileType::Directory
-        || !owned_directory(&before)
-    {
+    if FileType::from_raw_mode(before.st_mode) != FileType::Directory || !owned_directory(&before) {
         return Err("refusing to clean an unowned migration tree".into());
     }
     let directory_fd = openat2(
@@ -996,7 +994,6 @@ mod tests {
         result
     }
 
-
     #[test]
     fn rooted_rename_uses_pinned_parent_after_path_replacement() -> Result<(), Failure> {
         use std::os::unix::fs::{PermissionsExt, symlink};
@@ -1068,17 +1065,12 @@ mod tests {
             let pinned = pin(source_parent.fd(), Path::new("source"))?;
             std::fs::rename(&source_path, &original_path)?;
             symlink(&outside, &source_path)?;
+            assert!(rename_pinned_child(&source_parent, "source", &pinned, &target_parent, "moved").is_err());
             assert!(
-                rename_pinned_child(
-                    &source_parent,
-                    "source",
-                    &pinned,
-                    &target_parent,
-                    "moved"
-                )
-                .is_err()
+                std::fs::symlink_metadata(&source_path)?
+                    .file_type()
+                    .is_symlink()
             );
-            assert!(std::fs::symlink_metadata(&source_path)?.file_type().is_symlink());
             assert!(original_path.is_dir());
             assert!(!target_path.join("moved").exists());
             Ok(())
