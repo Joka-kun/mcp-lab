@@ -5,6 +5,31 @@
 # cannot leak one host's absolute paths into another host's environment.
 set -eu
 
+# Keep the documented checkout-only opt-in narrower than the default CLI.
+# Validate it before probing or building any executable.
+if [ "${1-}" = --experimental-rust ]; then
+    shift
+    experimental_usage() {
+        printf '%s\n' 'Usage: ./mcp-lab --experimental-rust {--help|--version|workspace list}' \
+            'Experimental checkout CLI; workspace list requires an existing private MCP_LAB_STATE_DIR.'
+    }
+    case "$#" in
+        0) experimental_usage; exit 0 ;;
+        1)
+            case "$1" in
+                -h|--help) experimental_usage; exit 0 ;;
+                --version) ;;
+                *) experimental_usage >&2; exit 2 ;;
+            esac ;;
+        2)
+            if [ "$1" != workspace ] || [ "$2" != list ]; then
+                experimental_usage >&2
+                exit 2
+            fi ;;
+        *) experimental_usage >&2; exit 2 ;;
+    esac
+fi
+
 CDPATH= cd -- "$(dirname -- "$0")"
 
 if [ ! -f experiments/core-rs/Cargo.toml ]; then

@@ -39,15 +39,14 @@ Broker возвращает `broker_capacity: null`. Операции с зад�
 MCP_LAB_STATE_DIR=/absolute/private/registry ./mcp-lab --experimental-rust workspace list
 ```
 
-Эта ветка launcher не запускает Python или uv. Помощь доступна без
-сборки; для версии и чтения нужны Rust и Cargo 1.99.1 в PATH, C
-toolchain и заранее заполненный Cargo cache (отдельный шаг оператора:
-`cargo fetch --locked --manifest-path experiments/core-rs/Cargo.toml`).
-Launcher проверяет версию и собирает с `--frozen`, без установки
-toolchain, сетевых загрузок и подмены production. Для результатов
-сборки вне checkout можно задать абсолютный `CARGO_TARGET_DIR`.
+Помощь не требует бинарника. Для версии и списка launcher использует
+обычный локальный кеш Rust Core (его каталог можно задать через
+`MCP_LAB_BIN`). Проверка кеша запускает `--version`, но не проверяет
+соответствие бинарника текущему checkout. При отсутствии бинарника нужна
+обычная сборка `cargo build --release --frozen` с установленным toolchain
+и заранее заполненным Cargo cache. Python или uv не запускаются.
 Другие аргументы, включая запуск сервера и операции записи, launcher
-в этом режиме не передаёт Rust-бинарнику.
+в этом режиме отклоняет до поиска бинарника.
 
 Для повторных локальных запусков без Cargo на машине запуска можно
 собрать отдельный экспериментальный комплект:

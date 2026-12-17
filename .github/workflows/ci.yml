@@ -73,3 +73,7 @@ jobs:
       - name: Exercise inventory over stdio in all three fixture profiles
         working-directory: experiments/core-rs
         run: cargo +1.99.1 test --locked --release --test inventory_stdio
+      - name: Verify the offline experimental Rust package
+        env:
+          RUSTUP_TOOLCHAIN: "1.99.1"
+        run: bash scripts/ci/smoke_rust_package.sh
