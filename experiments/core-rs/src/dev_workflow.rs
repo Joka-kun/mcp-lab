@@ -658,10 +658,17 @@ mod tests {
         run_running: String,
         run_paused: String,
         run_rebase: String,
+        run_pub_local: String,
+        run_pub_export: String,
+        run_pub_record: String,
         attempt_verified: String,
         attempt_running: String,
         attempt_paused: String,
         attempt_rebase: String,
+        attempt_pub_local: String,
+        attempt_pub_export: String,
+        attempt_pub_record: String,
+        run_ctx: String,
         task_id: String,
         workspace_id: String,
     }
@@ -680,6 +687,13 @@ mod tests {
             let attempt_running = "f".repeat(32);
             let attempt_paused = "0".repeat(32);
             let attempt_rebase = "1".repeat(32);
+            let run_pub_local = "7".repeat(32);
+            let run_pub_export = "8".repeat(32);
+            let run_pub_record = "9".repeat(32);
+            let run_ctx = "6".repeat(32);
+            let attempt_pub_local = "2".repeat(32);
+            let attempt_pub_export = "3".repeat(32);
+            let attempt_pub_record = "4".repeat(32);
             let task_id = "ml-claim".to_owned();
 
             let verified = json!({
@@ -713,7 +727,41 @@ mod tests {
                 "rebase": {"base": "base1", "head": "head1", "branch": "cand",
                            "candidate_sha256": "sha1", "revision": 1},
             });
-            let runs = [verified, running, paused, rebase];
+            let pub_local = json!({
+                "id": run_pub_local, "status": "verified", "beads_task": task_id,
+                "workspace_id": workspace_id, "beads_principal": "owner",
+                "attempts": [{"id": attempt_pub_local, "revision": 1, "patch": "p",
+                               "status": "verified", "check_exit_code": 0,
+                               "verified_tree": "tree1"}],
+                "review": {"decision": "approved", "verified_tree": "tree1"},
+            });
+            let pub_export = json!({
+                "id": run_pub_export, "status": "verified", "beads_task": task_id,
+                "workspace_id": workspace_id, "beads_principal": "owner",
+                "attempts": [{"id": attempt_pub_export, "revision": 1, "patch": "p",
+                               "status": "verified", "check_exit_code": 0,
+                               "verified_tree": "tree1"}],
+                "review": {"decision": "approved", "verified_tree": "tree1"},
+            });
+            let pub_record = json!({
+                "id": run_pub_record, "status": "verified", "beads_task": task_id,
+                "workspace_id": workspace_id, "beads_principal": "owner",
+                "attempts": [{"id": attempt_pub_record, "revision": 1, "patch": "p",
+                               "status": "verified", "check_exit_code": 0,
+                               "verified_tree": "tree1"}],
+                "review": {"decision": "approved", "verified_tree": "tree1"},
+            });
+            let ctx = json!({
+                "id": run_ctx, "status": "verified", "beads_task": task_id,
+                "workspace_id": workspace_id, "beads_principal": "owner",
+                "attempts": [{"id": run_ctx, "revision": 1, "patch": "p",
+                               "status": "verified", "check_exit_code": 0,
+                               "verified_tree": "tree1"}],
+                "review": {"decision": "approved", "verified_tree": "tree1"},
+            });
+            let runs = [
+                verified, running, paused, rebase, pub_local, pub_export, pub_record, ctx,
+            ];
 
             // Writable rollback-journal fixture and a closed read-only snapshot.
             for name in [
@@ -768,6 +816,13 @@ mod tests {
                 attempt_running,
                 attempt_paused,
                 attempt_rebase,
+                run_pub_local,
+                run_pub_export,
+                run_pub_record,
+                run_ctx,
+                attempt_pub_local,
+                attempt_pub_export,
+                attempt_pub_record,
                 task_id,
                 workspace_id,
             })
@@ -822,19 +877,11 @@ mod tests {
                 ]),
             ),
             (
-                "dev_complete",
-                dev_complete,
-                args(&[
-                    ("run_id", json!(env.run_verified)),
-                    ("attempt_id", json!(env.attempt_verified)),
-                ]),
-            ),
-            (
                 "dev_publish_local",
                 dev_publish_local,
                 args(&[
-                    ("run_id", json!(env.run_verified)),
-                    ("attempt_id", json!(env.attempt_verified)),
+                    ("run_id", json!(env.run_pub_local)),
+                    ("attempt_id", json!(env.attempt_pub_local)),
                     ("confirmed", json!(true)),
                 ]),
             ),
@@ -842,8 +889,8 @@ mod tests {
                 "dev_publish_export",
                 dev_publish_export,
                 args(&[
-                    ("run_id", json!(env.run_verified)),
-                    ("attempt_id", json!(env.attempt_verified)),
+                    ("run_id", json!(env.run_pub_export)),
+                    ("attempt_id", json!(env.attempt_pub_export)),
                     ("confirmed", json!(true)),
                 ]),
             ),
@@ -851,8 +898,8 @@ mod tests {
                 "dev_record_publication",
                 dev_record_publication,
                 args(&[
-                    ("run_id", json!(env.run_verified)),
-                    ("attempt_id", json!(env.attempt_verified)),
+                    ("run_id", json!(env.run_pub_record)),
+                    ("attempt_id", json!(env.attempt_pub_record)),
                     ("repository", json!("example/repo")),
                     ("base", json!("main")),
                     ("base_commit", json!("c".repeat(40))),
@@ -861,15 +908,6 @@ mod tests {
                     ("tree_sha", json!("0".repeat(40))),
                     ("pull_request_url", json!("https://example.invalid/pr/1")),
                     ("confirmed", json!(true)),
-                ]),
-            ),
-            (
-                "dev_submit_patch",
-                dev_submit_patch,
-                args(&[
-                    ("run_id", json!(env.run_running)),
-                    ("attempt_id", json!(env.attempt_running)),
-                    ("patch", json!("diff --git a/x b/x")),
                 ]),
             ),
             (
@@ -889,6 +927,15 @@ mod tests {
                 args(&[
                     ("run_id", json!(env.run_running)),
                     ("attempt_id", json!(env.attempt_running)),
+                ]),
+            ),
+            (
+                "dev_submit_patch",
+                dev_submit_patch,
+                args(&[
+                    ("run_id", json!(env.run_running)),
+                    ("attempt_id", json!(env.attempt_running)),
+                    ("patch", json!("diff --git a/x b/x")),
                 ]),
             ),
             (
@@ -912,6 +959,14 @@ mod tests {
                     ("expected_candidate_sha256", json!("sha1")),
                 ]),
             ),
+            (
+                "dev_complete",
+                dev_complete,
+                args(&[
+                    ("run_id", json!(env.run_verified)),
+                    ("attempt_id", json!(env.attempt_verified)),
+                ]),
+            ),
         ];
         for (name, route, call) in cases {
             let payload = route(&fixture, &call)
@@ -922,7 +977,7 @@ mod tests {
             );
         }
         // Read-only handlers succeed without mutating the fixture.
-        let context = dev_context(&fixture, &args(&[("target", json!(env.run_verified))]))?;
+        let context = dev_context(&fixture, &args(&[("target", json!(env.run_ctx))]))?;
         assert_eq!(context.structured["status"], json!("verified"));
         let workspace = dev_workspace_context(
             &fixture,
