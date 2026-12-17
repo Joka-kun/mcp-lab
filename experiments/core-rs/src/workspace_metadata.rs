@@ -147,9 +147,9 @@ fn aggregate<const N: usize>(checks: [Status; N]) -> Status {
     Status::Ready
 }
 
-fn beads(fixture: &Fixture<'_>, workspace_id: &str, known: &Registered) -> Value {
+fn beads(root: &Directory, workspace_id: &str, known: &Registered) -> Value {
     let (local, local_dir) = directory(&known.source, ".beads");
-    let (parent, external_parent) = directory(fixture.root(), "beads");
+    let (parent, external_parent) = directory(root, "beads");
     let (external, external_dir) = match external_parent.as_ref() {
         Some(dir) if parent == Status::Ready => directory(dir, workspace_id),
         _ => (parent, None),
@@ -192,9 +192,9 @@ fn beads(fixture: &Fixture<'_>, workspace_id: &str, known: &Registered) -> Value
     json!({"location": location, "status": status, "local": local, "external": external, "checks": checks})
 }
 
-fn specs(fixture: &Fixture<'_>, workspace_id: &str, known: &Registered) -> Value {
+fn specs(root: &Directory, state: &Path, workspace_id: &str, known: &Registered) -> Value {
     let (status, readable, checks, location) =
-        match openspec::probe_store(fixture, workspace_id, known) {
+        match openspec::probe_store(root, state, workspace_id, known) {
             Ok(Some(selected)) => {
                 let initial = permissions(selected.openspec.fd(), true, false).0;
                 let location = if selected.workspace == known.workspace {
@@ -236,8 +236,17 @@ pub(super) fn status(path: &Path, args: Map<String, Value>) -> Result<Payload, F
     let fixture = Fixture::open_rollback_snapshot(path)?;
     let known = openspec::registered(&fixture, workspace_id)
         .map_err(|_| "unavailable fixture workspace")?;
-    let spec = specs(&fixture, workspace_id, &known);
+    status_for(fixture.root(), fixture.path(), workspace_id, &known)
+}
+
+pub(super) fn status_for(
+    root: &Directory,
+    state: &Path,
+    workspace_id: &str,
+    known: &Registered,
+) -> Result<Payload, Failure> {
+    let spec = specs(root, state, workspace_id, known);
     Payload::object(json!({
-        "workspace_id": workspace_id, "beads": beads(&fixture, workspace_id, &known), "openspec": spec,
+        "workspace_id": workspace_id, "beads": beads(root,workspace_id,known), "openspec": spec,
     }))
 }

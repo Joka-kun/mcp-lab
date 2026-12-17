@@ -21,6 +21,7 @@ docker compose exec -T mcp mcp-lab server run --live-read-only
 La instalación crea un registro SQLite vacío e inicia Core, Broker y el servicio
 de integración. La aplicación usa Rust. Las pruebas comunes de CI se ejecutan sin Python.
 El modo de lectura ofrece `lab_status`, `workspace_list` y `project_list`.
+[`--live-workspace-read-only`](../../INSTALL.md#workspace-observer) añade consultas de metadatos de Beads y OpenSpec, recibos de migración y dependencias antes de retirar un registro.
 Cada 30 segundos se combinan de 2 a 8 resultados aprobados del mismo proyecto.
 El conjunto requiere pruebas y revisión propias.
 [Plantilla de AGENTS.md](../templates/AGENTS.md).

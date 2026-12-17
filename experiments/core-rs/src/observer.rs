@@ -25,6 +25,7 @@ const LIVE_SCHEMA: i32 = 12;
 pub(super) struct Observer {
     pub(super) registry: Registry,
     socket_dir: PathBuf,
+    sources: Option<(PathBuf, Directory)>,
 }
 
 pub(super) struct Registry {
@@ -140,7 +141,7 @@ impl Registry {
 }
 
 impl Observer {
-    pub(super) fn configured() -> Result<Self, Failure> {
+    pub(super) fn configured(workspace_reads: bool) -> Result<Self, Failure> {
         let registry = Registry::configured()?;
         let socket = PathBuf::from(checked_path(
             env::var("MCP_LAB_BROKER_SOCKET").map_err(|_| "missing or invalid Broker setting")?,
@@ -148,7 +149,18 @@ impl Observer {
         if !socket.ends_with("broker.sock") {
             return Err("invalid live observation settings".into());
         }
+        let sources = if workspace_reads {
+            let path = PathBuf::from(checked_path(env::var("MCP_LAB_PROJECTS_ROOT")?)?);
+            if path.starts_with(&registry.path) || registry.path.starts_with(&path) {
+                return Err("workspace root and registry must be separate".into());
+            }
+            let dir = operator_directory(&path, false)?;
+            Some((path, dir))
+        } else {
+            None
+        };
         Ok(Self {
+            sources,
             registry,
             socket_dir: socket.parent().ok_or("missing socket directory")?.into(),
         })
@@ -158,7 +170,56 @@ impl Observer {
         matches!(name, "lab_status" | "workspace_list" | "project_list")
     }
 
-    pub(super) fn call(&self, name: &str) -> Result<Payload, Failure> {
+    pub(super) fn workspace_tool(name: &str) -> bool {
+        matches!(
+            name,
+            "workspace_metadata_status"
+                | "workspace_migration_status"
+                | "workspace_unregister_preview"
+        )
+    }
+
+    fn workspace(&self, name: &str, id: &str) -> Result<Payload, Failure> {
+        let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
+        if !crate::fixture::is_lowercase_canonical_uuid(id) {
+            return Err("invalid workspace".into());
+        }
+        self.registry.read(|db, root| {
+            let known = crate::openspec::registered_in(db, id, |path| {
+                let relative = path.strip_prefix(base)?;
+                let fd = openat2(
+                    sources.fd(),
+                    relative,
+                    OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                    ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+                )?;
+                Ok(Some(Directory::from_fd(fd)))
+            })
+            .map_err(|_| "unavailable registered workspace")?;
+            match name {
+                "workspace_metadata_status" => {
+                    crate::workspace_metadata::status_for(root, &self.registry.path, id, &known)
+                }
+                "workspace_migration_status" => {
+                    let value = crate::migration_receipt::status_value(root, id)?;
+                    if value.get("workspace_id").is_some_and(|v| v != id) {
+                        return Err("receipt mismatch".into());
+                    }
+                    Payload::object(value)
+                }
+                "workspace_unregister_preview" => {
+                    inventory::unregister_preview_in(db, id, |p| Ok(p == known.workspace))
+                }
+                _ => Err("unsupported observation".into()),
+            }
+        })
+    }
+
+    pub(super) fn call(&self, name: &str, id: Option<&str>) -> Result<Payload, Failure> {
+        if let Some(id) = id {
+            return self.workspace(name, id);
+        }
         match name {
             "workspace_list" => {
                 Payload::rows(self.registry.read(|db, _| inventory::workspaces(db))?)

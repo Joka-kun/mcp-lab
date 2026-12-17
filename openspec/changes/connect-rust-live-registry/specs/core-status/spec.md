@@ -46,3 +46,14 @@ or open a checkout. Ordinary fixtures SHALL remain confined under /tmp.
 
 - **WHEN** fixture settings conflict, maintenance is exclusive, recovery is pending or the registry is missing or unsafe
 - **THEN** reads fail without a partial result, provisioning, repair or fallback
+
+### Requirement: Explicit workspace observer
+The operator MAY select a separate --live-workspace-read-only server. It SHALL retain the three inventory tools and additionally expose only workspace_metadata_status, workspace_migration_status and workspace_unregister_preview. The original observer SHALL retain its three-tool catalog.
+
+#### Scenario: Scoped reads
+- **WHEN** a caller supplies only a registered canonical workspace UUID
+- **THEN** the observer reads its metadata, receipt or dependencies under the registry maintenance barrier without creating files or changing state
+
+#### Scenario: Refuse unsafe authority
+- **WHEN** the workspace is outside the operator-selected source root, missing, reached through links, unknown, or the request overrides a path or role
+- **THEN** the three added operations fail without reading arbitrary files or falling back to fixtures

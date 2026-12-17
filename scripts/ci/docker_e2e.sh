@@ -98,6 +98,40 @@ docker build --target broker-probe -t "$probe" . > /dev/null
 docker run --rm --network=none --user 65532:65532 --cap-drop=ALL --read-only \
     -v "$state:/state:ro" "$probe" "$image"
 docker compose ps --status running --services | grep -qx mcp
+echo "== docker_e2e: scoped workspace observer =="
+coproc OBSERVER { timeout 45 docker compose exec -T mcp mcp-lab server run --live-workspace-read-only; }
+observer_pid=$OBSERVER_PID
+exec {observer_in}>&"${OBSERVER[1]}" {observer_out}<&"${OBSERVER[0]}"
+# Close the original input descriptor so closing observer_in delivers EOF.
+original_input=${OBSERVER[1]}
+exec {original_input}>&-
+observer_request() {
+    local id="$1" request="$2" reply
+    printf '%s\n' "$request" >&"$observer_in"
+    while IFS= read -r -t 10 reply <&"$observer_out"; do
+        if jq -e --argjson id "$id" '.id == $id and has("result")' <<<"$reply" >/dev/null; then
+            printf '%s\n' "$reply"
+            return 0
+        fi
+        jq -e '.method == "notifications/tools/list_changed"' <<<"$reply" >/dev/null || return 1
+    done
+    return 1
+}
+observer_request 1 '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"compose","version":"1"}}}' >/dev/null
+printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}' >&"$observer_in"
+request_id=1
+for tool in workspace_metadata_status workspace_migration_status workspace_unregister_preview; do
+    request_id=$((request_id + 1))
+    request=$(jq -nc --argjson seq "$request_id" --arg name "$tool" --arg id "$workspace" '{jsonrpc:"2.0",id:$seq,method:"tools/call",params:{name:$name,arguments:{workspace_id:$id}}}')
+    observer_request "$request_id" "$request" | jq -e --arg name "$tool" --arg id "$workspace" '
+      .result.structuredContent |
+      if $name == "workspace_metadata_status" then .workspace_id == $id and .beads.status == "missing" and .openspec.status == "missing"
+      elif $name == "workspace_migration_status" then .workspace_id == $id and .status == "not migrated"
+      else .id == $id and .found and .path_available end' >/dev/null
+done
+exec {observer_in}>&-
+wait "$observer_pid"
+exec {observer_out}<&-
 echo "== docker_e2e: automatic project integration =="
 result="/var/lib/mcp-integrations/$workspace.json"
 deadline=$((SECONDS + 65))

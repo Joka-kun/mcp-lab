@@ -54,3 +54,23 @@ Compose automatically starts an isolated integration service. It watches a
 compatible registry for approved results from independent Beads tasks and
 builds one proposal per workspace. See [automatic integration](docs/mcp-workflow.md#automatic-project-integration-in-the-rust-preview)
 for eligibility, conflict handling and the verification boundary.
+
+## Workspace observer
+
+Use the existing Compose projects mount for three additional read-only tools.
+
+~~~sh
+docker compose exec -T mcp mcp-lab server run --live-workspace-read-only
+~~~
+
+The original inventory remains registry-wide. The following calls accept only
+a registered lowercase UUID in `workspace_id`. The workspace must exist
+below `MCP_LAB_PROJECTS_ROOT` without crossing symlinks. Core must own the
+projects root, which must be separate from the registry and must disallow
+group and other writes. The operator selects this root at startup.
+
+- `workspace_metadata_status` checks Beads and OpenSpec access without provisioning either store.
+- `workspace_migration_status` reads the existing receipt or reports a missing migration.
+- `workspace_unregister_preview` counts project references and active workflows. It cannot remove a registration.
+
+For inventory alone, keep `--live-read-only`. Neither mode enables writes.

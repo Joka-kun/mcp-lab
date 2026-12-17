@@ -299,3 +299,155 @@ fn interrupted_transaction() {
         3
     );
 }
+
+const ID: &str = "00000000-0000-4000-8000-000000000000";
+const EXTRA: [&str; 3] = [
+    "workspace_metadata_status",
+    "workspace_migration_status",
+    "workspace_unregister_preview",
+];
+
+impl Lab {
+    fn scoped_command(&self) -> Command {
+        let mut cmd = Session::command();
+        cmd.env("HOME", self._home.path())
+            .env("MCP_LAB_STATE_DIR", &self.root)
+            .env("MCP_LAB_BROKER_SOCKET", &self.socket)
+            .env("MCP_LAB_PROJECTS_ROOT", self._home.path().join("sources"))
+            .args(["server", "run", "--live-workspace-read-only"]);
+        cmd
+    }
+    fn scoped(&self) -> Session {
+        let sources = self._home.path().join("sources");
+        private(&sources);
+        let alpha = sources.join("alpha");
+        fs::rename(self.root.join("alpha"), &alpha).unwrap();
+        Connection::open(&self.db)
+            .unwrap()
+            .execute(
+                "UPDATE workspaces SET root_path=?1 WHERE id=?2",
+                [alpha.to_str().unwrap(), ID],
+            )
+            .unwrap();
+        Session::connect(self.scoped_command(), &[], true)
+    }
+}
+
+fn rejected(s: &mut Session, args: Value) {
+    for name in EXTRA {
+        let v = s.call(name, args.clone());
+        assert!(
+            v.get("error").is_some() || v["result"]["isError"] == true,
+            "{name}: {v}"
+        );
+        assert!(!v.to_string().contains("/tmp/"));
+    }
+}
+
+#[test]
+fn scoped_inventory_and_receipts() {
+    let lab = Lab::new();
+    let mut s = lab.scoped();
+    let before = fs::read(&lab.db).unwrap();
+    s.send("tools/list", json!({}));
+    let catalog = s.receive();
+    let mut names: Vec<_> = catalog["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "lab_status",
+            "project_list",
+            "workspace_list",
+            "workspace_metadata_status",
+            "workspace_migration_status",
+            "workspace_unregister_preview"
+        ]
+    );
+    let args = json!({"workspace_id":ID});
+    let meta = s.call(EXTRA[0], args.clone());
+    let m = &meta["result"]["structuredContent"];
+    assert_eq!(m["beads"]["location"], "external", "{meta}");
+    assert_eq!(m["openspec"]["location"], "workspace");
+    assert!(!lab._home.path().join("sources/alpha/.beads").exists());
+    assert_eq!(
+        s.call(EXTRA[1], args.clone())["result"]["structuredContent"],
+        json!({"status":"not migrated","workspace_id":ID})
+    );
+    let preview = s.call(EXTRA[2], args.clone());
+    let p = &preview["result"]["structuredContent"];
+    assert_eq!(p["project_references"], 1, "{preview}");
+    assert_eq!(p["queued_workflows"], 1);
+    assert_eq!(p["can_unregister"], false);
+    assert_eq!(p["path_available"], true);
+    let parent = lab.root.join("migrated");
+    assert!(!parent.exists());
+    private(&parent);
+    let dir = parent.join(ID);
+    private(&dir);
+    let receipt = dir.join("receipt.json");
+    let expected = json!({"workspace_id":ID,"schema":1,"status":"complete"});
+    file(&receipt, expected.to_string());
+    assert_eq!(
+        s.call(EXTRA[1], args.clone())["result"]["structuredContent"],
+        expected
+    );
+    file(
+        &receipt,
+        json!({"schema":1,"workspace_id":"other"}).to_string(),
+    );
+    assert_eq!(s.call(EXTRA[1], args.clone())["result"]["isError"], true);
+    fs::remove_file(&receipt).unwrap();
+    symlink(&lab.db, &receipt).unwrap();
+    assert_eq!(s.call(EXTRA[1], args)["result"]["isError"], true);
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+}
+
+#[test]
+fn scoped_reads_refuse_untrusted_inputs() {
+    let lab = Lab::new();
+    assert!(
+        !lab.scoped_command()
+            .env_remove("MCP_LAB_PROJECTS_ROOT")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        !lab.scoped_command()
+            .env("MCP_LAB_PROJECTS_ROOT", &lab.root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let mut s = lab.scoped();
+    for args in [
+        json!({}),
+        json!({"workspace_id":"../alpha"}),
+        json!({"workspace_id":1}),
+        json!({"workspace_id":ID,"path":"/tmp"}),
+        json!({"workspace_id":ID,"access_profile":"full"}),
+        json!({"workspace_id":"00000001-0000-4000-8000-000000000001"}),
+        json!({"workspace_id":"00000009-0000-4000-8000-000000000009"}),
+    ] {
+        rejected(&mut s, args);
+    }
+    let args = json!({"workspace_id":ID});
+    let lock = fs::File::open(&lab.lock).unwrap();
+    lock.try_lock().unwrap();
+    rejected(&mut s, args.clone());
+    drop(lock);
+    let alpha = lab._home.path().join("sources/alpha");
+    let saved = alpha.with_file_name("saved");
+    fs::rename(&alpha, &saved).unwrap();
+    rejected(&mut s, args.clone());
+    symlink(saved, alpha).unwrap();
+    rejected(&mut s, args);
+}

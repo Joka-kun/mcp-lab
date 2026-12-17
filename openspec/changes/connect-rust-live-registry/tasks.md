@@ -52,3 +52,14 @@ live::. The interrupted writer flushed dirty pages and exited before commit.
 The observer preserved both files byte for byte. A writable connection
 recovered the original workspace and the same observer resumed reading.
 The shared cargo test step runs these tests against MCP_LAB_STDIO_COMMAND.
+
+## 4. Scoped live workspace reads
+
+Base 24f36efb9. Verify both catalogs, exact registered ID and argument
+checks, isolation of state and sources, missing roots, maintenance and
+symlink refusal, valid and missing receipts and unchanged fixture contracts.
+
+Local verification passed on disposable state with 345 Rust tests including
+eight observer cases, the separate 267-case matrix, both native Beads tests,
+formatting and Clippy. Docker E2E now calls all three workspace operations
+on the registered test repository. No production routing changes.

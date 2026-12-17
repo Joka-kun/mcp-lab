@@ -356,7 +356,16 @@ pub(super) fn workspace_unregister_preview(
     workspace_id: &str,
 ) -> Result<Payload, Failure> {
     check_workspace_id(workspace_id)?;
-    let db = fixture.database()?;
+    unregister_preview_in(&fixture.database()?, workspace_id, |path| {
+        fixture.workspace_is_dir(path)
+    })
+}
+
+pub(super) fn unregister_preview_in(
+    db: &Connection,
+    workspace_id: &str,
+    available: impl FnOnce(&Path) -> Result<bool, Failure>,
+) -> Result<Payload, Failure> {
     let row = db
         .query_row(
             "SELECT name, root_path, (SELECT COUNT(*) FROM projects WHERE workspace_id = ?1)
@@ -378,10 +387,10 @@ pub(super) fn workspace_unregister_preview(
         });
     };
     let path = checked_path(path)?;
-    let path_available = fixture.workspace_is_dir(Path::new(&path))?;
-    // Both queries read the same operator-provided closed SQLite snapshot.
+    let path_available = available(Path::new(&path))?;
+    // Both queries use one consistent read transaction.
     let (queued_workflows, running_workflows, awaiting_candidate_workflows) =
-        workspace_unregister_preview_counts(&db, workspace_id)?;
+        workspace_unregister_preview_counts(db, workspace_id)?;
     Payload::object(WorkspaceUnregisterPreview {
         id: workspace_id,
         found: true,

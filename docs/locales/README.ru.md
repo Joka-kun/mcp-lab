@@ -23,6 +23,7 @@ docker compose exec -T mcp mcp-lab server run --live-read-only
 uv и Cargo на хосте. Общие проверки CI выполняются без Python.
 
 В режиме чтения доступны `lab_status`, `workspace_list` и `project_list`.
+Режим [`--live-workspace-read-only`](../../INSTALL.md#workspace-observer) добавляет проверку метаданных Beads и OpenSpec, квитанций миграции и зависимостей перед снятием с регистрации.
 Сервис каждые 30 секунд собирает общий патч из 2–8 одобренных результатов
 одного проекта. Для общего дерева нужны отдельные тесты и ревью.
 [Шаблон AGENTS.md для других проектов](../templates/AGENTS.md).

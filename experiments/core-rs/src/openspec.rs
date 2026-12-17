@@ -85,9 +85,17 @@ pub(super) fn registered(
     fixture: &Fixture<'_>,
     workspace_id: &str,
 ) -> Result<Registered, StoreError> {
+    let db = fixture.database().map_err(|_| StoreError::Workspace)?;
+    registered_in(&db, workspace_id, |path| fixture.workspace_directory(path))
+}
+
+pub(super) fn registered_in(
+    db: &rusqlite::Connection,
+    workspace_id: &str,
+    resolve: impl FnOnce(&std::path::Path) -> Result<Option<Directory>, Failure>,
+) -> Result<Registered, StoreError> {
     let unavailable = |_| StoreError::Workspace;
     check_workspace_id(workspace_id).map_err(unavailable)?;
-    let db = fixture.database().map_err(unavailable)?;
     let (path, binding) = db
         .query_row(
             "SELECT w.root_path, COALESCE(b.private_specs, 0)
@@ -98,8 +106,7 @@ pub(super) fn registered(
         )
         .map_err(|_| StoreError::Workspace)?;
     let workspace = PathBuf::from(checked_path(path).map_err(unavailable)?);
-    let source = fixture
-        .workspace_directory(&workspace)
+    let source = resolve(&workspace)
         .map_err(unavailable)?
         .ok_or(StoreError::Workspace)?;
     Ok(Registered {
@@ -110,7 +117,8 @@ pub(super) fn registered(
 }
 
 fn selected(
-    fixture: &Fixture<'_>,
+    root: &Directory,
+    state: &std::path::Path,
     workspace_id: &str,
     known: &Registered,
     metadata_only: bool,
@@ -136,7 +144,7 @@ fn selected(
             .map(|openspec| Some(local_home(openspec)))
             .ok_or(StoreError::Unsafe);
     }
-    let private = match dir(fixture.root(), "specs", true)? {
+    let private = match dir(root, "specs", true)? {
         Some(parent) => dir(&parent, workspace_id, true)?,
         None => None,
     };
@@ -151,7 +159,7 @@ fn selected(
             dir(&openspec, "specs", false)?.ok_or(StoreError::Incomplete)?;
             Ok(Some(Selected {
                 openspec,
-                workspace: fixture.path().join("specs").join(workspace_id),
+                workspace: state.join("specs").join(workspace_id),
             }))
         }
         _ => Err(StoreError::Incomplete),
@@ -159,11 +167,12 @@ fn selected(
 }
 
 pub(super) fn probe_store(
-    fixture: &Fixture<'_>,
+    root: &Directory,
+    state: &std::path::Path,
     workspace_id: &str,
     known: &Registered,
 ) -> Result<Option<Selected>, StoreError> {
-    selected(fixture, workspace_id, known, true)
+    selected(root, state, workspace_id, known, true)
 }
 
 pub(super) fn select(
@@ -171,7 +180,8 @@ pub(super) fn select(
     workspace_id: &str,
 ) -> Result<Option<Selected>, StoreError> {
     selected(
-        fixture,
+        fixture.root(),
+        fixture.path(),
         workspace_id,
         &registered(fixture, workspace_id)?,
         false,

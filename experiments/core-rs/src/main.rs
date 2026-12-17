@@ -1442,14 +1442,23 @@ impl ServerHandler for Spike {
             return Ok(result.into());
         }
         if let Some(obs) = self.observer.clone() {
-            if params.arguments.is_some_and(|args| !args.is_empty()) {
+            let name = params.name;
+            let mut args = params.arguments.unwrap_or_default();
+            let id = if observer::Observer::workspace_tool(&name) {
+                let Some(serde_json::Value::String(id)) = args.remove("workspace_id") else {
+                    return Err(ErrorData::invalid_params("expected workspace_id", None));
+                };
+                Some(id)
+            } else {
+                None
+            };
+            if !args.is_empty() {
                 return Err(ErrorData::invalid_params(
-                    "observation tools take no arguments",
+                    "unexpected observation arguments",
                     None,
                 ));
             }
-            let name = params.name;
-            let result = match blocking!(move || obs.call(&name)) {
+            let result = match blocking!(move || obs.call(&name, id.as_deref())) {
                 Some(Ok(payload)) => payload.into_result(),
                 _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
             };
@@ -2310,7 +2319,9 @@ async fn main() -> Result<(), Failure> {
         }
         flag => flag,
     };
-    let live = flag.as_deref() == Some(std::ffi::OsStr::new("--live-read-only"));
+    let workspace_reads =
+        flag.as_deref() == Some(std::ffi::OsStr::new("--live-workspace-read-only"));
+    let live = workspace_reads || flag.as_deref() == Some(std::ffi::OsStr::new("--live-read-only"));
     let scope = local_transport::Scope::select(flag.as_deref())?;
     let profile = match flag {
         _ if live || scope.is_some() => Profile::ReadOnly,
@@ -2323,7 +2334,7 @@ async fn main() -> Result<(), Failure> {
         return Err("fixture profiles are mutually exclusive".into());
     }
     let observer = live
-        .then(observer::Observer::configured)
+        .then(|| observer::Observer::configured(workspace_reads))
         .transpose()?
         .map(Arc::new);
     let writable = match env::var_os("MCP_LAB_SPIKE_WRITABLE") {
@@ -2346,7 +2357,9 @@ async fn main() -> Result<(), Failure> {
         _ => return Err("invalid or conflicting native Beads fixture settings".into()),
     };
     let catalog = Catalog::new(&DESCRIPTORS, |name| {
-        (!live || observer::Observer::supports(name))
+        (!live
+            || observer::Observer::supports(name)
+            || (workspace_reads && observer::Observer::workspace_tool(name)))
             && (!native_owner || dev_tasks::owner::supports(name))
     })?;
     let server = Spike {
