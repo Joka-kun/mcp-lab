@@ -2,11 +2,7 @@
 use std::fmt;
 
 use rusqlite::{Connection, params, types::ValueRef};
-use serde::{
-    Deserialize,
-    de::{self, MapAccess, SeqAccess, Visitor},
-};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use rustix::io::Errno;
 
@@ -74,71 +70,8 @@ impl Run {
     }
 }
 
-// Decode once, preserving insertion order, but never let repeated fields
-// silently override workflow identity or evidence at any nesting level.
-struct ReceiptValue(Value);
-
-impl<'de> Deserialize<'de> for ReceiptValue {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ReceiptVisitor;
-        impl<'de> Visitor<'de> for ReceiptVisitor {
-            type Value = ReceiptValue;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("JSON without duplicate object keys")
-            }
-            fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
-                Ok(ReceiptValue(Value::Bool(value)))
-            }
-            fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
-                Ok(ReceiptValue(Value::from(value)))
-            }
-            fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
-                Ok(ReceiptValue(Value::from(value)))
-            }
-            fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
-                serde_json::Number::from_f64(value)
-                    .map(|number| ReceiptValue(Value::Number(number)))
-                    .ok_or_else(|| E::custom("invalid workflow number"))
-            }
-            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(ReceiptValue(Value::String(value.to_owned())))
-            }
-            fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
-                Ok(ReceiptValue(Value::String(value)))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(ReceiptValue(Value::Null))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
-                let mut values = Vec::new();
-                while let Some(ReceiptValue(value)) = input.next_element()? {
-                    values.push(value);
-                }
-                Ok(ReceiptValue(Value::Array(values)))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
-                let mut values = Map::new();
-                while let Some(key) = input.next_key::<String>()? {
-                    let serde_json::map::Entry::Vacant(entry) = values.entry(key) else {
-                        return Err(de::Error::custom("duplicate workflow receipt field"));
-                    };
-                    let ReceiptValue(value) = input.next_value()?;
-                    entry.insert(value);
-                }
-                Ok(ReceiptValue(Value::Object(values)))
-            }
-        }
-        deserializer.deserialize_any(ReceiptVisitor)
-    }
-}
-
-pub(super) fn parse_unique_json(bytes: &[u8]) -> Result<Value, serde_json::Error> {
-    serde_json::from_slice::<ReceiptValue>(bytes).map(|value| value.0)
-}
-
 fn parse_receipt(bytes: &[u8]) -> Result<Value, RunError> {
-    parse_unique_json(bytes).map_err(|_| RunError::InvalidReceipt)
+    crate::parse_unique_json(bytes).map_err(|_| RunError::InvalidReceipt)
 }
 
 fn validate<'a>(run: &'a Value, id: &str) -> Result<Option<&'a str>, RunError> {

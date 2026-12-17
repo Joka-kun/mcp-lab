@@ -261,7 +261,7 @@ fn read_manifest(bundle: &Directory) -> Result<(Map<String, Value>, &'static str
 }
 
 fn parse_backup_manifest(raw: &[u8]) -> Result<(Map<String, Value>, &'static str), Failure> {
-    let Value::Object(manifest) = crate::workflow_runs::parse_unique_json(raw)? else {
+    let Value::Object(manifest) = crate::parse_unique_json(raw)? else {
         return Err(LabError("unsupported backup manifest schema version").into());
     };
     if manifest.get("schema") != Some(&json!(1)) {

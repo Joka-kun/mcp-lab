@@ -88,7 +88,7 @@ struct Health {
 // Use the shared strict decoder for workflow receipts and IPC alike.
 fn decode_reply<T: serde::de::DeserializeOwned>(frame: &[u8]) -> Result<T, HealthError> {
     let serde_json::Value::Object(mut reply) =
-        crate::workflow_runs::parse_unique_json(frame).map_err(|_| HealthError::Malformed)?
+        crate::parse_unique_json(frame).map_err(|_| HealthError::Malformed)?
     else {
         return Err(HealthError::Malformed);
     };

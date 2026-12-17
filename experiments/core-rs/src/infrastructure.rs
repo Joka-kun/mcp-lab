@@ -284,7 +284,7 @@ fn parse_reply(response: &[u8]) -> Result<Value, HostError> {
     if !response.ends_with(b"\n") || response.len() > REPLY_LIMIT {
         return Err(HostError("incomplete or oversized host response"));
     }
-    let result = crate::workflow_runs::parse_unique_json(response)
+    let result = crate::parse_unique_json(response)
         .map_err(|_| HostError("invalid host response"))?;
     let Some(map) = result.as_object() else {
         return Err(HostError("invalid host response"));

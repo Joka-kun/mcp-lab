@@ -57,6 +57,97 @@ use serde::Serialize;
 
 type Failure = Box<dyn Error + Send + Sync>;
 
+/// Decode once, preserving insertion order and rejecting duplicate keys at every depth.
+fn parse_unique_json(bytes: &[u8]) -> Result<serde_json::Value, serde_json::Error> {
+    use serde::{
+        Deserialize,
+        de::{self, MapAccess, SeqAccess, Visitor},
+    };
+    use serde_json::{Map, Value};
+    use std::fmt;
+
+    struct UniqueJsonValue(Value);
+
+    impl<'de> Deserialize<'de> for UniqueJsonValue {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct UniqueJsonVisitor;
+            impl<'de> Visitor<'de> for UniqueJsonVisitor {
+                type Value = UniqueJsonValue;
+
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("JSON without duplicate object keys")
+                }
+                fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
+                    Ok(UniqueJsonValue(Value::Bool(value)))
+                }
+                fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+                    Ok(UniqueJsonValue(Value::from(value)))
+                }
+                fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+                    Ok(UniqueJsonValue(Value::from(value)))
+                }
+                fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
+                    serde_json::Number::from_f64(value)
+                        .map(|number| UniqueJsonValue(Value::Number(number)))
+                        .ok_or_else(|| E::custom("invalid JSON number"))
+                }
+                fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                    Ok(UniqueJsonValue(Value::String(value.to_owned())))
+                }
+                fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
+                    Ok(UniqueJsonValue(Value::String(value)))
+                }
+                fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                    Ok(UniqueJsonValue(Value::Null))
+                }
+                fn visit_seq<A: SeqAccess<'de>>(
+                    self,
+                    mut input: A,
+                ) -> Result<Self::Value, A::Error> {
+                    let mut values = Vec::new();
+                    while let Some(UniqueJsonValue(value)) = input.next_element()? {
+                        values.push(value);
+                    }
+                    Ok(UniqueJsonValue(Value::Array(values)))
+                }
+                fn visit_map<A: MapAccess<'de>>(
+                    self,
+                    mut input: A,
+                ) -> Result<Self::Value, A::Error> {
+                    let mut values = Map::new();
+                    while let Some(key) = input.next_key::<String>()? {
+                        let serde_json::map::Entry::Vacant(entry) = values.entry(key) else {
+                            return Err(de::Error::custom("duplicate JSON object key"));
+                        };
+                        let UniqueJsonValue(value) = input.next_value()?;
+                        entry.insert(value);
+                    }
+                    Ok(UniqueJsonValue(Value::Object(values)))
+                }
+            }
+            deserializer.deserialize_any(UniqueJsonVisitor)
+        }
+    }
+
+    serde_json::from_slice::<UniqueJsonValue>(bytes).map(|value| value.0)
+}
+
+#[test]
+fn unique_json_preserves_order_and_rejects_ambiguous_frames() {
+    let value = parse_unique_json(br#"{"z":[true,null,1,-2,0.5],"a":"ok"}"#).unwrap();
+    assert_eq!(value.to_string(), r#"{"z":[true,null,1,-2,0.5],"a":"ok"}"#);
+    for invalid in [
+        br#"{"ok":true,"ok":false}"#.as_slice(),
+        br#"{"nested":{"a":1,"\u0061":2}}"#,
+        br#"[{"x":1,"x":2}]"#,
+        br#"{"n":NaN}"#,
+        br#"{} {}"#,
+        b"{\"s\":\"\xff\"}",
+    ] {
+        assert!(parse_unique_json(invalid).is_err());
+    }
+}
+
 /// Serialize with a byte ceiling, including JSON escape expansion. Callers
 /// writing to disk must discard their temporary file on failure.
 fn write_json_bounded(
