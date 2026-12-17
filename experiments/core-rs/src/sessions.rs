@@ -41,14 +41,16 @@ fn signature_bytes(encoded: &str) -> Option<[u8; 32]> {
 
 impl Sessions {
     pub(super) fn new() -> Result<Self, Failure> {
-        let mut key = [0; 32];
-        getrandom::fill(&mut key).map_err(|_| "fixture session randomness is unavailable")?;
+        // Obtain the signing key and the process principal in one fallible
+        // entropy request. Uuid::new_v4() would panic on RNG failure.
+        let mut entropy = [0; 40];
+        getrandom::fill(&mut entropy).map_err(|_| "fixture session randomness is unavailable")?;
+        let (key, principal) = entropy.split_at_mut(32);
+        // Keep the existing truncated UUIDv4 representation of the principal.
+        principal[6] = (principal[6] & 0x0f) | 0x40;
         Ok(Self {
-            base_signer: Signer::new_from_slice(&key).expect("HMAC accepts a 32-byte key"),
-            default_principal: format!(
-                "mcplab-{}",
-                &uuid::Uuid::new_v4().simple().to_string()[..16]
-            ),
+            base_signer: Signer::new_from_slice(key).expect("HMAC accepts a 32-byte key"),
+            default_principal: format!("mcplab-{}", lower_hex(principal)),
         })
     }
 
@@ -92,6 +94,17 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_default_principal_keeps_uuid_prefix_shape() {
+        let sessions = Sessions::new().unwrap();
+        let principal = sessions.principal(None).unwrap();
+        let suffix = principal.strip_prefix("mcplab-").unwrap();
+        assert_eq!(suffix.len(), 16);
+        assert!(suffix.bytes().all(|byte| lower_digit(byte).is_some()));
+        assert_eq!(suffix.as_bytes()[12], b'4');
+        assert_eq!(sessions.principal(None).unwrap(), principal);
+    }
 
     #[test]
     fn signs_rfc4231_and_keeps_distinct_process_scope() {
