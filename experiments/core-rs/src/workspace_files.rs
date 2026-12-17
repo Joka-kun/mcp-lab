@@ -78,7 +78,12 @@ impl<'a> Query<'a> {
 }
 
 fn safe_relative_path(path: &str) -> Result<Vec<&str>, ReadError> {
-    if path.is_empty() || path.chars().count() > 1024 {
+    const MAX_PATH_CHARS: usize = 1024;
+    if path.is_empty()
+        || path.len() > MAX_PATH_CHARS * 4
+        || (path.len() > MAX_PATH_CHARS
+            && path.chars().take(MAX_PATH_CHARS + 1).count() > MAX_PATH_CHARS)
+    {
         return Err(ReadError(
             "path must be a non-empty relative path of at most 1024 characters",
         ));
@@ -93,10 +98,12 @@ fn safe_relative_path(path: &str) -> Result<Vec<&str>, ReadError> {
     if path.starts_with('/') || parts.is_empty() || parts.contains(&"..") {
         return Err(PATH_ESCAPE);
     }
+    // Keep the folded final component for the filename policy below.
+    let mut name = String::new();
     for component in &parts {
-        let folded = fold(component);
+        name = fold(component);
         if matches!(
-            folded.as_str(),
+            name.as_str(),
             ".git"
                 | ".beads"
                 | ".state"
@@ -107,14 +114,13 @@ fn safe_relative_path(path: &str) -> Result<Vec<&str>, ReadError> {
                 | ".kube"
                 | "credentials"
                 | "secrets"
-        ) || folded.starts_with(".beads.migrated-")
+        ) || name.starts_with(".beads.migrated-")
         {
             return Err(ReadError(
                 "workspace metadata, control and credential directories are not readable",
             ));
         }
     }
-    let name = fold(parts.last().ok_or(PATH_ESCAPE)?);
     if matches!(
         name.as_str(),
         ".env"
@@ -436,6 +442,34 @@ pub(super) fn read(
 mod snapshot_tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn path_bounds_and_folded_filename_policy() {
+        for scalar in ["a", "é", "界", "🙂"] {
+            assert!(safe_relative_path(&scalar.repeat(1024)).is_ok());
+            assert!(safe_relative_path(&scalar.repeat(1025)).is_err());
+        }
+        assert!(safe_relative_path(&"a".repeat(1024 * 1024)).is_err());
+        assert_eq!(
+            safe_relative_path("src//./README.md").unwrap(),
+            ["src", "README.md"]
+        );
+        for blocked in [
+            ".GIT/config",
+            "src/ſecrets/data",
+            "src/.ENV",
+            "src/.env.local",
+            "src/id_ED25519",
+            "src/file.PEM",
+            "src/../file",
+            "/src/file",
+            "src/\\file",
+        ] {
+            assert!(safe_relative_path(blocked).is_err(), "{blocked:?}");
+        }
+        assert!(safe_relative_path("src/.ENV.Example").is_ok());
+        assert!(safe_relative_path("src/ſafe.txt").is_ok());
+    }
 
     #[test]
     fn growth_reads_only_one_byte_past_observed_size() {
