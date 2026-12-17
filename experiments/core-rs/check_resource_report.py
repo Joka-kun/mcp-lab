@@ -205,6 +205,9 @@ class ResourceReportProbe(unittest.TestCase):
             expected = {
                 "v2 parent-only CPU quota": (1.0, None, 1920 * MIB),
                 "v1 parent-only CPU quota": (0.5, None, 1920 * MIB),
+                "parent-only memory limit and sibling pressure": (8, 0, 1920 * MIB),
+                "v1 parent memory limit": (8, 384 * MIB, 1920 * MIB),
+                "finite memory limit with unknown usage": (8, 0, 1920 * MIB),
                 "rootless nested v2": (1.5, 640 * MIB, 1920 * MIB),
                 "v1 nested and exhausted": (0.5, 0, 0),
                 "hybrid quota fallback and unlimited memory": (1.75, 128 * MIB, 0),
