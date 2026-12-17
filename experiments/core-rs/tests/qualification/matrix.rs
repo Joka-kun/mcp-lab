@@ -369,6 +369,44 @@ fn rejected_task_dependency_leaves_fixture_unchanged() {
     }
 }
 
+// A successful mutation in the matrix does not prove idempotent retries.
+#[test]
+fn task_creation_retry_and_conflict_leave_fixture_unchanged() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    private(dir.path());
+    let root = dir.path().join("fixture");
+    seed(&root);
+    let args = json!({
+        "workspace_id":"00000000-0000-4000-8000-000000000000",
+        "title":"t", "description":"d", "idempotency_key":"matrix-create-1"
+    });
+    let before = snapshot(&root);
+    let reply = Session::start(&root, &[], false).call("dev_task_create", args.clone());
+    assert_ne!(reply["result"]["isError"], true, "{reply}");
+    let after = snapshot(&root);
+    beads_mutation("dev_task_create", &before, &after, &reply);
+    let retry = Session::start(&root, &[], false).call("dev_task_create", args.clone());
+    assert_ne!(retry["result"]["isError"], true, "{retry}");
+    assert_eq!(retry["result"]["structuredContent"]["created"], false);
+    assert_eq!(
+        retry["result"]["structuredContent"]["task"],
+        reply["result"]["structuredContent"]["task"]
+    );
+    assert!(snapshot(&root) == after, "retry changed fixture");
+    for (field, value) in [
+        ("title", json!("different title")),
+        ("description", json!("different description")),
+        ("priority", json!(1)),
+        ("issue_type", json!("bug")),
+    ] {
+        let mut conflict = args.clone();
+        conflict[field] = value;
+        let reply = Session::start(&root, &[], false).call("dev_task_create", conflict);
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(snapshot(&root) == after, "{field} conflict changed fixture");
+    }
+}
+
 #[test]
 fn fixture_directory_lock_is_scoped_across_mcp_processes() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
