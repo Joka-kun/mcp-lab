@@ -249,94 +249,10 @@ fn git_checked(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<St
 }
 
 fn git_write_checked(gitdir: &Directory, arguments: &[&str]) -> Result<String, Failure> {
-    let (loader, libs) = git_libraries()?;
-    let fd = gitdir.fd();
-    let bind_fd = fd.as_raw_fd().to_string();
-    let loader_path = loader.display().to_string();
-    let mut command = Command::new("/usr/bin/bwrap");
-    command.env_clear().current_dir("/").args([
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--cap-drop",
-        "ALL",
-        "--clearenv",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--size",
-        "16777216",
-        "--tmpfs",
-        "/tmp",
-        "--bind-fd",
-        bind_fd.as_str(),
-        "/git",
-        "--ro-bind",
-        "/usr/bin/git",
-        "/usr/bin/git",
-        "--ro-bind",
-        loader_path.as_str(),
-        "/lib64/ld-linux-x86-64.so.2",
-        "--chdir",
-        "/tmp",
-    ]);
-    for source in &libs {
-        let name = source
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or("invalid fixture Git library name")?;
-        command
-            .arg("--ro-bind")
-            .arg(source)
-            .arg(format!("/libs/{name}"));
-    }
-    for (key, value) in [
-        ("PATH", "/usr/bin"),
-        ("HOME", "/tmp"),
-        ("TMPDIR", "/tmp"),
-        ("LC_ALL", "C.UTF-8"),
-        ("LD_LIBRARY_PATH", "/libs"),
-        ("GIT_CONFIG_NOSYSTEM", "1"),
-        ("GIT_CONFIG_GLOBAL", "/dev/null"),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GIT_ALLOW_PROTOCOL", "file"),
-    ] {
-        command.args(["--setenv", key, value]);
-    }
-    command.args([
-        "--",
-        "/usr/bin/git",
-        "--git-dir=/git",
-        "--no-pager",
-        "--no-optional-locks",
-        "--no-lazy-fetch",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.attributesFile=/dev/null",
-        "-c",
-        "safe.directory=/git",
-    ]);
-    command.args(arguments);
-    let output = bounded(&mut command, &[fd], GIT_TIMEOUT, GIT_OUTPUT)
-        .map_err(|_| "bounded fixture Git write failed")?;
-    if output.returncode != 0 {
-        let detail = if output.stderr.is_empty() {
-            &output.stdout
-        } else {
-            &output.stderr
-        };
-        return Err(format!(
-            "Git {} failed: {}",
-            arguments.first().copied().unwrap_or("op"),
-            detail.trim()
-        )
-        .into());
-    }
-    Ok(output.stdout)
+    let mut command = Vec::with_capacity(arguments.len() + 1);
+    command.push("--git-dir=/tmp/.git");
+    command.extend_from_slice(arguments);
+    scratch_checked(Path::new("/tmp"), gitdir, &command)
 }
 
 fn scratch_checked(path: &Path, gitdir: &Directory, arguments: &[&str]) -> Result<String, Failure> {
