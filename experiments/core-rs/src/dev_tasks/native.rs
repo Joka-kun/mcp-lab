@@ -663,13 +663,19 @@ fn dependencies(client: &Client<'_>, task: &str) -> Result<Vec<(String, String)>
 fn decode_native_dependencies(stdout: &str, task: &str) -> Result<Vec<(String, String)>, Failure> {
     let data =
         crate::parse_unique_json(stdout.as_bytes()).map_err(|_| "invalid native Beads JSON")?;
-    let rows = data
-        .get("dependencies")
-        .or_else(|| data.get("items"))
+    let dependencies = data.get("dependencies");
+    let items = data.get("items");
+    if let (Some(dependencies), Some(items)) = (dependencies, items)
+        && dependencies != items
+    {
+        return Err("conflicting dependency lists".into());
+    }
+    let rows = dependencies
+        .or(items)
         .unwrap_or(&data)
         .as_array()
         .ok_or("invalid dependency list")?;
-    let mut edges = Vec::new();
+    let mut edges = Vec::with_capacity(rows.len());
     for row in rows {
         let issue = (&row["id"], &row["dependency_type"]);
         let edge = (&row["depends_on_id"], &row["type"]);
@@ -771,6 +777,11 @@ mod tests {
             "task-a",
         )?;
         assert_eq!(edges, vec![("task-b".to_owned(), "blocks".to_owned())]);
+        let same = r#"{"dependencies":[{"id":"task-b","dependency_type":"blocks"}],"items":[{"id":"task-b","dependency_type":"blocks"}]}"#;
+        assert_eq!(decode_native_dependencies(same, "task-a")?, edges);
+        let conflict =
+            r#"{"dependencies":[],"items":[{"id":"task-b","dependency_type":"blocks"}]}"#;
+        assert!(decode_native_dependencies(conflict, "task-a").is_err());
         for raw in [
             r#"[{"id":"task-b","id":"task-c","dependency_type":"blocks"}]"#,
             r#"[{"depends_on_id":"task-b","type":"blocks","type":"related"}]"#,

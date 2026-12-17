@@ -1331,6 +1331,8 @@ def _dependency_rows(run: Callable[..., Any], task_id: str) -> list[tuple[str, s
     except ValueError as exc:
         raise OwnershipError("Beads returned invalid dependency JSON") from exc
     if isinstance(rows, dict):
+        if "dependencies" in rows and "items" in rows and rows["dependencies"] != rows["items"]:
+            raise OwnershipError("Beads returned conflicting dependency lists")
         rows = rows.get("dependencies", rows.get("items"))
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise OwnershipError("Beads returned an invalid dependency list")

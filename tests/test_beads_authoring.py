@@ -941,6 +941,23 @@ class BeadsAuthoringTests(unittest.TestCase):
         with self.assertRaisesRegex(beads.OwnershipError, "conflicting"):
             read({**edge, "id": "another", "dependency_type": "related"})
 
+    def test_dependency_list_aliases_must_agree(self):
+        edge = {"id": "target", "dependency_type": "blocks"}
+        for receipt in (
+            {"dependencies": [edge]},
+            {"items": [edge]},
+            {"dependencies": [edge], "items": [edge]},
+        ):
+            self.assertEqual(
+                beads._dependency_rows(lambda *args: (0, json.dumps(receipt), ""), "source"),
+                [("target", "blocks")],
+            )
+        with self.assertRaises(beads.OwnershipError):
+            beads._dependency_rows(
+                lambda *args: (0, json.dumps({"dependencies": [], "items": [edge]}), ""),
+                "source",
+            )
+
     def test_dependency_rejects_missing_native_edge_identity_or_type(self):
         for row in ({"title": "target", "dependency_type": "blocks"},
                     {"id": "target", "title": "target"}):
