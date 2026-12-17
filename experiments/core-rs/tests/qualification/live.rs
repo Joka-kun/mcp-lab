@@ -58,6 +58,46 @@ fn invoke(s: &mut Session, name: &str) -> Value {
 }
 
 #[test]
+fn live_status_profile_is_server_selected_even_when_registry_is_unavailable() {
+    let lab = Lab::new();
+    let mut full = Session::command();
+    full.env("HOME", lab._home.path())
+        .env("MCP_LAB_STATE_DIR", &lab.root)
+        .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
+        .args(["server", "run", "--live-full-read-only"]);
+    let mut full = Session::connect(full, &[], true);
+    let mut read = lab.observe();
+    let mut scoped = lab.scoped();
+    let before = fs::read(&lab.db).unwrap();
+    for (session, profile) in [
+        (&mut full, "full"),
+        (&mut read, "read_only"),
+        (&mut scoped, "read_only"),
+    ] {
+        assert_eq!(invoke(session, "lab_status")["access_profile"], profile);
+        for requested in ["full", "read_only", "project_management"] {
+            let reply = session.call("lab_status", json!({"access_profile": requested}));
+            assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        }
+        assert_eq!(invoke(session, "lab_status")["access_profile"], profile);
+    }
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+    let lock = fs::File::open(&lab.lock).unwrap();
+    lock.try_lock().unwrap();
+    for (session, profile) in [
+        (&mut full, "full"),
+        (&mut read, "read_only"),
+        (&mut scoped, "read_only"),
+    ] {
+        let status = invoke(session, "lab_status");
+        assert_eq!(status["state_status"], "unavailable");
+        assert_eq!(status["access_profile"], profile);
+    }
+    drop(lock);
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+}
+
+#[test]
 fn profiles_and_mode_separation() {
     let lab = Lab::new();
     for (profile, flags) in matrix::PROFILES {
