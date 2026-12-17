@@ -8,7 +8,11 @@ use rustix::{
     io::Errno,
     process::getuid,
 };
-use std::{fs::File, io::Write, path::Path};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
 use uuid::Uuid;
 
 const PRIVATE_FILE: Mode = Mode::from_raw_mode(0o600);
@@ -203,6 +207,19 @@ impl Drop for Stage<'_> {
 
 const MAX_BYTES: u64 = 512 << 20;
 
+fn copy_observed(input: &mut impl Read, output: &mut impl Write, size: u64) -> Result<(), Failure> {
+    if size > MAX_BYTES {
+        return Err("file exceeds staging size limit".into());
+    }
+    // A growing file is already an invalid snapshot. One extra byte is
+    // sufficient to detect it, without filling the staging filesystem.
+    let bytes = std::io::copy(&mut input.take(size + 1), output)?;
+    if bytes != size {
+        return Err("file changed while staging".into());
+    }
+    Ok(())
+}
+
 pub(super) fn copy_file(
     source: &Directory,
     name: &str,
@@ -212,10 +229,8 @@ pub(super) fn copy_file(
     let mut input = source.open_file(name, MAX_BYTES)?;
     let before = fs::fstat(&input)?;
     let mut output = File::from(fs::openat(dest.fd(), target, WRITE_FLAGS, PRIVATE_FILE)?);
-    let bytes = std::io::copy(&mut input, &mut output)?;
-    if bytes != u64::try_from(before.st_size)?
-        || !crate::fixture::same_file_version(&before, &fs::fstat(&input)?)
-    {
+    copy_observed(&mut input, &mut output, u64::try_from(before.st_size)?)?;
+    if !crate::fixture::same_file_version(&before, &fs::fstat(&input)?) {
         return Err("file changed while staging".into());
     }
     output.sync_all()?;
@@ -312,4 +327,44 @@ pub(super) fn sync_tree(dir: &Directory) -> Result<(), Failure> {
     }
     fs::fsync(dir.fd())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn growth_is_bounded_by_observed_size_plus_probe() {
+        for size in [0, 8, 4096] {
+            let mut input = Cursor::new(vec![b'x'; 128 * 1024]);
+            let mut output = Vec::new();
+            assert!(copy_observed(&mut input, &mut output, size).is_err());
+            assert_eq!(input.position(), size + 1);
+            assert_eq!(output.len() as u64, size + 1);
+        }
+    }
+
+    #[test]
+    fn unchanged_shrunk_and_oversized_sources() {
+        for size in [0, 8, 4096] {
+            let data = vec![b'x'; size];
+            let mut output = Vec::new();
+            copy_observed(&mut Cursor::new(&data), &mut output, size as u64).unwrap();
+            assert_eq!(output, data);
+            if size > 0 {
+                assert!(
+                    copy_observed(
+                        &mut Cursor::new(&data[..size - 1]),
+                        &mut std::io::sink(),
+                        size as u64,
+                    )
+                    .is_err()
+                );
+            }
+        }
+        let mut input = Cursor::new(b"oversized");
+        assert!(copy_observed(&mut input, &mut std::io::sink(), MAX_BYTES + 1).is_err());
+        assert_eq!(input.position(), 0);
+    }
 }
