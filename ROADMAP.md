@@ -8,6 +8,8 @@
 
 ### Текущая проверка
 
+**Queue cursor regression · `db74d7da`:** независимый RED на `a0df5ac9` воспроизвёл принятие старого курсора после внешнего Git commit в обоих views (`candidates`, `unfinished`). Параллельный fix `029c710b` устранил TTL cache; расширен существующий regression `9a512b2f` на оба views, свежий HEAD и stale_base. На локальном кандидате от `dfe0a55d`: 4/4 targeted Python tests PASS, diff check PASS; проверенный blob совпадает с опубликованным. Отдельный SQL VM-step budget test на более раннем кандидате остался FAIL (SQLite interrupted), лимит не ослаблялся. /tmp quota потребовала TMPDIR в собственном checkout для Python unit tests. Полный differential CI и Rust-only E2E не подтверждены.
+
 **Rust Beads fixture · `bb83918`:** сохранение JSON потоково через ограниченный writer и 64 KiB BufWriter вместо полного сериализованного Vec (лимит 8 MiB с учётом escaping), с прежней атомарной публикацией и очисткой временного файла. Убрано клонирование новой задачи и повторные подсчёты длины текста. Регрессия: oversized save сохраняет предыдущий файл и не оставляет временных файлов. Mini-PC: 168 PASS, 10 ignored, Clippy и diff check PASS. Сравнение буферов 8 MiB/64 KiB не является измерением RSS или production throughput; native Beads не заменён.
 
 
