@@ -1151,12 +1151,22 @@ pub(super) fn project_git_inspect(
     fixture: &Fixture<'_>,
     workspace_id: &str,
 ) -> Result<Payload, Failure> {
-    let repo = resolve_repo(fixture, workspace_id)?;
     let scope = crate::project_catalog::registered_git(fixture, workspace_id)?;
     if nested_repository(&scope.worktree) {
         return Err("registered workspace is not the sole Git repository root".into());
     }
     scope.check_status_config(GIT_TIMEOUT)?;
+    let crate::project_catalog::RegisteredGit {
+        workspace_id: id,
+        path: root,
+        worktree,
+        gitdir,
+    } = scope;
+    let top = git_checked(&root, &gitdir, &["rev-parse", "--show-toplevel"])?;
+    if top.trim() != root.display().to_string() {
+        return Err("registered workspace is not the Git repository root".into());
+    }
+    let repo = Repo { id, root, gitdir };
     let index = git_checked(&repo.root, &repo.gitdir, &["ls-files", "--stage"])?;
     if index.lines().any(|line| line.starts_with("160000 ")) {
         return Err("registered workspace contains a nested Git repository".into());
@@ -1185,9 +1195,6 @@ pub(super) fn project_git_inspect(
     let branch = if branch == "HEAD" { None } else { Some(branch) };
     // Parity with the Python oracle: status must see the worktree, not just
     // .git, so untracked-only and ignored-tree changes report correctly.
-    let worktree = fixture
-        .workspace_directory(&repo.root)?
-        .ok_or("unknown or unavailable registered workspace")?;
     let mut command = fixture_git_command(&repo.root, &repo.gitdir, Some(&worktree))?;
     command.args([
         "--no-optional-locks",
@@ -1203,7 +1210,10 @@ pub(super) fn project_git_inspect(
         GIT_OUTPUT,
     )
     .map_err(|_| "bounded fixture Git operation failed".into());
-    let status = output?.stdout;
+    let status = output?;
+    if status.returncode != 0 {
+        return Err("Git worktree status failed".into());
+    }
     let commits = git_checked(
         &repo.root,
         &repo.gitdir,
@@ -1217,13 +1227,13 @@ pub(super) fn project_git_inspect(
     .split_whitespace()
     .map(str::to_owned)
     .collect();
-    let size = repository_bytes(&scope.gitdir)?;
+    let size = repository_bytes(&repo.gitdir)?;
     Payload::object(serde_json::json!({
         "workspace_id": repo.id,
         "path": repo.root.display().to_string(),
         "head_sha": revision,
         "branch": branch,
-        "dirty": !status.is_empty(),
+        "dirty": !status.stdout.is_empty(),
         "commit_count": commits.trim().parse::<i64>().ok().filter(|_| commits.trim().bytes().all(|b| b.is_ascii_digit())),
         "root_commits": roots,
         "object_format": object_format.trim(),
