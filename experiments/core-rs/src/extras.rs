@@ -1739,7 +1739,10 @@ pub(super) fn project_import(
     let (display, name_key) = name(&request.name).map_err(|error| error.0)?;
     let requested_destination = request.destination.as_deref().unwrap_or(&display);
     let target = catalog_target(fixture, requested_destination, true)?;
-    let parent_path = target.path.parent().ok_or("import destination has no parent")?;
+    let parent_path = target
+        .path
+        .parent()
+        .ok_or("import destination has no parent")?;
     let _catalog_lock = catalog_import_lock(&target.parent)?;
     cleanup_stale_imports(&target.parent, parent_path)?;
     let mut staging_guard = None;
@@ -2313,7 +2316,8 @@ pub(super) fn workspace_store_migrate(
             return Err("a quarantined directory with this name already exists".into());
         }
         crate::store_migration::copy_tree_path(fixture, &source, &staged, beads, snapshot)?;
-        let staged_digest = match crate::store_migration::tree_digest_path(fixture, &staged, beads) {
+        let staged_digest = match crate::store_migration::tree_digest_path(fixture, &staged, beads)
+        {
             Ok(digest) => digest,
             Err(error) => {
                 let _ = crate::store_migration::remove_tree_path(fixture, &staged);
@@ -2334,7 +2338,8 @@ pub(super) fn workspace_store_migrate(
             let _ = crate::store_migration::remove_tree_path(fixture, &target);
             return Err(error);
         }
-        let target_digest = match crate::store_migration::tree_digest_path(fixture, &target, beads) {
+        let target_digest = match crate::store_migration::tree_digest_path(fixture, &target, beads)
+        {
             Ok(digest) => digest,
             Err(error) => {
                 let _ = crate::store_migration::remove_tree_path(fixture, &target);
