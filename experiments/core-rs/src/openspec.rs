@@ -16,7 +16,7 @@ pub(super) const ARGUMENTS: &[&str] = &["workspace_id", "change", "artifact", "c
 
 #[derive(Deserialize)]
 pub(super) struct ArtifactRequest {
-    workspace_id: String,
+    pub(super) workspace_id: String,
     change: String,
     artifact: String,
     capability: Option<String>,
@@ -192,6 +192,24 @@ pub(super) fn read_artifact(
     fixture: &Fixture<'_>,
     request: &ArtifactRequest,
 ) -> Result<Payload, Failure> {
+    read_artifact_from(request, || select(fixture, &request.workspace_id))
+}
+
+pub(super) fn read_artifact_in(
+    root: &Directory,
+    state: &std::path::Path,
+    known: &Registered,
+    request: &ArtifactRequest,
+) -> Result<Payload, Failure> {
+    read_artifact_from(request, || {
+        selected(root, state, &request.workspace_id, known, false)
+    })
+}
+
+fn read_artifact_from(
+    request: &ArtifactRequest,
+    home: impl FnOnce() -> Result<Option<Selected>, StoreError>,
+) -> Result<Payload, Failure> {
     let change = request.change.as_str();
     if !is_item(change) {
         return Err("invalid OpenSpec change".into());
@@ -205,7 +223,7 @@ pub(super) fn read_artifact(
         ("spec_delta", Some(cap)) if is_item(cap) => (Some(cap), "spec.md"),
         _ => return Err("invalid OpenSpec artifact or capability".into()),
     };
-    let home = select(fixture, &request.workspace_id)
+    let home = home()
         .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
         .ok_or("no OpenSpec store")?;
     let change_dir = home.openspec.subdir("changes")?.subdir(change)?;

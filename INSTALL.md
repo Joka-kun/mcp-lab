@@ -57,7 +57,7 @@ for eligibility, conflict handling and the verification boundary.
 
 ## Workspace observer
 
-Use the existing Compose projects mount for three additional read-only tools.
+Use the existing Compose projects mount for four additional read-only tools.
 
 ~~~sh
 docker compose exec -T mcp mcp-lab server run --live-workspace-read-only
@@ -72,6 +72,7 @@ group and other writes. The operator selects this root at startup.
 - `workspace_metadata_status` checks Beads and OpenSpec access without provisioning either store.
 - `workspace_migration_status` reads the existing receipt or reports a missing migration.
 - `workspace_unregister_preview` counts project references and active workflows. It cannot remove a registration.
+- `openspec_read_artifact` reads a bounded allowlisted proposal, design, tasks or spec delta from the registered local or private OpenSpec store; it does not provision or write files.
 
 Both observer modes expose `dev_test_profiles`. It reads only the operator's
 approved profile policy from the environment, without opening the registry.

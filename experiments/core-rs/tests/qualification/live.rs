@@ -373,6 +373,7 @@ fn scoped_inventory_and_receipts() {
         [
             "dev_test_profiles",
             "lab_status",
+            "openspec_read_artifact",
             "project_list",
             "workspace_list",
             "workspace_metadata_status",
@@ -648,4 +649,99 @@ fn live_writable_enables_beads_and_write_operations() {
     );
     let after = fs::read(&beads).unwrap();
     assert_ne!(before, after, "live write did not mutate the Beads store");
+}
+
+#[test]
+fn scoped_openspec_artifact_reads_without_mutation() {
+    let lab = Lab::new();
+    let mut s = lab.scoped();
+    let change = lab
+        ._home
+        .path()
+        .join("sources/alpha/openspec/changes/seed-change");
+    let proposal = change.join("proposal.md");
+    file(&proposal, "# Proposal\n");
+    let before = fs::read(&lab.db).unwrap();
+    let args = json!({"workspace_id":ID,"change":"seed-change","artifact":"proposal"});
+    let reply = s.call("openspec_read_artifact", args.clone());
+    let result = &reply["result"]["structuredContent"];
+    assert_eq!(result["content"], "# Proposal\n", "{reply}");
+    assert_eq!(result["workspace_id"], ID);
+    assert_eq!(result["size_bytes"], 11);
+    assert_eq!(
+        result["sha256"],
+        "03862585012a9c8e770ee36871f6483b00d93503a33b6f66acfd564dc1a64910"
+    );
+    for (field, invalid) in [
+        ("change", json!("../seed-change")),
+        ("artifact", json!("../../README.md")),
+        (
+            "workspace_id",
+            json!("00000001-0000-4000-8000-000000000001"),
+        ),
+        ("path", json!("/tmp")),
+        ("capability", json!("seed-cap")),
+    ] {
+        let mut bad = args.clone();
+        bad[field] = invalid;
+        let reply = s.call("openspec_read_artifact", bad);
+        assert!(
+            reply.get("error").is_some() || reply["result"]["isError"] == true,
+            "{reply}"
+        );
+    }
+    fs::remove_file(&proposal).unwrap();
+    symlink(&lab.db, &proposal).unwrap();
+    assert_eq!(
+        s.call("openspec_read_artifact", args.clone())["result"]["isError"],
+        true
+    );
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+    // Private OpenSpec stores require the registered binding and no local copy.
+    fs::remove_file(&proposal).unwrap();
+    let local = lab._home.path().join("sources/alpha/openspec");
+    let store = lab.root.join("specs").join(ID);
+    private(&store);
+    private(&store.join(".git"));
+    fs::rename(&local, store.join("openspec")).unwrap();
+    let private_proposal = store.join("openspec/changes/seed-change/proposal.md");
+    file(&private_proposal, "# Proposal\n");
+    assert_eq!(
+        s.call("openspec_read_artifact", args.clone())["result"]["isError"],
+        true
+    );
+    Connection::open(&lab.db)
+        .unwrap()
+        .execute(
+            "INSERT INTO workspace_bindings(workspace_id, private_specs) VALUES (?1, 1)",
+            [ID],
+        )
+        .unwrap();
+    let bound = fs::read(&lab.db).unwrap();
+    let reply = s.call("openspec_read_artifact", args.clone());
+    assert_eq!(
+        reply["result"]["structuredContent"]["content"], "# Proposal\n",
+        "{reply}"
+    );
+    private(&local);
+    assert_eq!(
+        s.call("openspec_read_artifact", args.clone())["result"]["isError"],
+        true
+    );
+    fs::remove_dir(&local).unwrap();
+    let lock = fs::File::open(&lab.lock).unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(
+        s.call("openspec_read_artifact", args.clone())["result"]["isError"],
+        true
+    );
+    drop(lock);
+    assert_eq!(fs::read(&lab.db).unwrap(), bound);
+    assert_eq!(
+        fs::read_to_string(private_proposal).unwrap(),
+        "# Proposal\n"
+    );
+    let mut basic = lab.observe();
+    let reply = basic.call("openspec_read_artifact", args);
+    assert!(reply.get("error").is_some() || reply["result"]["isError"] == true);
 }

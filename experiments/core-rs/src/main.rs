@@ -1471,6 +1471,16 @@ impl ServerHandler for Spike {
         {
             let name = params.name;
             let mut args = params.arguments.unwrap_or_default();
+            if name == "openspec_read_artifact" {
+                reject_undeclared(&args, openspec::ARGUMENTS, "unexpected artifact arguments")?;
+                let request = serde_json::from_value(serde_json::Value::Object(args))
+                    .map_err(|_| ErrorData::invalid_params("invalid artifact arguments", None))?;
+                let result = match blocking!(move || obs.read_artifact(&request)) {
+                    Some(Ok(payload)) => payload.into_result(),
+                    _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
+                };
+                return Ok(result.into());
+            }
             let id = if observer::Observer::workspace_tool(&name) {
                 let Some(serde_json::Value::String(id)) = args.remove("workspace_id") else {
                     return Err(ErrorData::invalid_params("expected workspace_id", None));

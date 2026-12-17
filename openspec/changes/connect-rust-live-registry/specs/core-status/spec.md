@@ -62,12 +62,24 @@ or open a checkout. Ordinary fixtures SHALL remain confined under /tmp.
 - **THEN** reads fail without a partial result, provisioning, repair or fallback
 
 ### Requirement: Explicit workspace observer
-The operator MAY select a separate --live-workspace-read-only server. It SHALL retain the four base observation tools and additionally expose only workspace_metadata_status, workspace_migration_status and workspace_unregister_preview. The original observer SHALL retain its four-tool catalog.
+The operator MAY select a separate --live-workspace-read-only server. It SHALL retain the four base observation tools and additionally expose only workspace_metadata_status, workspace_migration_status, workspace_unregister_preview and openspec_read_artifact. The original observer SHALL retain its four-tool catalog.
 
 #### Scenario: Scoped reads
-- **WHEN** a caller supplies only a registered canonical workspace UUID
+- **WHEN** a caller supplies a registered canonical workspace UUID and only tool-specific declared arguments
 - **THEN** the observer reads its metadata, receipt or dependencies under the registry maintenance barrier without creating files or changing state
 
 #### Scenario: Refuse unsafe authority
 - **WHEN** the workspace is outside the operator-selected source root, missing, reached through links, unknown, or the request overrides a path or role
-- **THEN** the three added operations fail without reading arbitrary files or falling back to fixtures
+- **THEN** the four added operations fail without reading arbitrary files or falling back to fixtures
+
+### Requirement: Scoped OpenSpec artifact reads
+
+The workspace observer SHALL read only allowlisted OpenSpec artifacts from the registered local or bound private store under its maintenance barrier, with bounded descriptor-relative file access and no provisioning or mutation.
+
+#### Scenario: Bound artifact
+- **WHEN** a caller supplies a registered workspace UUID and a valid change, artifact and optional capability
+- **THEN** the observer returns the artifact content, size and SHA-256 without changing state
+
+#### Scenario: Unsafe or conflicting store
+- **WHEN** a request contains an undeclared argument, invalid name, symlink, conflicting store or active maintenance barrier
+- **THEN** the observer refuses the read without falling back to another store

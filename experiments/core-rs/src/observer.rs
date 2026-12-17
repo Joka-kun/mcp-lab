@@ -194,6 +194,7 @@ impl Observer {
             "workspace_metadata_status"
                 | "workspace_migration_status"
                 | "workspace_unregister_preview"
+                | "openspec_read_artifact"
         )
     }
 
@@ -217,7 +218,23 @@ impl Observer {
                 | "lab_backup"
         )
     }
-    fn workspace(&self, name: &str, id: &str) -> Result<Payload, Failure> {
+    pub(super) fn read_artifact(
+        &self,
+        request: &crate::openspec::ArtifactRequest,
+    ) -> Result<Payload, Failure> {
+        self.workspace(
+            "openspec_read_artifact",
+            &request.workspace_id,
+            Some(request),
+        )
+    }
+
+    fn workspace(
+        &self,
+        name: &str,
+        id: &str,
+        artifact: Option<&crate::openspec::ArtifactRequest>,
+    ) -> Result<Payload, Failure> {
         let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
         if !crate::fixture::is_lowercase_canonical_uuid(id) {
             return Err("invalid workspace".into());
@@ -250,6 +267,12 @@ impl Observer {
                 "workspace_unregister_preview" => {
                     inventory::unregister_preview_in(db, id, |p| Ok(p == known.workspace))
                 }
+                "openspec_read_artifact" => crate::openspec::read_artifact_in(
+                    root,
+                    &self.registry.path,
+                    &known,
+                    artifact.ok_or("missing artifact request")?,
+                ),
                 _ => Err("unsupported observation".into()),
             }?;
             let current = resolve(&known.workspace)?.ok_or("unavailable registered workspace")?;
@@ -265,7 +288,7 @@ impl Observer {
             return crate::test_profiles::discover_live(id);
         }
         if let Some(id) = id {
-            return self.workspace(name, id);
+            return self.workspace(name, id, None);
         }
         match name {
             "workspace_list" => {
