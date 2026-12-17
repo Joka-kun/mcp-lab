@@ -370,6 +370,52 @@ fn rejected_task_dependency_leaves_fixture_unchanged() {
 }
 
 #[test]
+fn fixture_directory_lock_is_scoped_across_mcp_processes() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    private(dir.path());
+    let root = dir.path().join("fixture");
+    seed(&root);
+    let alpha = "00000000-0000-4000-8000-000000000000";
+    let beta = "00000001-0000-4000-8000-000000000001";
+    for id in [alpha, beta] {
+        file(&root.join("beads").join(id).join("issues.json"), "[]");
+    }
+    let args = |id| {
+        json!({"workspace_id":id,"title":"task","description":"description",
+               "idempotency_key":"valid-lock-key"})
+    };
+    let store = root.join("beads").join(alpha);
+    let guard = fs::File::open(&store).unwrap();
+    guard.try_lock().unwrap();
+    let before = snapshot(&root);
+    // Two independent MCP processes must respect the same directory inode.
+    for _ in 0..2 {
+        let reply = Session::start(&root, &[], false).call("dev_task_create", args(alpha));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(before == snapshot(&root), "busy store changed");
+    }
+    // Contention in alpha must not prevent a write in beta.
+    let reply = Session::start(&root, &[], false).call("dev_task_create", args(beta));
+    assert_eq!(
+        reply["result"]["structuredContent"]["created"], true,
+        "{reply}"
+    );
+    assert_eq!(fs::read(store.join("issues.json")).unwrap(), b"[]");
+    drop(guard);
+    let reply = Session::start(&root, &[], false).call("dev_task_create", args(alpha));
+    assert_eq!(
+        reply["result"]["structuredContent"]["created"], true,
+        "{reply}"
+    );
+    let tasks: Value =
+        serde_json::from_slice(&fs::read(store.join("issues.json")).unwrap()).unwrap();
+    assert_eq!(tasks.as_array().unwrap().len(), 1);
+    assert_eq!(tasks[0]["title"], "task");
+    assert!(!store.join(".issues.lock").exists());
+    assert!(!root.join("beads").join(beta).join(".issues.lock").exists());
+}
+
+#[test]
 #[ignore = "run explicitly against the CI-selected binary"]
 fn parity_matrix() {
     let dir = tempfile::Builder::new()
