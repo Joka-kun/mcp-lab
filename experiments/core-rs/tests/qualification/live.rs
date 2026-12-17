@@ -473,6 +473,7 @@ fn scoped_reads_refuse_replaced_source_root() {
     let lab = Lab::new();
     let mut s = lab.scoped();
     let args = json!({"workspace_id":ID});
+    let before = fs::read(&lab.db).unwrap();
     assert_eq!(
         s.call(EXTRA[2], args.clone())["result"]["structuredContent"]["path_available"],
         true
@@ -480,14 +481,22 @@ fn scoped_reads_refuse_replaced_source_root() {
     let sources = lab._home.path().join("sources");
     let saved = lab._home.path().join("saved-sources");
     fs::rename(&sources, &saved).unwrap();
+    rejected(&mut s, args.clone());
     private(&sources);
     private(&sources.join("alpha"));
     rejected(&mut s, args.clone());
     fs::remove_dir(sources.join("alpha")).unwrap();
     fs::remove_dir(&sources).unwrap();
-    fs::rename(saved, sources).unwrap();
+    symlink(&saved, &sources).unwrap();
+    rejected(&mut s, args.clone());
+    fs::remove_file(&sources).unwrap();
+    fs::rename(&saved, &sources).unwrap();
+    fs::set_permissions(&sources, fs::Permissions::from_mode(0o777)).unwrap();
+    rejected(&mut s, args.clone());
+    fs::set_permissions(&sources, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(
         s.call(EXTRA[2], args)["result"]["structuredContent"]["path_available"],
         true
     );
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
 }
