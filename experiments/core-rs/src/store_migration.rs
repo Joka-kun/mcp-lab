@@ -545,28 +545,11 @@ fn remove_tree_contents(directory: &Directory, depth: usize) -> Result<(), Failu
         if name == "." || name == ".." {
             continue;
         }
-        let child = openat(
-            directory.fd(),
-            name,
-            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
+        let child = pin(directory.fd(), Path::new(name))?;
         let info = fstat(&child)?;
         match FileType::from_raw_mode(info.st_mode) {
             FileType::Directory => {
-                if !owned_directory(&info) {
-                    return Err("refusing to clean an unowned migration directory".into());
-                }
-                let child_fd = openat2(
-                    directory.fd(),
-                    Path::new(name),
-                    READ_DIRECTORY,
-                    Mode::empty(),
-                    CLOSED_TREE,
-                )?;
-                let nested = Directory::from_fd(child_fd);
-                remove_tree_contents(&nested, depth + 1)?;
-                unlinkat(directory.fd(), name, AtFlags::REMOVEDIR)?;
+                remove_pinned_directory(directory, name, &child, depth + 1)?;
             }
             FileType::RegularFile => {
                 if info.st_uid != getuid().as_raw()
@@ -603,26 +586,38 @@ pub(super) fn remove_tree_path(fixture: &Fixture<'_>, path: &Path) -> Result<(),
     }
     let parent = open_relative_directory(fixture, parent_relative)?;
     let pinned = pin(parent.fd(), Path::new(name))?;
-    let before = fstat(&pinned)?;
+    remove_pinned_directory(&parent, name, &pinned, 0)
+}
+
+fn remove_pinned_directory(
+    parent: &Directory,
+    name: &str,
+    pinned: &OwnedFd,
+    depth: usize,
+) -> Result<(), Failure> {
+    let before = fstat(pinned)?;
     if FileType::from_raw_mode(before.st_mode) != FileType::Directory || !owned_directory(&before) {
         return Err("refusing to clean an unowned migration tree".into());
     }
-    let directory_fd = openat2(
-        parent.fd(),
-        Path::new(name),
-        READ_DIRECTORY,
-        Mode::empty(),
-        CLOSED_TREE,
-    )?;
+    let check_entry = || -> Result<(), Failure> {
+        let current = pin(parent.fd(), Path::new(name))?;
+        let after = fstat(&current)?;
+        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) {
+            return Err("migration cleanup target changed during removal".into());
+        }
+        Ok(())
+    };
+    check_entry()?;
+    // Reopen the checked inode itself, never a replaceable directory name.
+    let directory_fd = openat(pinned, ".", READ_DIRECTORY, Mode::empty())?;
     let directory = Directory::from_fd(directory_fd);
-    remove_tree_contents(&directory, 0)?;
-    let current = pin(parent.fd(), Path::new(name))?;
-    let after = fstat(&current)?;
-    if before.st_dev != after.st_dev || before.st_ino != after.st_ino {
-        return Err("migration cleanup target changed during removal".into());
-    }
+    remove_tree_contents(&directory, depth)?;
+    check_entry()?;
     unlinkat(parent.fd(), name, AtFlags::REMOVEDIR)?;
-    fsync(parent.fd())?;
+    // Nested parents are already synced at the end of their traversal.
+    if depth == 0 {
+        fsync(parent.fd())?;
+    }
     Ok(())
 }
 
@@ -1079,6 +1074,39 @@ mod tests {
         })();
         let _ = std::fs::remove_dir_all(&root);
         result
+    }
+
+    #[test]
+    fn rooted_remove_refuses_replaced_directory_before_touching_contents() -> Result<(), Failure> {
+        use std::os::unix::fs::DirBuilderExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "mcp-lab-migration-remove-race-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&root);
+        let stage = root.join("stage");
+        let retired = root.join("retired");
+        std::fs::create_dir(&stage)?;
+        std::fs::write(stage.join("original"), b"owned")?;
+        let fixture = Fixture::open(&root, true)?;
+        let parent = fixture.root();
+        let pinned = pin(parent.fd(), Path::new("stage"))?;
+        std::fs::rename(&stage, &retired)?;
+        std::fs::create_dir(&stage)?;
+        std::fs::write(stage.join("sentinel"), b"unrelated")?;
+
+        assert!(remove_pinned_directory(parent, "stage", &pinned, 0).is_err());
+        assert_eq!(std::fs::read(stage.join("sentinel"))?, b"unrelated");
+        assert_eq!(std::fs::read(retired.join("original"))?, b"owned");
+        Ok(())
     }
 
     #[test]
