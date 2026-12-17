@@ -9,7 +9,10 @@ use crate::{
 };
 use rusqlite::OptionalExtension;
 use rustix::{
-    fs::{AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, Stat, fchmod, fstat, fsync, mkdirat, openat, openat2, renameat_with, unlinkat},
+    fs::{
+        AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, Stat, fchmod, fstat, fsync, mkdirat,
+        openat, openat2, renameat_with, unlinkat,
+    },
     io::Errno,
     process::getuid,
 };
@@ -381,7 +384,6 @@ fn copy_regular(
     Ok(())
 }
 
-
 fn safe_component(name: &str) -> bool {
     let mut components = Path::new(name).components();
     matches!(
@@ -390,10 +392,7 @@ fn safe_component(name: &str) -> bool {
     ) && components.next().is_none()
 }
 
-fn open_relative_directory(
-    fixture: &Fixture<'_>,
-    relative: &Path,
-) -> Result<Directory, Failure> {
+fn open_relative_directory(fixture: &Fixture<'_>, relative: &Path) -> Result<Directory, Failure> {
     let relative = if relative.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -587,14 +586,13 @@ fn remove_tree_contents(directory: &Directory, depth: usize) -> Result<(), Failu
     Ok(())
 }
 
-pub(super) fn remove_tree_path(
-    fixture: &Fixture<'_>,
-    path: &Path,
-) -> Result<(), Failure> {
+pub(super) fn remove_tree_path(fixture: &Fixture<'_>, path: &Path) -> Result<(), Failure> {
     let relative = path
         .strip_prefix(fixture.path())
         .map_err(|_| "migration cleanup path is outside the private fixture")?;
-    let parent_relative = relative.parent().ok_or("migration cleanup path has no parent")?;
+    let parent_relative = relative
+        .parent()
+        .ok_or("migration cleanup path has no parent")?;
     let name = relative
         .file_name()
         .and_then(|name| name.to_str())
@@ -1065,7 +1063,10 @@ mod tests {
             let pinned = pin(source_parent.fd(), Path::new("source"))?;
             std::fs::rename(&source_path, &original_path)?;
             symlink(&outside, &source_path)?;
-            assert!(rename_pinned_child(&source_parent, "source", &pinned, &target_parent, "moved").is_err());
+            assert!(
+                rename_pinned_child(&source_parent, "source", &pinned, &target_parent, "moved")
+                    .is_err()
+            );
             assert!(
                 std::fs::symlink_metadata(&source_path)?
                     .file_type()
