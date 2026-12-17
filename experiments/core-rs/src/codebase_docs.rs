@@ -1252,13 +1252,9 @@ fn index_status_resolved(
     };
     let mut reasons: Vec<String> = Vec::new();
     let installed = installed_binary(product).ok();
-    let (binary, version, artifact_sha, binary_sha) = match installed {
-        Some(t) => t,
-        None => {
-            reasons.push("component_unavailable".to_owned());
-            (PathBuf::new(), String::new(), String::new(), String::new())
-        }
-    };
+    if installed.is_none() {
+        reasons.push("component_unavailable".to_owned());
+    }
     let project_id = project_id_for(workspace);
     if receipt["canonical_root"].as_str() != Some(workspace.to_string_lossy().as_ref()) {
         reasons.push("workspace_root_mismatch".to_owned());
@@ -1269,7 +1265,7 @@ fn index_status_resolved(
     if receipt["working_tree_clean"].as_bool() != Some(true) {
         reasons.push("receipt_not_clean".to_owned());
     }
-    if !binary.as_os_str().is_empty() {
+    if let Some((_, version, artifact_sha, binary_sha)) = installed.as_ref() {
         if receipt["codebase_memory_version"].as_str() != Some(version.as_str()) {
             reasons.push("component_version_mismatch".to_owned());
         }
@@ -1303,10 +1299,12 @@ fn index_status_resolved(
             }
         }
         if reasons.is_empty() {
-            let _ =
-                coverage_status_map(&binary, workspace, &project_id, &requested).map_err(|_| {
-                    reasons.extend(requested.iter().map(|p| format!("coverage_stale:{p}")))
-                });
+            let (binary, ..) = installed
+                .as_ref()
+                .ok_or_else(|| fail("verified Codebase Memory binary is unavailable"))?;
+            let _ = coverage_status_map(binary, workspace, &project_id, &requested).map_err(|_| {
+                reasons.extend(requested.iter().map(|p| format!("coverage_stale:{p}")))
+            });
         }
     }
     let fresh = reasons.is_empty();
@@ -1317,7 +1315,11 @@ fn index_status_resolved(
             "reasons": reasons,
             "receipt": receipt,
         }),
-        binary.as_os_str().is_empty().then_some(binary),
+        if fresh {
+            installed.map(|(binary, ..)| binary)
+        } else {
+            None
+        },
     ))
 }
 
@@ -2316,6 +2318,100 @@ mod tests {
             "indexed_at": "2026-12-17T00:00:00Z",
             "coverage": {"src": "metadata_match"}
         })
+    }
+
+    #[test]
+    fn fresh_index_returns_verified_binary_only() -> Result<(), Failure> {
+        let fixture = TestDirectory::new("mcp-lab-cbm-fresh")?;
+        let product = fixture.0.join("product");
+        let workspace = fixture.0.join("workspace");
+        std::fs::create_dir_all(&workspace)?;
+        for args in [
+            vec!["init", "--quiet"],
+            vec![
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "--quiet",
+                "-m",
+                "fixture",
+            ],
+        ] {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(&workspace)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", &fixture.0)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .status()?;
+            assert!(status.success());
+        }
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "linux/amd64",
+            "aarch64" => "linux/arm64",
+            _ => return Ok(()),
+        };
+        let version = "0.12.1";
+        let artifact_sha = "a".repeat(64);
+        let binary_data = b"fixture binary (never executed)";
+        let binary_sha = crate::lower_hex(&Sha256::digest(binary_data));
+        let target = product
+            .join(".state/components/codebase-memory")
+            .join(version)
+            .join(arch.replace('/', "_"));
+        let binary = target.join("bin/codebase-memory-mcp");
+        std::fs::create_dir_all(binary.parent().unwrap())?;
+        std::fs::write(&binary, binary_data)?;
+        std::fs::create_dir_all(product.join("versions"))?;
+        let mut artifacts = Map::new();
+        artifacts.insert(arch.into(), json!({"sha256": artifact_sha}));
+        std::fs::write(
+            product.join("versions/components.lock.json"),
+            serde_json::to_vec(&json!({
+                "components": [{"id": "codebase-memory", "version": version, "artifacts": artifacts}]
+            }))?,
+        )?;
+        std::fs::write(
+            target.join("install.json"),
+            serde_json::to_vec(&json!({
+                "schema_version": 2, "component_id": "codebase-memory", "version": version,
+                "platform": arch, "artifact_sha256": artifact_sha,
+                "binary_path": "bin/codebase-memory-mcp", "binary_sha256": binary_sha
+            }))?,
+        )?;
+        let snapshot = git_snapshot(&workspace)?;
+        let mut receipt = sample_receipt();
+        receipt["project_id"] = json!(project_id_for(&workspace));
+        receipt["canonical_root"] = json!(workspace);
+        receipt["git_head_sha"] = snapshot["head_sha"].clone();
+        receipt["working_tree_status_sha256"] = snapshot["status_sha256"].clone();
+        receipt["codebase_memory_artifact_sha256"] = json!(artifact_sha);
+        receipt["codebase_memory_binary_sha256"] = json!(binary_sha);
+        let path = cbm_state(&product, &workspace).1;
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        write_receipt(&path, &receipt)?;
+
+        let (status, verified) = index_status_resolved(&product, &workspace, &[])?;
+        assert_eq!(status["fresh"], true);
+        assert_eq!(verified.as_deref(), Some(binary.as_path()));
+
+        std::fs::write(workspace.join("dirty"), b"untracked")?;
+        let (status, verified) = index_status_resolved(&product, &workspace, &[])?;
+        assert_eq!(status["fresh"], false);
+        assert!(verified.is_none());
+        std::fs::remove_file(workspace.join("dirty"))?;
+
+        std::fs::remove_file(&binary)?;
+        let (status, verified) = index_status_resolved(&product, &workspace, &[])?;
+        assert_eq!(status["fresh"], false);
+        assert!(verified.is_none());
+        assert_eq!(status["reasons"], json!(["component_unavailable"]));
+        Ok(())
     }
 
     #[test]
