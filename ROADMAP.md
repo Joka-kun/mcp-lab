@@ -2,6 +2,8 @@
 
 ## Стратегическая цель · Rust-only runtime
 
+**Rust Core · общие правила Git/Unicode text:** project_name и project_catalog переиспользуют `python_text::{is_whitespace,is_line_break,is_blank}`; удалён локальный предикат, Git line filtering без trim только для проверки пустоты. На `a03e9964` isolated release crate: 11/11 PASS, включая exhaustive Unicode scalar predicates и CRLF/control-boundary equivalence; rustfmt PASS. codebase_docs исключён из публикации из-за параллельного изменения receipt. Полный Core CI и производительность не измерены; production не изменён.
+
 **Rust CLI и независимая проверка stdio:** `./mcp-lab --experimental-rust` поддерживает help/version и чтение `workspace list` через Rust 1.99.1 и offline locked cache; работает без Python и не меняет режим по умолчанию. Отдельная CI-проверка запускает release Core с синтетическим SQLite v12 и сравнивает точные результаты `workspace_list` и `project_list` во всех трёх профилях, снимок остаётся неизменным. Existing release/parity gates сохранены. Rust-only Broker/Compose и production cutover не подтверждены.
 
 **Rust Worker · короткие запросы:** запроса без дополнительных полей резервируют 128 вместо 256 байт. Три прогона по 10 000 сериализаций для каждой формы идентификатора на `bf1a5d3`: суммарная ёмкость 2 560 000 → 1 280 000 байт, wire побайтно совпадает. 23 целевых Rust-теста, форматирование и Clippy прошли. Start и общий лимит кадров не изменены; production Broker и задержка не проверялись.

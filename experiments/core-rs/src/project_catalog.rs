@@ -310,12 +310,12 @@ pub(super) fn git_oid(oid: &str) -> bool {
 
 // Git's legacy line projections are split using Python str.splitlines().
 pub(super) fn python_git_lines(raw: &str) -> impl Iterator<Item = &str> {
-    raw.split(|c| matches!(c, '\n'..='\r' | '\x1c'..='\x1e' | '\u{0085}' | '\u{2028}' | '\u{2029}'))
-        .filter(|line| !python_git_strip(line).is_empty())
+    raw.split(crate::python_text::is_line_break)
+        .filter(|line| !crate::python_text::is_blank(line))
 }
 
 fn python_git_strip(raw: &str) -> &str {
-    raw.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
+    raw.trim_matches(crate::python_text::is_whitespace)
 }
 
 fn exact_git_fields<const N: usize>(line: &str, separator: char) -> Option<[&str; N]> {

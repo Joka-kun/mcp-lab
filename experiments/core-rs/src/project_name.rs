@@ -40,10 +40,6 @@ static DATA: LazyLock<UnicodeData> = LazyLock::new(|| {
     data
 });
 
-fn python_whitespace(c: char) -> bool {
-    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
-}
-
 fn contains_range(ranges: &[(u32, u32)], c: char) -> bool {
     let cp = u32::from(c);
     let range = ranges.partition_point(|entry| entry.1 < cp);
@@ -139,7 +135,7 @@ pub(super) fn query(value: &str) -> Result<String, Failure> {
     {
         return Err("project query exceeds the fixture contract".into());
     }
-    Ok(fold(value.trim_matches(python_whitespace)))
+    Ok(fold(value.trim_matches(crate::python_text::is_whitespace)))
 }
 
 #[derive(Debug)]
@@ -154,7 +150,7 @@ impl std::fmt::Display for NameError {
 impl std::error::Error for NameError {}
 
 pub(super) fn name(value: &str) -> Result<(String, String), NameError> {
-    let normalized = bounded_nfc(value.trim_matches(python_whitespace))
+    let normalized = bounded_nfc(value.trim_matches(crate::python_text::is_whitespace))
         .ok_or(NameError("workspace name must contain 1-80 characters"))?;
     if normalized.is_empty() {
         return Err(NameError("workspace name must contain 1-80 characters"));
