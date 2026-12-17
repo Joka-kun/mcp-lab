@@ -27,9 +27,10 @@ echo "Preparing $project in $state"
 docker build --build-arg "MCP_LAB_GIT_SHA=$sha" -t "$image" .
 docker run --rm --pull=never --network none --read-only --user 0:0 \
     --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges \
-    --mount "type=bind,src=$state,dst=/state" --entrypoint sh "$image" -ec '
-    mkdir -m 700 /state/run /state/broker /state/projects
-    chown 65532:65532 /state/run /state/broker /state/projects /state'
+    --mount "type=bind,src=$state,dst=/state" --entrypoint chown "$image" 65532:65532 /state
+docker run --rm --pull=never --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --mount "type=bind,src=$state,dst=/state" \
+    --entrypoint mkdir "$image" -m 700 /state/run /state/broker /state/projects
 # Noclobber protects a competing installer. Compose reads these settings on later calls.
 set -C
 printf '%s\n' "COMPOSE_PROJECT_NAME=$project" "MCP_LAB_IMAGE=$image" \
