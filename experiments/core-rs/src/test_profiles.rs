@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, fmt, path::Path};
 
 use serde::{
     Deserialize, Deserializer, Serialize,
-    de::{MapAccess, Visitor},
+    de::{self, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::value::RawValue;
 
@@ -172,6 +172,49 @@ fn bounded_profile_text(value: &str, limit: usize) -> bool {
             .all(|(index, ch)| index < limit && ch >= ' ')
 }
 
+// Profile discovery does not execute or retain argv. Validate a decoded
+// argument at a time, retaining only the first argument's trust decision.
+struct CheckArgv {
+    trusted: bool,
+}
+
+impl<'de> Deserialize<'de> for CheckArgv {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Args;
+        impl<'de> Visitor<'de> for Args {
+            type Value = CheckArgv;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("one to 32 bounded command arguments")
+            }
+
+            fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<CheckArgv, S::Error> {
+                let first = seq
+                    .next_element::<String>()?
+                    .filter(|value| bounded_profile_text(value, 4096))
+                    .ok_or_else(|| de::Error::custom("invalid argv"))?;
+                let executable = Path::new(&first);
+                let shell = ["ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"];
+                let trusted = executable.is_absolute()
+                    && !executable
+                        .file_name()
+                        .and_then(|v| v.to_str())
+                        .is_some_and(|v| shell.contains(&v));
+                drop(first);
+                let mut count = 1;
+                while let Some(value) = seq.next_element::<String>()? {
+                    count += 1;
+                    if count > 32 || !bounded_profile_text(&value, 4096) {
+                        return Err(de::Error::custom("invalid argv"));
+                    }
+                }
+                Ok(CheckArgv { trusted })
+            }
+        }
+        deserializer.deserialize_seq(Args)
+    }
+}
+
 fn approved(item: &RawValue) -> Result<Budget, &'static str> {
     const FIELDS: &str = "must contain only worker_image and check plus optional memory_bytes, cpus and timeout_seconds";
     let item: BTreeMap<String, &RawValue> = serde_json::from_str(item.get()).map_err(|_| FIELDS)?;
@@ -231,21 +274,9 @@ fn approved(item: &RawValue) -> Result<Budget, &'static str> {
     {
         return Err("has an invalid worker image");
     }
-    let check: Vec<String> =
+    let check: CheckArgv =
         serde_json::from_str(item["check"].get()).map_err(|_| "has an invalid check argv")?;
-    if !(1..=32).contains(&check.len())
-        || check.iter().any(|value| !bounded_profile_text(value, 4096))
-    {
-        return Err("has an invalid check argv");
-    }
-    let executable = Path::new(&check[0]);
-    let shell = ["ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"];
-    if !executable.is_absolute()
-        || executable
-            .file_name()
-            .and_then(|v| v.to_str())
-            .is_some_and(|v| shell.contains(&v))
-    {
+    if !check.trusted {
         return Err("choose a trusted absolute executable in the worker image");
     }
     // Never retain an executable, argv or image after checking operator policy.
@@ -501,6 +532,58 @@ mod helper_tests {
         }
         assert!(bounded_profile_text(&"🙂".repeat(4096), 4096));
         assert!(!bounded_profile_text(&"🙂".repeat(4097), 4096));
+    }
+
+    #[test]
+    fn streaming_argv_matches_previous_validation_and_error_order() {
+        fn oracle(raw: &str) -> Result<bool, ()> {
+            let check: Vec<String> = serde_json::from_str(raw).map_err(|_| ())?;
+            if !(1..=32).contains(&check.len())
+                || check.iter().any(|value| !bounded_profile_text(value, 4096))
+            {
+                return Err(());
+            }
+            let executable = Path::new(&check[0]);
+            let shell = ["ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"];
+            Ok(executable.is_absolute()
+                && !executable
+                    .file_name()
+                    .and_then(|v| v.to_str())
+                    .is_some_and(|v| shell.contains(&v)))
+        }
+        let mut cases = vec![
+            "null".to_owned(),
+            "[]".into(),
+            "{}".into(),
+            r#"["/bin/bash",42]"#.into(),
+            r#"["/bin/bash",""]"#.into(),
+            r#"["/bin/bash","ok"]"#.into(),
+            r#"["relative"]"#.into(),
+            r#"["/usr/bin/test","\u0061","🙂"]"#.into(),
+            r#"["/usr/bin/test","\t"]"#.into(),
+            r#"["/usr/bin/test"] trailing"#.into(),
+        ];
+        for count in [1, 32, 33] {
+            let mut args = vec!["/usr/bin/test"; count];
+            if count > 1 {
+                args[1] = "arg";
+            }
+            cases.push(serde_json::to_string(&args).unwrap());
+        }
+        for count in [4096, 4097] {
+            cases.push(
+                serde_json::to_string(&vec!["/usr/bin/test".to_owned(), "🙂".repeat(count)])
+                    .unwrap(),
+            );
+        }
+        for raw in cases {
+            assert_eq!(
+                serde_json::from_str::<CheckArgv>(&raw)
+                    .map(|v| v.trusted)
+                    .map_err(|_| ()),
+                oracle(&raw)
+            );
+        }
     }
 
     #[test]
