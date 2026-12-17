@@ -2304,35 +2304,55 @@ pub(super) fn workspace_store_migrate(
         } else {
             state.join("specs").join("staged").join("openspec")
         };
-        if let Err(error) =
-            crate::store_migration::copy_tree_path(fixture, &source, &staged, beads, snapshot)
-        {
-            let _ = fs::remove_dir_all(&staged);
-            return Err(error);
-        }
-        if crate::store_migration::tree_digest_path(fixture, &staged, beads)? != snapshot {
-            let _ = fs::remove_dir_all(&staged);
-            return Err(format!("{kind_name} changed while staging").into());
-        }
         let quarantine = if kind_name == "beads" {
             root.join(".migrated")
         } else {
             root.join(format!("openspec.migrated-{stamp}"))
         };
-        if quarantine.symlink_metadata().is_ok() {
+        if crate::store_migration::path_exists(fixture, &quarantine)? {
             return Err("a quarantined directory with this name already exists".into());
         }
-        fs::rename(&source, &quarantine)?;
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
+        crate::store_migration::copy_tree_path(fixture, &source, &staged, beads, snapshot)?;
+        let staged_digest = match crate::store_migration::tree_digest_path(fixture, &staged, beads) {
+            Ok(digest) => digest,
+            Err(error) => {
+                let _ = crate::store_migration::remove_tree_path(fixture, &staged);
+                return Err(error);
+            }
+        };
+        if staged_digest != snapshot {
+            let _ = crate::store_migration::remove_tree_path(fixture, &staged);
+            return Err(format!("{kind_name} changed while staging").into());
         }
-        fs::rename(&staged, &target)?;
+        if let Err(error) = crate::store_migration::rename_path(fixture, &source, &quarantine) {
+            let _ = crate::store_migration::remove_tree_path(fixture, &staged);
+            return Err(error);
+        }
+        if let Err(error) = crate::store_migration::rename_path(fixture, &staged, &target) {
+            let _ = crate::store_migration::rename_path(fixture, &quarantine, &source);
+            let _ = crate::store_migration::remove_tree_path(fixture, &staged);
+            let _ = crate::store_migration::remove_tree_path(fixture, &target);
+            return Err(error);
+        }
+        let target_digest = match crate::store_migration::tree_digest_path(fixture, &target, beads) {
+            Ok(digest) => digest,
+            Err(error) => {
+                let _ = crate::store_migration::remove_tree_path(fixture, &target);
+                let _ = crate::store_migration::rename_path(fixture, &quarantine, &source);
+                return Err(error);
+            }
+        };
+        if target_digest != snapshot {
+            let _ = crate::store_migration::remove_tree_path(fixture, &target);
+            let _ = crate::store_migration::rename_path(fixture, &quarantine, &source);
+            return Err(format!("{kind_name} changed after publication").into());
+        }
         receipt_kinds.insert(
             kind_name.to_owned(),
             serde_json::json!({
                 "target": target.display().to_string(),
                 "quarantine": quarantine.display().to_string(),
-                "digest": crate::store_migration::tree_digest_path(fixture, &target, beads)?,
+                "digest": target_digest,
                 "snapshot": snapshot,
             }),
         );
@@ -2419,10 +2439,7 @@ pub(super) fn workspace_migration_rollback(
         return Err("the migration receipt lists an unknown tree".into());
     }
     let state = fixture.path().join("state");
-    let retired = fixture
-        .path()
-        .join(format!("rollback-{}", Uuid::new_v4().simple()));
-    fs::create_dir(&retired)?;
+    let retired = state.join(format!("rollback-{}", Uuid::new_v4().simple()));
     let mut restored = serde_json::Map::new();
     for (kind, entry) in &kinds {
         let target = PathBuf::from(
@@ -2448,7 +2465,7 @@ pub(super) fn workspace_migration_rollback(
         if !quarantine.starts_with(&root) {
             return Err("quarantine is outside the workspace".into());
         }
-        if source.symlink_metadata().is_ok() {
+        if crate::store_migration::path_exists(fixture, &source)? {
             return Err("the original directory already exists; inspect both paths".into());
         }
         if crate::store_migration::tree_digest_path(fixture, &target, kind == "beads")?
@@ -2466,8 +2483,12 @@ pub(super) fn workspace_migration_rollback(
                 format!("{kind} quarantine changed after migration; inspect both paths").into(),
             );
         }
-        fs::rename(&quarantine, &source)?;
-        fs::rename(&target, retired.join(kind))?;
+        let retired_target = retired.join(kind);
+        crate::store_migration::rename_path(fixture, &target, &retired_target)?;
+        if let Err(error) = crate::store_migration::rename_path(fixture, &quarantine, &source) {
+            let _ = crate::store_migration::rename_path(fixture, &retired_target, &target);
+            return Err(error);
+        }
         restored.insert(
             kind.clone(),
             serde_json::json!(source.display().to_string()),
@@ -2475,7 +2496,7 @@ pub(super) fn workspace_migration_rollback(
     }
     fs::remove_file(&receipt_path)?;
     let _ = fs::remove_dir(receipt_path.parent().unwrap());
-    let _ = fs::remove_dir_all(&retired);
+    let _ = crate::store_migration::remove_tree_path(fixture, &retired);
     Payload::object(serde_json::json!({
         "status": "rolled back",
         "workspace_id": workspace_id,
