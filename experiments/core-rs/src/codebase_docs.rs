@@ -1579,6 +1579,85 @@ fn write_receipt(path: &Path, receipt: &Value) -> Result<(), Failure> {
     Ok(())
 }
 
+fn filter_graph_page(
+    result: &mut Value,
+    workspace: &Path,
+    paths: &[String],
+    offset: i64,
+) -> Result<(), Failure> {
+    let columns = result["cols"]
+        .as_array()
+        .ok_or_else(|| fail("Codebase Memory search returned an unsupported row schema"))?;
+    let file_index = ["file", "file_path", "path"]
+        .iter()
+        .find_map(|name| columns.iter().position(|c| c.as_str() == Some(name)))
+        .ok_or_else(|| fail("Codebase Memory search result has no file-path column"))?;
+    let upstream_has_more = result["has_more"]
+        .as_bool()
+        .ok_or_else(|| fail("Codebase Memory search returned invalid pagination metadata"))?;
+    let rows = result["rows"]
+        .as_array_mut()
+        .ok_or_else(|| fail("Codebase Memory search returned an unsupported row schema"))?;
+    if upstream_has_more && rows.is_empty() {
+        return Err(fail("Codebase Memory returned a non-advancing page"));
+    }
+    let next_offset = if upstream_has_more {
+        Some(
+            offset
+                .checked_add(i64::try_from(rows.len())?)
+                .ok_or_else(|| fail("invalid Scout page offset"))?,
+        )
+    } else {
+        None
+    };
+    let allowed: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+    // Keep the original JSON row buffers. Malformed rows are skipped, as in
+    // the Python oracle; pagination counts all upstream rows, not survivors.
+    rows.retain(|row| {
+        let Some(value) = row
+            .as_array()
+            .and_then(|row| row.get(file_index))
+            .and_then(Value::as_str)
+        else {
+            return false;
+        };
+        let candidate = Path::new(value);
+        let relative = if candidate.is_absolute() {
+            candidate
+                .strip_prefix(workspace)
+                .ok()
+                .and_then(Path::to_str)
+        } else {
+            Some(value.trim_start_matches("./"))
+        };
+        relative.is_some_and(|path| allowed.contains(path))
+    });
+    let count = rows.len();
+    let result = result.as_object_mut().expect("checked search object");
+    let total = result
+        .get_mut("total")
+        .map(std::mem::take)
+        .unwrap_or(Value::Null);
+    result.insert("next_offset".into(), next_offset.into());
+    result.insert("unfiltered_total".into(), total);
+    result.insert("unfiltered_has_more".into(), json!(upstream_has_more));
+    result.insert("total".into(), json!(count));
+    result.insert("returned".into(), json!(count));
+    result.insert("count".into(), json!(count));
+    result.insert(
+        "total_relation".into(),
+        json!(if upstream_has_more { "gte" } else { "eq" }),
+    );
+    result.insert("has_more".into(), json!(upstream_has_more));
+    result.insert("truncated".into(), json!(upstream_has_more));
+    result.insert("verified_only".into(), json!(true));
+    result.insert(
+        "verified_results_complete".into(),
+        json!(offset == 0 && !upstream_has_more),
+    );
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn graph_read(
     fixture: &Fixture<'_>,
@@ -1692,104 +1771,7 @@ pub(super) fn graph_read(
     let result = cbm_run(&binary, &workspace, operation, arguments, CBM_TIMEOUT)?;
     let mut result = result;
     if operation == "search_graph" {
-        let columns = result["cols"]
-            .as_array()
-            .ok_or_else(|| fail("Codebase Memory search returned an unsupported row schema"))?;
-        let rows = result["rows"]
-            .as_array()
-            .ok_or_else(|| fail("Codebase Memory search returned an unsupported row schema"))?;
-        let file_column = ["file", "file_path", "path"]
-            .iter()
-            .find(|name| columns.iter().any(|c| c.as_str() == Some(name)))
-            .ok_or_else(|| fail("Codebase Memory search result has no file-path column"))?;
-        let upstream_has_more = result["has_more"]
-            .as_bool()
-            .ok_or_else(|| fail("Codebase Memory search returned invalid pagination metadata"))?;
-        let file_index = columns
-            .iter()
-            .position(|c| c.as_str() == Some(*file_column))
-            .unwrap();
-        let allowed: BTreeSet<&String> = paths.iter().collect();
-        let mut verified = Vec::new();
-        for row in rows {
-            let row = row.as_array().ok_or_else(|| fail("malformed row"))?;
-            let value = row
-                .get(file_index)
-                .and_then(Value::as_str)
-                .ok_or_else(|| fail("malformed row"))?;
-            let candidate = Path::new(value);
-            let relative = if candidate.is_absolute() {
-                candidate
-                    .strip_prefix(&workspace)
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            } else {
-                candidate
-                    .to_string_lossy()
-                    .trim_start_matches("./")
-                    .to_owned()
-            };
-            if allowed.contains(&relative) {
-                verified.push(row.clone());
-            }
-        }
-        if upstream_has_more && rows.is_empty() {
-            return Err(fail("Codebase Memory returned a non-advancing page"));
-        }
-        let next_offset = if upstream_has_more {
-            Some(offset + rows.len() as i64)
-        } else {
-            None
-        };
-        let total = result.get("total").cloned();
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("next_offset".into(), next_offset.into());
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("unfiltered_total".into(), total.unwrap_or(Value::Null));
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("unfiltered_has_more".into(), json!(upstream_has_more));
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("rows".into(), json!(verified));
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("total".into(), json!(verified.len()));
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("returned".into(), json!(verified.len()));
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("count".into(), json!(verified.len()));
-        result.as_object_mut().unwrap().insert(
-            "total_relation".into(),
-            json!(if upstream_has_more { "gte" } else { "eq" }),
-        );
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("has_more".into(), json!(upstream_has_more));
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("truncated".into(), json!(upstream_has_more));
-        result
-            .as_object_mut()
-            .unwrap()
-            .insert("verified_only".into(), json!(true));
-        result.as_object_mut().unwrap().insert(
-            "verified_results_complete".into(),
-            json!(offset == 0 && !upstream_has_more),
-        );
+        filter_graph_page(&mut result, &workspace, &paths, offset)?;
     }
     Payload::object(json!({
         "workspace_id": registered.workspace_id,
@@ -1850,6 +1832,46 @@ pub(super) fn codebase_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_page_filters_in_place_and_checks_pagination() -> Result<(), Failure> {
+        let paths = vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()];
+        let workspace = Path::new("/workspace");
+        let mut result = json!({
+            "cols": ["name","file"], "rows": [
+                ["keep", "src/a.rs"], ["drop","other.rs"], ["absolute","/workspace/src/b.rs"],
+                ["outside","/other/src/a.rs"], ["malformed"], null, ["also malformed",1]
+            ], "total": 42, "has_more": true,
+        });
+        let buffer = result["rows"].as_array().unwrap().as_ptr();
+        let first = result["rows"][0][0].as_str().unwrap().as_ptr();
+        filter_graph_page(&mut result, workspace, &paths, 10)?;
+        assert_eq!(
+            result["rows"],
+            json!([["keep", "src/a.rs"], ["absolute", "/workspace/src/b.rs"]])
+        );
+        assert_eq!(result["rows"].as_array().unwrap().as_ptr(), buffer);
+        assert_eq!(result["rows"][0][0].as_str().unwrap().as_ptr(), first);
+        assert_eq!(result["next_offset"], 17);
+        assert_eq!(result["unfiltered_total"], 42);
+        assert_eq!(result["total"], 2);
+        assert_eq!(result["verified_results_complete"], false);
+        let mut empty = json!({"cols":["file"],"rows":[],"has_more":true});
+        assert!(filter_graph_page(&mut empty, workspace, &paths, 0).is_err());
+        let mut overflow = json!({"cols":["file"],"rows":[["src/a.rs"],["src/b.rs"]],"has_more":true});
+        assert_eq!(
+            filter_graph_page(&mut overflow, workspace, &paths, i64::MAX - 1)
+                .unwrap_err()
+                .to_string(),
+            "invalid Scout page offset"
+        );
+        let mut final_page = json!({"cols":["file"],"rows":[["./src/a.rs"]],"has_more":false});
+        filter_graph_page(&mut final_page, workspace, &paths, 0)?;
+        assert_eq!(final_page["next_offset"], Value::Null);
+        assert_eq!(final_page["verified_results_complete"], true);
+        assert_eq!(final_page["count"], 1);
+        Ok(())
+    }
 
     #[test]
     fn coverage_dedup_preserves_first_occurrences_and_allocation() {
