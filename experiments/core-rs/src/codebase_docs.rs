@@ -1521,6 +1521,28 @@ fn write_receipt(path: &Path, receipt: &Value) -> Result<(), Failure> {
         .ok_or_else(|| fail("invalid receipt path"))?;
     let dir = openat_parent(parent)
         .map_err(|_| fail("cannot inspect existing Codebase Memory receipt"))?;
+    // Inspect the destination in the same pinned parent used for publication.
+    match statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(existing) => {
+            if FileType::from_raw_mode(existing.st_mode) != FileType::RegularFile {
+                return Err(fail(
+                    "existing Codebase Memory receipt must be a regular file",
+                ));
+            }
+            if existing.st_uid != getuid().as_raw() {
+                return Err(fail(
+                    "existing Codebase Memory receipt is not owned by the current user",
+                ));
+            }
+            if existing.st_mode & 0o7777 != 0o600 {
+                return Err(fail(
+                    "existing Codebase Memory receipt must have exact owner-only mode 0600",
+                ));
+            }
+        }
+        Err(Errno::NOENT) => (),
+        Err(_) => return Err(fail("cannot inspect existing Codebase Memory receipt")),
+    }
     let temp_name = format!(
         ".index-receipt-{}-{}",
         std::process::id(),
@@ -1537,7 +1559,10 @@ fn write_receipt(path: &Path, receipt: &Value) -> Result<(), Failure> {
         Mode::from_bits_truncate(0o600),
     )
     .map_err(|_| fail("cannot create Codebase Memory receipt"))?;
-    rustix::fs::fchmod(&temp, Mode::from_bits_truncate(0o600)).ok();
+    if rustix::fs::fchmod(&temp, Mode::from_bits_truncate(0o600)).is_err() {
+        let _ = unlinkat(&dir, temp_name.as_str(), AtFlags::empty());
+        return Err(fail("cannot set Codebase Memory receipt permissions"));
+    }
     let mut file = std::fs::File::from(temp);
     if file.write_all(encoded.as_bytes()).is_err() || file.sync_all().is_err() {
         let _ = unlinkat(&dir, temp_name.as_str(), AtFlags::empty());
@@ -2476,6 +2501,89 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect::<Vec<_>>();
         assert_eq!(entries, vec![path.file_name().unwrap().to_os_string()]);
+    }
+
+    #[test]
+    fn receipt_writer_refuses_unsafe_existing_entries_without_mutation() -> Result<(), Failure> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..5)
+                .map(|case| {
+                    scope.spawn(move || -> Result<(), Failure> {
+                        let fixture = TestDirectory::new("mcp-lab-cbm-write-guard")?;
+                        let path = fixture.0.join("receipt.json");
+                        let target = fixture.0.join("target.json");
+                        let receipt = sample_receipt();
+                        match case {
+                            0 => {
+                                std::fs::write(&path, b"preserve public")?;
+                                std::fs::set_permissions(
+                                    &path,
+                                    std::fs::Permissions::from_mode(0o644),
+                                )?;
+                            }
+                            1 => {
+                                std::fs::write(&target, b"preserve target")?;
+                                symlink(&target, &path)?;
+                            }
+                            2 => std::fs::create_dir(&path)?,
+                            3 => {
+                                std::fs::write(&path, b"preserve special mode")?;
+                                std::fs::set_permissions(
+                                    &path,
+                                    std::fs::Permissions::from_mode(0o1600),
+                                )?;
+                            }
+                            _ => {
+                                write_receipt(&path, &receipt)?;
+                                let mut updated = receipt.clone();
+                                updated["index_mode"] = json!("moderate");
+                                write_receipt(&path, &updated)?;
+                                assert_eq!(
+                                    serde_json::from_slice::<Value>(&std::fs::read(&path)?)?,
+                                    updated
+                                );
+                                assert_eq!(
+                                    std::fs::metadata(&path)?.permissions().mode() & 0o7777,
+                                    0o600
+                                );
+                                assert_eq!(std::fs::read_dir(&fixture.0)?.count(), 1);
+                                return Ok(());
+                            }
+                        }
+                        let before = std::fs::symlink_metadata(&path)?;
+                        let error = write_receipt(&path, &receipt).unwrap_err();
+                        let expected = if case == 0 || case == 3 {
+                            "existing Codebase Memory receipt must have exact owner-only mode 0600"
+                        } else {
+                            "existing Codebase Memory receipt must be a regular file"
+                        };
+                        assert_eq!(error.to_string(), expected);
+                        let after = std::fs::symlink_metadata(&path)?;
+                        assert_eq!(before.permissions().mode(), after.permissions().mode());
+                        match case {
+                            0 => assert_eq!(std::fs::read(&path)?, b"preserve public"),
+                            1 => {
+                                assert_eq!(std::fs::read_link(&path)?, target);
+                                assert_eq!(std::fs::read(&target)?, b"preserve target");
+                            }
+                            2 => assert!(after.is_dir()),
+                            3 => assert_eq!(std::fs::read(&path)?, b"preserve special mode"),
+                            _ => unreachable!(),
+                        }
+                        assert_eq!(
+                            std::fs::read_dir(&fixture.0)?.count(),
+                            if case == 1 { 2 } else { 1 }
+                        );
+                        Ok(())
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker.join().expect("receipt worker panicked")?;
+            }
+            Ok(())
+        })
     }
 
     #[test]
