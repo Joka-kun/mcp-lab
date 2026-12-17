@@ -63,16 +63,18 @@ jobs:
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
           python check_broker.py -v
-      - name: Prepare bwrap and pinned Beads fixture dependency
+      - name: Prepare bubblewrap for project import sandbox
         run: |
           if ! command -v bwrap >/dev/null 2>&1; then
             sudo apt-get update
             sudo apt-get install -y bubblewrap
           fi
           command -v bwrap >/dev/null
-          # This net-only probe is for project_import's Git sandbox. It does NOT
-          # qualify the native Beads owner sandbox, which also needs user namespaces.
+          # This net-only probe qualifies project_import's Git sandbox only.
           bwrap --unshare-net --ro-bind / / --proc /proc --dev /dev -- true
+      - name: Prepare pinned Beads fixture dependency
+        if: runner.environment == 'self-hosted'
+        run: |
           export MCP_LAB_COMPONENTS_MANIFEST="$GITHUB_WORKSPACE/versions/components.lock.json"
           bd_path="$(python - <<'PY'
           import os
@@ -89,13 +91,15 @@ jobs:
       - name: Native Beads owner qualification status
         if: runner.environment != 'self-hosted'
         run: |
-          echo "BLOCKED: check_native_owner.py requires nested user namespaces (unshare + bubblewrap --unshare-user)."
-          echo "::warning title=BLOCKED::Native Beads owner sandbox is not qualified on this hosted runner."
+          echo "MCP_LAB_NATIVE_BEADS_BLOCKED=1" >> "$GITHUB_ENV"
+          echo "BLOCKED: native Beads snapshot and owner oracles require nested user namespaces (unshare + bubblewrap --unshare-user)."
+          echo "::warning title=BLOCKED::Native Beads sandbox is not qualified on this hosted runner."
           {
-            echo "### Native Beads owner qualification: BLOCKED"
+            echo "### Native Beads qualification: BLOCKED"
+            echo "Native Beads snapshot and owner-mode oracles are skipped on this runner; fixture task-boundary and permission-guard tests still run."
             echo "The actual Rust runtime requires `unshare --user --map-current-user --net` plus bubblewrap user/pid/ipc/uts namespaces."
             echo "Run the opt-in `native-owner` job on a self-hosted runner with user namespaces enabled."
-            echo "The release gate remains false until this suite produces a successful qualification."
+            echo "The release gate remains false until native Beads qualification succeeds."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Differential parity suite
         working-directory: experiments/core-rs
@@ -113,13 +117,6 @@ jobs:
           status=0
           for oracle in check_*.py; do
             case "$oracle" in
-              check_native_owner.py)
-                if [[ "$RUNNER_ENVIRONMENT" == "self-hosted" ]]; then
-                  python "$oracle" || status=1
-                else
-                  echo "BLOCKED: $oracle requires user namespaces; qualification is routed to the opt-in self-hosted job."
-                fi
-                ;;
               check_dev_read_file.py|check_dev_results.py|check_dev_test_profiles.py|check_migration_receipt.py|check_openspec.py|check_project_git_branches.py|check_project_git_history.py|check_project_git_remotes.py|check_project_git_validate.py|check_skills.py|check_workspace_metadata.py)
                 parallel+=("$oracle")
                 ;;
@@ -226,6 +223,9 @@ jobs:
           )"
           test -x "$bd_path"
           echo "MCP_LAB_TEST_BD=$bd_path" >> "$GITHUB_ENV"
+      - name: Native Beads snapshot oracle
+        working-directory: experiments/core-rs
+        run: python check_native_beads.py -v
       - name: Native Beads owner oracle
         working-directory: experiments/core-rs
         run: python check_native_owner.py -v
