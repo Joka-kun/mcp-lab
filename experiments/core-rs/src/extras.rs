@@ -1564,7 +1564,6 @@ struct ComputedMerge {
     merge_base: Option<String>,
     conflicts: Vec<String>,
     resolved: Vec<String>,
-    changed_files: Vec<String>,
 }
 
 fn compute_merge(
@@ -1652,27 +1651,35 @@ fn compute_merge(
         })?;
         resolved = std::mem::take(&mut conflicts);
     }
-    let changed = scratch_run_utf8(
-        &scratch.path,
-        &scratch.gitdir,
-        &["diff", "--name-only", "-z", &target_ref, &tree],
-    )?;
-    if changed.returncode != 0 || (!changed.stdout.is_empty() && !changed.stdout.ends_with('\0')) {
-        return Err("Git merge diff failed or returned incomplete output".into());
-    }
-    let changed_files: Vec<String> = changed
-        .stdout
-        .split_terminator('\0')
-        .take(MAX_PATHS)
-        .map(str::to_owned)
-        .collect();
     Ok(ComputedMerge {
         tree,
         merge_base,
         conflicts,
         resolved,
-        changed_files,
     })
+}
+
+// Only preview needs a changed-path report. Apply verifies the tree and
+// conflicts, so it must not spawn a redundant diff or allocate path strings.
+fn merge_changed_files(
+    scratch: &Scratch,
+    target_head: &str,
+    tree: &str,
+) -> Result<Vec<String>, Failure> {
+    let changed = scratch_run_utf8(
+        &scratch.path,
+        &scratch.gitdir,
+        &["diff", "--name-only", "-z", target_head, tree],
+    )?;
+    if changed.returncode != 0 || (!changed.stdout.is_empty() && !changed.stdout.ends_with('\0')) {
+        return Err("Git merge diff failed or returned incomplete output".into());
+    }
+    Ok(changed
+        .stdout
+        .split_terminator('\0')
+        .take(MAX_PATHS)
+        .map(str::to_owned)
+        .collect())
 }
 
 pub(super) fn project_git_merge_preview(
@@ -1719,7 +1726,6 @@ pub(super) fn project_git_merge_preview(
         merge_base,
         conflicts,
         resolved,
-        changed_files,
     } = compute_merge(
         &scratch,
         &target,
@@ -1728,6 +1734,7 @@ pub(super) fn project_git_merge_preview(
         (&target_head, &source_head),
         destination.as_deref(),
     )?;
+    let changed_files = merge_changed_files(&scratch, &target_head, &tree)?;
     let plan_id = Uuid::new_v4().simple().to_string();
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1772,6 +1779,22 @@ fn require_resolved_merge(plan: &serde_json::Value) -> Result<(), Failure> {
     Ok(())
 }
 
+fn require_plan_repository(
+    plan: &serde_json::Value,
+    id_key: &str,
+    root_key: &str,
+    id: &str,
+    root: &Path,
+) -> Result<(), Failure> {
+    if plan.get(id_key).and_then(serde_json::Value::as_str) != Some(id)
+        || plan.get(root_key).and_then(serde_json::Value::as_str) != root.to_str()
+        || root.to_str().is_none()
+    {
+        return Err("merge workspace binding changed since preview; create a new preview".into());
+    }
+    Ok(())
+}
+
 pub(super) fn project_git_merge_apply(
     fixture: &Fixture<'_>,
     plan_id: &str,
@@ -1798,6 +1821,13 @@ pub(super) fn project_git_merge_apply(
         plan.get("target_workspace_id")
             .and_then(|v| v.as_str())
             .ok_or("malformed plan")?,
+    )?;
+    require_plan_repository(
+        &plan,
+        "target_workspace_id",
+        "target_root",
+        &target.id,
+        &target.root,
     )?;
     let tree_value = plan
         .get("result_tree")
@@ -1888,6 +1918,13 @@ pub(super) fn project_git_merge_apply(
         plan.get("source_workspace_id")
             .and_then(|v| v.as_str())
             .ok_or("malformed plan")?,
+    )?;
+    require_plan_repository(
+        &plan,
+        "source_workspace_id",
+        "source_root",
+        &source.id,
+        &source.root,
     )?;
     let source_branch = plan
         .get("source_branch")
@@ -3481,7 +3518,10 @@ mod tests {
                     None,
                 )?;
                 assert!(computed.conflicts.is_empty());
-                assert_eq!(computed.changed_files, ["new.txt"]);
+                assert_eq!(
+                    merge_changed_files(&scratch, &target_head, &computed.tree)?,
+                    ["new.txt"]
+                );
                 assert!(
                     scratch_checked(
                         &target.path,
@@ -3528,6 +3568,31 @@ mod tests {
         })();
         let _ = fs::remove_dir_all(&root);
         result
+    }
+
+    #[test]
+    fn merge_plan_requires_exact_registered_workspace_binding() {
+        let plan = serde_json::json!({"target_workspace_id": "id", "target_root": "/tmp/repo"});
+        let check = |plan: &serde_json::Value, id: &str, path: &str| {
+            require_plan_repository(
+                plan,
+                "target_workspace_id",
+                "target_root",
+                id,
+                Path::new(path),
+            )
+        };
+        assert!(check(&plan, "id", "/tmp/repo").is_ok());
+        assert!(check(&plan, "id", "/tmp/moved").is_err());
+        assert!(check(&plan, "other", "/tmp/repo").is_err());
+        assert!(
+            check(
+                &serde_json::json!({"target_workspace_id": "id"}),
+                "id",
+                "/tmp/repo"
+            )
+            .is_err()
+        );
     }
 
     #[test]
