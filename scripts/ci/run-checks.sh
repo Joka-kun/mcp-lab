@@ -334,6 +334,16 @@ checked_cli_dir="$(cd -- "$(dirname -- "$rust_bin")" && pwd -P)"
 check "beads-bootstrap"     env -u MCP_LAB_BUNDLED_COMPONENTS_DIR \
     MCP_LAB_BIN="$checked_cli_dir" MCP_LAB_COMPONENTS_ROOT="$probe_root" \
     MCP_LAB_STATE_DIR="$probe_root/component-registry" bash scripts/ci/smoke_beads_bootstrap.sh
+# Native Beads task/lease end-to-end qualification against the real pinned bd.
+# Blocking when the component binary is present; skips gracefully otherwise.
+if [[ -n "${BEADS_BIN:-}" ]]; then
+    check "native-beads-e2e" env MCP_LAB_TEST_BD="$BEADS_BIN" MCP_LAB_STDIO_COMMAND="$rust_bin" \
+        python3 experiments/core-rs/check_native_beads_e2e.py
+else
+    echo "SKIP native-beads-e2e (native beads binary not available)"
+    results+=("native-beads-e2e skip 0")
+    skip=$((skip + 1))
+fi
 maybe "gitleaks" gitleaks git --log-opts=HEAD --redact --exit-code 1 --no-banner "$root"
 
 if [[ "$mode" == --qualify || "$mode" == --all ]]; then

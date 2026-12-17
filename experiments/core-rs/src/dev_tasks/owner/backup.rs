@@ -176,9 +176,10 @@ fn check_active(
     // or an unregistered native store from the reversible generation.
     if names(state.root())?.iter().any(|n| !allowed.contains(n))
         || (state.root().lexists("beads")?
-            && names(&private(state.root(), "beads")?)?
-                .iter()
-                .any(|n| !workspaces.contains_key(n)))
+            && names(&private(state.root(), "beads")?)?.iter().any(|n| {
+                !workspaces.contains_key(n)
+                    && !workspaces.keys().any(|id| *n == format!("{id}.gate.lock"))
+            }))
     {
         return Err(err(
             "unsupported state layout; preserve private stores and migrations",
