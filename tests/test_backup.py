@@ -46,6 +46,17 @@ class BackupTestCase(unittest.TestCase):
             capture_output=True, text=True, timeout=20,
         )
 
+    def test_missing_backup_reads_do_not_provision_registry(self):
+        for state in (self.state_dir, self.root / "missing-parent" / "registry"):
+            with self.subTest(state=state), patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+                before = sorted(self.root.rglob("*"))
+                self.assertEqual(backup.list_backups(), [])
+                with self.assertRaisesRegex(ValueError, "no backups found"):
+                    backup.verify_latest_backup()
+                with self.assertRaisesRegex(ValueError, "backup not found"):
+                    backup.verify_backup("missing-backup")
+                self.assertEqual(sorted(self.root.rglob("*")), before)
+
     def test_create_uses_default_directory_and_generated_id(self):
         self.register()
         path = backup.create_backup()

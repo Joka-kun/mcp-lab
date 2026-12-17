@@ -545,16 +545,9 @@ class AccessParity(unittest.TestCase):
                                     blocks and "does not authorize" in blocks[0].get("text", ""),
                                     (runtime, profile, action, reply),
                                 )
-                                # Python backup list initializes a private state directory and
-                                # an empty maintenance lock. No other changes are allowed.
-                                expected_snapshot = before
-                                if runtime == "python":
-                                    expected_snapshot = sorted([
-                                        *before,
-                                        ("registry", "directory", 0o700),
-                                        ("registry.maintenance.lock", "file", 0o600, b""),
-                                    ])
-                                self.assertEqual(fixture_snapshot(directory), expected_snapshot)
+                                # Listing and verifying a missing backup are
+                                # non-provisioning reads in both runtimes.
+                                self.assertEqual(fixture_snapshot(directory), before)
 
     def test_role_ceiling_matches_python(self):
         expected = python_guards(SERVER.read_text(encoding="utf-8"))

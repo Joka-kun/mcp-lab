@@ -39,8 +39,8 @@ _DISK_HEADROOM_BYTES = 64 << 20
 
 
 def default_backup_dir() -> Path:
-    """The state root's backups directory; created on demand by the commands."""
-    return private_state_dir().parent / BACKUP_DIRNAME
+    """Locate backup bundles without provisioning the active registry."""
+    return default_state_dir().parent.resolve() / BACKUP_DIRNAME
 
 
 def new_backup_id() -> str:
@@ -266,7 +266,7 @@ def create_backup(
 ) -> Path:
     source = private_state_dir()
     if destination is None:
-        directory = default_backup_dir()
+        directory = source.parent / BACKUP_DIRNAME
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         destination = directory / new_backup_id()
     else:
