@@ -779,7 +779,8 @@ with maintenance_lock(exclusive=True):
                 for row in connection.execute("PRAGMA index_list(workflow_events)")
             }
             self.assertNotIn("workflow_events_verified", indexes)
-            self.assertIn("workflow_events_verified_run", indexes)
+            self.assertEqual(indexes["workflow_events_verified_run"], 1)
+            connection.execute("ANALYZE workflow_events")
             plan = connection.execute(
                 """EXPLAIN QUERY PLAN
                    SELECT 1 FROM workflow_events v
