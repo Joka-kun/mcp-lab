@@ -99,15 +99,19 @@ fn validate_combine_with(
     run_id: &str,
 ) -> Result<usize, Failure> {
     let count = opt_str_list_len(args, "combine_with")?;
-    let Some(items) = args.get("combine_with").and_then(serde_json::Value::as_array) else {
+    let Some(items) = args
+        .get("combine_with")
+        .and_then(serde_json::Value::as_array)
+    else {
         return Ok(0);
     };
     // Integration combines the primary run with 1–7 additional distinct runs.
     // Null/omitted selects single-run preview; an explicit empty list does not.
     if !(1..=7).contains(&count)
-        || items.iter().enumerate().any(|(index, item)| {
-            item.as_str() == Some(run_id) || items[..index].contains(item)
-        })
+        || items
+            .iter()
+            .enumerate()
+            .any(|(index, item)| item.as_str() == Some(run_id) || items[..index].contains(item))
     {
         return Err("select between 2 and 8 distinct workflow runs".into());
     }
@@ -419,13 +423,22 @@ mod tests {
 
     #[test]
     fn integration_selection_matches_python_bounds_and_uniqueness() -> Result<(), Failure> {
-        for args in [serde_json::json!({}), serde_json::json!({"combine_with": null})] {
-            assert_eq!(validate_combine_with(args.as_object().unwrap(), "primary")?, 0);
+        for args in [
+            serde_json::json!({}),
+            serde_json::json!({"combine_with": null}),
+        ] {
+            assert_eq!(
+                validate_combine_with(args.as_object().unwrap(), "primary")?,
+                0
+            );
         }
         for count in 1..=7 {
             let ids: Vec<_> = (0..count).map(|i| format!("run-{i}")).collect();
             let args = serde_json::json!({"combine_with": ids});
-            assert_eq!(validate_combine_with(args.as_object().unwrap(), "primary")?, count);
+            assert_eq!(
+                validate_combine_with(args.as_object().unwrap(), "primary")?,
+                count
+            );
         }
         for items in [
             serde_json::json!([]),
