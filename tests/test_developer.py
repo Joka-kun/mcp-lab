@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .helpers import git
 
 import json
 import os
@@ -177,7 +178,7 @@ class DeveloperServiceTests(unittest.TestCase):
         self.addCleanup(self.reader.stop)
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.repo, text=True, timeout=10).strip()
+        return git(self.repo, *args, timeout=10)
 
     def claim(self, principal: str = "mcplab-session-a", **kwargs):
         return developer.claim_task(

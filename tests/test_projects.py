@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .helpers import git
 
 import json
 import os
@@ -38,7 +39,7 @@ class ProjectTests(unittest.TestCase):
         )
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.repo, text=True, timeout=10).strip()
+        return git(self.repo, *args, timeout=10)
 
     def cli(self, *args):
         stdout, stderr = StringIO(), StringIO()

@@ -1,4 +1,5 @@
 """The advertised start path must work over the actual MCP transport."""
+from .helpers import git
 import os
 import subprocess
 import tempfile
@@ -29,7 +30,7 @@ class AgentOrientationTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base")
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, timeout=15, text=True).strip()
+        return git(self.root, *args)
 
     async def test_onboarding_is_scoped_and_does_not_provision(self):
         for profile in ("full", "read_only", "project_management"):

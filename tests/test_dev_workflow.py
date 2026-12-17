@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .helpers import git
 
 import hashlib
 import json
@@ -60,7 +61,7 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(configuration.stop)
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.repo, text=True, timeout=10).strip()
+        return git(self.repo, *args, timeout=10)
 
     async def test_source_scope_and_schema(self):
         (self.repo / "value.txt").write_text("dirty\n")
