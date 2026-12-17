@@ -1825,7 +1825,7 @@ pub(super) fn project_move(
     if !source_gitdir.same_directory(&repo.gitdir)? {
         return Err("registered repository changed during move".into());
     }
-    let head = sha(git_checked_worktree(
+    let head = sha(&git_checked_worktree(
         &repo.root,
         &source_gitdir,
         &source_dir,
@@ -1845,7 +1845,7 @@ pub(super) fn project_move(
         if !moved_gitdir.same_directory(&repo.gitdir)? {
             return Err("moved repository changed identity".into());
         }
-        let moved_head = sha(git_checked_worktree(
+        let moved_head = sha(&git_checked_worktree(
             &target.path,
             &moved_gitdir,
             &moved_dir,
@@ -1980,7 +1980,7 @@ fn repair_plan(
         return Err("repair target changed during operation".into());
     }
     let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
-    let head = sha(git_checked_worktree(
+    let head = sha(&git_checked_worktree(
         &target.path,
         &gitdir,
         &target_dir,
