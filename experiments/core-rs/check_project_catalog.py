@@ -568,6 +568,43 @@ class ProjectCatalogParity(unittest.TestCase):
                 self.assertFalse((fixture / "catalog" / "Group" / "MoveWithLinkedWorktree").exists())
                 self.assertEqual(result_rows(database), before)
 
+    def test_existing_import_registers_project_and_anchor_atomically(self):
+        with catalog_fixture() as data:
+            base, _, rust, paths, _, _, _, fixture = data
+            database = fixture / WRITABLE
+            git(base, paths["outside"], "-c", "user.name=Fixture",
+                "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false",
+                "commit", "--quiet", "--allow-empty", "-m", "import source")
+            recovered_path = fixture / "catalog" / "Group" / "RecoveredAfterCrash"
+            shutil.copytree(paths["outside"], recovered_path)
+            arguments = {"source": str(paths["outside"]),
+                         "destination": "Group/RecoveredAfterCrash", "confirmed": True}
+            before = result_rows(database)
+            with server("rust", rust) as (session, _):
+                # The existing project INSERT trigger proves the whole
+                # registration rolls back; a pre-existing clone is preserved.
+                failed = call(session, "project_import", arguments | {"name": "Injected fail"})
+                self.assertTrue(failed["isError"], failed)
+                self.assertEqual(result_rows(database), before)
+                self.assertTrue((recovered_path / ".git").is_dir())
+                # A retry after publish must attach workspace, project and anchor.
+                args = arguments | {"name": "Recovered after crash"}
+                recovered = call(session, "project_import", args)
+                self.assertFalse(recovered["isError"], recovered)
+                self.assertEqual(recovered["structuredContent"]["status"], "existing")
+                recovered_id = recovered["structuredContent"]["workspace_id"]
+                recovered_state = result_rows(database)
+                self.assertIn(("Recovered after crash", str(recovered_path), None, None, recovered_id),
+                              [row[1:] for row in recovered_state["projects"]])
+                head = subprocess.check_output(
+                    ["git", "-C", str(recovered_path), "rev-parse", "HEAD"], text=True
+                ).strip()
+                self.assertIn((str(recovered_path), head), recovered_state["bindings"])
+                self.assertEqual(recovered_state["integrity"], [("ok",)])
+                self.assertEqual(recovered_state["foreign_keys"], [])
+                self.assertEqual(call(session, "project_import", args), recovered)
+                self.assertEqual(result_rows(database), recovered_state)
+
     def test_import_and_move_reject_traversal_and_symlink_parents(self):
         with catalog_fixture() as data:
             base, _, rust, paths, _, _, _, fixture = data
@@ -576,6 +613,10 @@ class ProjectCatalogParity(unittest.TestCase):
             escaped_import = base / "escaped-import"
             escaped_move = base / "escaped-move"
             database = fixture / WRITABLE
+            # The positive import/recovery cases require a committed source.
+            git(base, paths["outside"], "-c", "user.name=Fixture",
+                "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false",
+                "commit", "--quiet", "--allow-empty", "-m", "import source")
 
             with server("rust", rust) as (session, _):
                 before = result_rows(database)
@@ -608,19 +649,6 @@ class ProjectCatalogParity(unittest.TestCase):
                     for entry in (catalog / "Group").iterdir()
                 ))
 
-                # Simulate a crash after publish but before registry commit:
-                # a retry must recognize the same repository and finish attachment.
-                recovered_path = catalog / "Group" / "RecoveredAfterCrash"
-                shutil.copytree(paths["outside"], recovered_path)
-                recovered = call(session, "project_import", {
-                    "name": "Recovered after crash",
-                    "source": str(paths["outside"]),
-                    "destination": "Group/RecoveredAfterCrash",
-                    "confirmed": True,
-                })
-                self.assertFalse(recovered["isError"], recovered)
-                self.assertEqual(recovered["structuredContent"]["status"], "existing")
-
                 imported = call(session, "project_import", {
                     "name": "Safe imported project",
                     "source": str(paths["outside"]),
@@ -629,6 +657,13 @@ class ProjectCatalogParity(unittest.TestCase):
                 })
                 self.assertFalse(imported["isError"], imported)
                 self.assertTrue((catalog / "Group" / "Imported" / ".git").is_dir())
+                imported_id = imported["structuredContent"]["workspace_id"]
+                imported_path = str(catalog / "Group" / "Imported")
+                imported_state = result_rows(database)
+                self.assertIn(("Safe imported project", imported_path, None, None, imported_id),
+                              [row[1:] for row in imported_state["projects"]])
+                self.assertTrue(any(path == imported_path and anchor
+                                    for path, anchor in imported_state["bindings"]))
 
                 attached = call(session, ATTACH, attachment(paths["new"], "Move source"))
                 self.assertFalse(attached["isError"], attached)

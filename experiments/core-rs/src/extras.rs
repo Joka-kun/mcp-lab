@@ -53,11 +53,11 @@ use uuid::Uuid;
 use crate::{
     Failure, Payload,
     fixture::{Directory, Fixture, check_workspace_id, checked_path},
-    inventory::{workspace_by_id_or_name, workspace_for_attachment},
+    inventory::workspace_by_id_or_name,
     native_process::{Output, bounded, bounded_utf8},
     openspec::{is_item, select},
     openspec_native::{ReadError, SandboxRoot, disposable_root, run as native_run},
-    project_catalog::{fixture_git_command, git_oid, python_git_lines},
+    project_catalog::{attach_pinned, fixture_git_command, git_oid, python_git_lines},
     project_name::name,
 };
 use sha2::{Digest, Sha256};
@@ -2281,10 +2281,19 @@ pub(super) fn project_import(
     if !verified_gitdir.same_directory(&imported_gitdir)? {
         return Err("import destination changed during operation".into());
     }
-    let workspace = match fixture.write(|tx| {
-        workspace_for_attachment(tx, &target.path.display().to_string(), &display, &name_key)
-    }) {
-        Ok(workspace) => workspace,
+    let path = target
+        .path
+        .to_str()
+        .ok_or("import destination is not UTF-8")?;
+    let project = match attach_pinned(
+        fixture,
+        path,
+        &display,
+        &name_key,
+        &verified_target,
+        &verified_gitdir,
+    ) {
+        Ok(project) => project,
         Err(error) => {
             if let Some(guard) = staging_guard.as_mut()
                 && let Err(rollback_error) = guard.rollback()
@@ -2301,7 +2310,10 @@ pub(super) fn project_import(
         guard.commit();
     }
     let mut result = result.as_object().cloned().unwrap_or_default();
-    result.insert("workspace_id".into(), serde_json::json!(workspace.id));
+    result.insert(
+        "workspace_id".into(),
+        serde_json::json!(project.workspace_id),
+    );
     result.insert(
         "path".into(),
         serde_json::json!(target.path.display().to_string()),

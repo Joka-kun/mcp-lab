@@ -16,7 +16,8 @@ use crate::{
     ArgumentError, Failure, Payload,
     fixture::{Directory, Fixture, check_workspace_id, checked_path},
     inventory::{
-        project_for_workspace, projects, workspace_by_id_or_name, workspace_for_attachment,
+        ProjectInfo, project_for_workspace, projects, workspace_by_id_or_name,
+        workspace_for_attachment,
     },
     native_process::{bounded, bounded_bytes},
     project_name::{fold, name, query},
@@ -888,8 +889,28 @@ pub(super) fn attach(fixture: &Fixture<'_>, request: &Attach) -> Result<Payload,
         .workspace_directory(path_value)?
         .ok_or("fixture Git root unavailable")?;
     let gitdir = root.subdir(".git")?;
-    let anchor = git_root(path_value, &gitdir, true, GIT_TIMEOUT)?;
+    Payload::object(attach_pinned(
+        fixture,
+        &path,
+        &display_name,
+        &name_key,
+        &root,
+        &gitdir,
+    )?)
+}
 
+// Share the registration transaction with project_import. Callers must pin
+// an ordinary catalog root and its Git directory before invoking this helper.
+pub(super) fn attach_pinned(
+    fixture: &Fixture<'_>,
+    path: &str,
+    display_name: &str,
+    name_key: &str,
+    root: &Directory,
+    gitdir: &Directory,
+) -> Result<ProjectInfo, Failure> {
+    let path_value = Path::new(path);
+    let anchor = git_root(path_value, gitdir, true, GIT_TIMEOUT)?;
     fixture.write(|tx| {
         let current = fixture
             .workspace_directory(path_value)?
@@ -897,7 +918,7 @@ pub(super) fn attach(fixture: &Fixture<'_>, request: &Attach) -> Result<Payload,
         if !root.same_directory(&current)? || !gitdir.same_directory(&current.subdir(".git")?)? {
             return Err("fixture Git root changed during attachment".into());
         }
-        let workspace_id = workspace_for_attachment(tx, &path, &display_name, &name_key)?.id;
+        let workspace_id = workspace_for_attachment(tx, path, display_name, name_key)?.id;
         if let Some(anchor) = anchor {
             tx.execute(
                 "INSERT INTO workspace_bindings(workspace_id, git_anchor) VALUES (?1, ?2)
@@ -918,7 +939,7 @@ pub(super) fn attach(fixture: &Fixture<'_>, request: &Attach) -> Result<Payload,
                     .ok_or("fixture attachment was not recorded")?
             }
         };
-        Payload::object(attached)
+        Ok(attached)
     })
 }
 
