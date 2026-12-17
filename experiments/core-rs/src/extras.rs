@@ -660,21 +660,6 @@ fn merge_base(
     }
 }
 
-fn copy_tree(source: &Path, target: &Path) -> Result<(), Failure> {
-    fs::create_dir_all(target)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let destination = target.join(entry.file_name());
-        let metadata = entry.metadata()?;
-        if metadata.is_dir() {
-            copy_tree(&entry.path(), &destination)?;
-        } else {
-            fs::copy(entry.path(), &destination)?;
-        }
-    }
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // OpenSpec lifecycle tools
 // ---------------------------------------------------------------------------
@@ -2104,91 +2089,15 @@ fn migrate_plan(
     fixture: &Fixture<'_>,
     workspace_id: &str,
 ) -> Result<(serde_json::Value, PathBuf), Failure> {
-    check_workspace_id(workspace_id)?;
-    let db = fixture.database()?;
-    let row = db
-        .query_row(
-            "SELECT id, name, root_path FROM workspaces WHERE id = ?1",
-            [workspace_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            },
-        )
-        .optional()?
-        .ok_or("a registered workspace ID is required")?;
-    let (id, name, root) = row;
-    let root = PathBuf::from(checked_path(root.clone())?);
-    let state = fixture.path().join("state");
-    let legacy_beads = root.join(".beads");
-    let legacy_specs = root.join("openspec");
-    let beads_exists = legacy_beads.is_dir() && !legacy_beads.is_symlink();
-    let specs_exists = legacy_specs.is_dir() && !legacy_specs.is_symlink();
-    if !beads_exists && !specs_exists {
-        return Err("nothing to migrate: no workspace-local Beads or OpenSpec tree".into());
-    }
-    let target_beads = state.join("beads").join(&id);
-    let target_specs = state.join("specs").join(&id);
-    if target_beads.exists() && beads_exists {
-        return Err("both workspace-local and external Beads stores exist".into());
-    }
-    if target_specs.exists() && specs_exists {
-        return Err("both workspace-local and private OpenSpec trees exist".into());
-    }
-    let mut kinds = Vec::new();
-    if beads_exists {
-        kinds.push(serde_json::json!({
-            "kind": "beads", "source": legacy_beads.display().to_string(),
-            "target": target_beads.display().to_string(), "digest": tree_digest(&legacy_beads)?,
-        }));
-    }
-    if specs_exists {
-        kinds.push(serde_json::json!({
-            "kind": "specs", "source": legacy_specs.display().to_string(),
-            "target": target_specs.display().to_string(), "digest": tree_digest(&legacy_specs)?,
-        }));
-    }
-    let plan = serde_json::json!({
-        "workspace_id": id, "name": name, "path": root.display().to_string(),
-        "kinds": kinds, "state_dir": state.display().to_string(), "status": "previewed",
-    });
-    let info = fs::symlink_metadata(&root)?;
-    let signature = canonical_json(&serde_json::json!([plan, name, info.dev(), info.ino()]));
-    let mut plan = plan.as_object().cloned().unwrap();
-    plan.insert(
-        "preview_sha256".into(),
-        serde_json::json!(sha256_hex(signature.as_bytes())),
+    // The apply path must consume the exact same bounded, no-follow preview
+    // and digest that the caller reviewed.
+    let plan = crate::store_migration::preview(fixture, workspace_id)?.structured;
+    let root = PathBuf::from(
+        plan.get("path")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("migration preview has no workspace path")?,
     );
-    Ok((serde_json::Value::Object(plan), root))
-}
-
-fn tree_digest(root: &Path) -> Result<String, Failure> {
-    let mut records: Vec<(String, String)> = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            let metadata = fs::symlink_metadata(&path)?;
-            if metadata.is_dir() {
-                stack.push(path);
-            } else if metadata.is_file() {
-                let digest = sha256_hex(&fs::read(&path)?);
-                let relative = path.strip_prefix(root).map_err(|_| "digest path")?;
-                records.push((relative.to_string_lossy().into_owned(), digest));
-            }
-        }
-    }
-    records.sort();
-    let signature = records
-        .iter()
-        .map(|(path, digest)| format!("{path}\t{digest}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(sha256_hex(signature.as_bytes()))
+    Ok((plan, root))
 }
 
 pub(super) fn workspace_store_migrate(
@@ -2238,19 +2147,24 @@ pub(super) fn workspace_store_migrate(
         let source = PathBuf::from(kind.get("source").and_then(|v| v.as_str()).unwrap_or(""));
         let target = PathBuf::from(kind.get("target").and_then(|v| v.as_str()).unwrap_or(""));
         let snapshot = kind.get("digest").and_then(|v| v.as_str()).unwrap_or("");
-        if tree_digest(&source)? != snapshot {
-            return Err(format!("{kind_name} changed after preview").into());
-        }
-        let staged = if kind_name == "beads" {
+        let beads = kind_name == "beads";
+        let staged = if beads {
             state.join("beads").join("staged")
         } else {
             state.join("specs").join("staged").join("openspec")
         };
-        if let Some(parent) = staged.parent() {
-            fs::create_dir_all(parent)?;
+        if let Err(error) = crate::store_migration::copy_tree_path(
+            fixture,
+            &source,
+            &staged,
+            beads,
+            snapshot,
+        ) {
+            let _ = fs::remove_dir_all(&staged);
+            return Err(error);
         }
-        copy_tree(&source, &staged)?;
-        if tree_digest(&staged)? != snapshot {
+        if crate::store_migration::tree_digest_path(fixture, &staged, beads)? != snapshot {
+            let _ = fs::remove_dir_all(&staged);
             return Err(format!("{kind_name} changed while staging").into());
         }
         let quarantine = if kind_name == "beads" {
@@ -2271,7 +2185,7 @@ pub(super) fn workspace_store_migrate(
             serde_json::json!({
                 "target": target.display().to_string(),
                 "quarantine": quarantine.display().to_string(),
-                "digest": tree_digest(&target)?,
+                "digest": crate::store_migration::tree_digest_path(fixture, &target, beads)?,
                 "snapshot": snapshot,
             }),
         );
@@ -2390,13 +2304,16 @@ pub(super) fn workspace_migration_rollback(
         if source.symlink_metadata().is_ok() {
             return Err("the original directory already exists; inspect both paths".into());
         }
-        if tree_digest(&target)? != entry.get("digest").and_then(|v| v.as_str()).unwrap_or("") {
+        if crate::store_migration::tree_digest_path(fixture, &target, kind == "beads")?
+            != entry.get("digest").and_then(|v| v.as_str()).unwrap_or("")
+        {
             return Err(format!(
                 "{kind} changed after migration; export the private store before rolling back"
             )
             .into());
         }
-        if tree_digest(&quarantine)? != entry.get("snapshot").and_then(|v| v.as_str()).unwrap_or("")
+        if crate::store_migration::tree_digest_path(fixture, &quarantine, kind == "beads")?
+            != entry.get("snapshot").and_then(|v| v.as_str()).unwrap_or("")
         {
             return Err(
                 format!("{kind} quarantine changed after migration; inspect both paths").into(),

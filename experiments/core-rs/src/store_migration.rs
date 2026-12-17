@@ -1,13 +1,13 @@
 //! Bounded, read-only migration preview on private disposable fixtures.
 use crate::{
     Failure, Payload,
-    fixture::{CLOSED_TREE, Fixture, checked_path, is_canonical_uuid, same_file_version},
+    fixture::{CLOSED_TREE, Directory, Fixture, checked_path, is_canonical_uuid, same_file_version},
     inventory::workspace_unregister_preview_counts,
     lower_hex,
 };
 use rusqlite::OptionalExtension;
 use rustix::{
-    fs::{Dir, FileType, Mode, OFlags, Stat, fstat, openat, openat2},
+    fs::{Dir, FileType, Mode, OFlags, Stat, fchmod, fstat, fsync, mkdirat, openat, openat2},
     io::Errno,
     process::getuid,
 };
@@ -19,7 +19,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
-    path::Path,
+    path::{Component, Path},
     sync::Mutex,
 };
 
@@ -29,6 +29,10 @@ const MAX_COUNT: usize = 4096;
 const MAX_DEPTH: usize = 32;
 const MAX_PATH: usize = 4096;
 const MAX_PATH_TOTAL: usize = 2 * 1024 * 1024;
+const READ_DIRECTORY: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
 static PREVIEW: Mutex<()> = Mutex::new(());
 
 #[derive(Debug)]
@@ -137,7 +141,11 @@ struct Budget {
 fn file_digest(fd: OwnedFd, info: &Stat, budget: &mut Budget) -> Result<String, Failure> {
     let remaining = MAX_FILE.min(MAX_TOTAL - budget.bytes);
     let size = u64::try_from(info.st_size)?;
-    if info.st_uid != getuid().as_raw() || info.st_nlink != 1 || size > remaining {
+    if info.st_uid != getuid().as_raw()
+        || info.st_nlink != 1
+        || size > remaining
+        || info.st_mode & 0o7000 != 0
+    {
         return Err("expected an owned bounded single-link regular file".into());
     }
     // Reopen only this regular inode through the kernel's own pinned FD.
@@ -173,7 +181,7 @@ fn tree(
     records: &mut Vec<(String, String)>,
 ) -> Result<(), Failure> {
     let before = fstat(fd)?;
-    if !owned_directory(&before) || depth > MAX_DEPTH {
+    if !owned_directory(&before) || before.st_mode & 0o7000 != 0 || depth > MAX_DEPTH {
         return Err("expected an owned bounded migration fixture tree".into());
     }
     // Open "." on the pinned directory, not its original name.
@@ -195,15 +203,7 @@ fn tree(
         } else {
             format!("{prefix}/{name}")
         };
-        budget.entries += 1;
-        budget.paths += relative.len();
-        if budget.entries > MAX_COUNT
-            || budget.paths > MAX_PATH_TOTAL
-            || relative.len() > MAX_PATH
-            || name.chars().any(char::is_control)
-        {
-            return Err("migration preview fixture metadata limit exceeded".into());
-        }
+        account_path(budget, &relative, name)?;
         let child = pin(fd.as_fd(), Path::new(name))?;
         let info = fstat(&child)?;
         match FileType::from_raw_mode(info.st_mode) {
@@ -251,6 +251,263 @@ fn tree_digest(fd: &OwnedFd, beads: bool, budget: &mut Budget) -> Result<String,
         signature.update(digest);
     }
     Ok(lower_hex(&signature.finalize()))
+}
+
+
+fn account_path(budget: &mut Budget, relative: &str, name: &str) -> Result<(), Failure> {
+    budget.entries += 1;
+    budget.paths += relative.len();
+    if budget.entries > MAX_COUNT
+        || budget.paths > MAX_PATH_TOTAL
+        || relative.len() > MAX_PATH
+        || name.chars().any(char::is_control)
+    {
+        return Err("migration preview fixture metadata limit exceeded".into());
+    }
+    Ok(())
+}
+
+pub(super) fn tree_digest_path(
+    fixture: &Fixture<'_>,
+    path: &Path,
+    beads: bool,
+) -> Result<String, Failure> {
+    let relative = path
+        .strip_prefix(fixture.path())
+        .map_err(|_| "migration path is outside the private fixture")?;
+    if relative.as_os_str().is_empty() {
+        return Err("migration path must be below the private fixture".into());
+    }
+    let fd = pin(fixture.root().fd(), relative)?;
+    let mut budget = Budget::default();
+    tree_digest(&fd, beads, &mut budget)
+}
+
+fn ensure_private_child(parent: &Directory, name: &str) -> Result<Directory, Failure> {
+    match mkdirat(parent.fd(), name, Mode::from_raw_mode(0o700)) {
+        Ok(()) | Err(Errno::EXIST) => (),
+        Err(error) => return Err(error.into()),
+    }
+    let fd = openat2(
+        parent.fd(),
+        Path::new(name),
+        READ_DIRECTORY,
+        Mode::empty(),
+        CLOSED_TREE,
+    )?;
+    let directory = Directory::from_fd(fd);
+    let info = fstat(directory.fd())?;
+    if !owned_directory(&info) || info.st_mode & 0o077 != 0 {
+        return Err("private migration target directory is unsafe".into());
+    }
+    Ok(directory)
+}
+
+fn ensure_private_chain(
+    fixture: &Fixture<'_>,
+    relative: &Path,
+) -> Result<Directory, Failure> {
+    let mut current = fixture.root().closed_subdir(Path::new("."))?;
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return Err("migration target path is not canonical".into());
+        };
+        let name = part
+            .to_str()
+            .ok_or("migration target path is not valid UTF-8")?;
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err("migration target path contains an invalid component".into());
+        }
+        current = ensure_private_child(&current, name)?;
+    }
+    Ok(current)
+}
+
+fn copy_regular(
+    source: &OwnedFd,
+    info: &Stat,
+    target: &Directory,
+    name: &str,
+    budget: &mut Budget,
+) -> Result<(), Failure> {
+    let size = u64::try_from(info.st_size)?;
+    let remaining = MAX_TOTAL.saturating_sub(budget.bytes);
+    if info.st_uid != getuid().as_raw()
+        || info.st_nlink != 1
+        || size > MAX_FILE.min(remaining)
+        || info.st_mode & 0o7000 != 0
+    {
+        return Err("expected an owned bounded single-link regular file".into());
+    }
+
+    // Reopen the pinned inode, never the source pathname.
+    let input_file = File::open(format!("/proc/self/fd/{}", source.as_raw_fd()))?;
+    if !same_file_version(info, &fstat(&input_file)?) {
+        return Err("fixture changed before copying".into());
+    }
+    let fd = openat(
+        target.fd(),
+        name,
+        OFlags::WRONLY
+            .union(OFlags::CREATE)
+            .union(OFlags::EXCL)
+            .union(OFlags::NOFOLLOW)
+            .union(OFlags::CLOEXEC),
+        Mode::from_raw_mode(0o600),
+    )?;
+    let mut output = File::from(fd);
+    let mut input = (&input_file).take(size + 1);
+    let mut buffer = [0; 8192];
+    let mut bytes = 0u64;
+    loop {
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        bytes += count as u64;
+        if bytes > size {
+            return Err("fixture grew while copying".into());
+        }
+        output.write_all(&buffer[..count])?;
+    }
+    if bytes != size
+        || !same_file_version(info, &fstat(&input_file)?)
+        || !same_file_version(info, &fstat(source)?)
+    {
+        return Err("fixture changed while copying".into());
+    }
+    output.sync_all()?;
+    fchmod(&output, Mode::from_raw_mode(info.st_mode & 0o777))?;
+    output.sync_all()?;
+    budget.bytes += bytes;
+    Ok(())
+}
+
+fn copy_directory(
+    source: &OwnedFd,
+    target: &Directory,
+    prefix: &str,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<(), Failure> {
+    let before = fstat(source)?;
+    if !owned_directory(&before) || before.st_mode & 0o7000 != 0 || depth > MAX_DEPTH {
+        return Err("expected an owned bounded migration fixture tree".into());
+    }
+    let readable = openat(
+        source,
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    for entry in Dir::read_from(&readable)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .to_str()
+            .ok_or("migration path is not valid UTF-8")?;
+        if matches!(name, "." | "..") {
+            continue;
+        }
+        let relative = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        account_path(budget, &relative, name)?;
+        let child = pin(source.as_fd(), Path::new(name))?;
+        let info = fstat(&child)?;
+        match FileType::from_raw_mode(info.st_mode) {
+            FileType::Directory => {
+                if !owned_directory(&info) || info.st_mode & 0o7000 != 0 {
+                    return Err("migration directory is not owned or has special mode bits".into());
+                }
+                mkdirat(target.fd(), name, Mode::from_raw_mode(0o700))?;
+                let fd = openat2(
+                    target.fd(),
+                    Path::new(name),
+                    READ_DIRECTORY,
+                    Mode::empty(),
+                    CLOSED_TREE,
+                )?;
+                let destination = Directory::from_fd(fd);
+                copy_directory(&child, &destination, &relative, depth + 1, budget)?;
+            }
+            FileType::RegularFile => copy_regular(&child, &info, target, name, budget)?,
+            _ => {
+                return Err(
+                    "migration copy requires real directories and regular files only".into(),
+                );
+            }
+        }
+    }
+    if !same_file_version(&before, &fstat(source)?) {
+        return Err("fixture changed while copying its tree".into());
+    }
+    fchmod(target.fd(), Mode::from_raw_mode(before.st_mode & 0o777))?;
+    fsync(target.fd())?;
+    Ok(())
+}
+
+pub(super) fn copy_tree_path(
+    fixture: &Fixture<'_>,
+    source: &Path,
+    target: &Path,
+    beads: bool,
+    expected_digest: &str,
+) -> Result<(), Failure> {
+    let source_relative = source
+        .strip_prefix(fixture.path())
+        .map_err(|_| "migration source is outside the private fixture")?;
+    let source_fd = pin(fixture.root().fd(), source_relative)?;
+    let mut before_budget = Budget::default();
+    if tree_digest(&source_fd, beads, &mut before_budget)? != expected_digest {
+        return Err("migration source changed after preview".into());
+    }
+
+    let target_relative = target
+        .strip_prefix(fixture.path())
+        .map_err(|_| "migration target is outside the private fixture")?;
+    let parent_relative = target_relative
+        .parent()
+        .ok_or("migration target has no parent")?;
+    let name = target_relative
+        .file_name()
+        .and_then(|part| part.to_str())
+        .ok_or("migration target has an invalid name")?;
+    if name.is_empty() || matches!(name, "." | "..") || name.chars().any(char::is_control) {
+        return Err("migration target has an invalid name".into());
+    }
+    let parent = ensure_private_chain(fixture, parent_relative)?;
+    mkdirat(parent.fd(), name, Mode::from_raw_mode(0o700))?;
+
+    let result = (|| -> Result<(), Failure> {
+        let fd = openat2(
+            parent.fd(),
+            Path::new(name),
+            READ_DIRECTORY,
+            Mode::empty(),
+            CLOSED_TREE,
+        )?;
+        let destination = Directory::from_fd(fd);
+        let mut copy_budget = Budget::default();
+        copy_directory(&source_fd, &destination, "", 0, &mut copy_budget)?;
+
+        let staged_fd = pin(parent.fd(), Path::new(name))?;
+        let mut staged_budget = Budget::default();
+        let staged_digest = tree_digest(&staged_fd, beads, &mut staged_budget)?;
+        let mut after_budget = Budget::default();
+        let source_digest = tree_digest(&source_fd, beads, &mut after_budget)?;
+        if staged_digest != expected_digest || source_digest != expected_digest {
+            return Err("migration source changed or staged copy differs from preview".into());
+        }
+        fsync(parent.fd())?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(target);
+    }
+    result
 }
 
 // Match json.dumps(..., sort_keys=True) for the canonical Python plan digest.
@@ -436,3 +693,84 @@ mod tests {
         Ok(())
     }
 }
+    
+    #[test]
+    fn rooted_copy_preserves_regular_files_and_rejects_nested_symlinks() -> Result<(), Failure> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = std::env::temp_dir().join(format!(
+            "mcp-lab-rooted-migration-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir(&root)?;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        let source = root.join("source");
+        std::fs::create_dir(&source)?;
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o700))?;
+        let nested = source.join("nested");
+        std::fs::create_dir(&nested)?;
+        std::fs::write(nested.join("a.md"), b"bounded migration fixture")?;
+
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&root, true)?;
+            let digest = tree_digest_path(&fixture, &source, false)?;
+            let target = root.join("state/specs/staged/openspec");
+            copy_tree_path(&fixture, &source, &target, false, &digest)?;
+            assert_eq!(
+                std::fs::read(target.join("nested/a.md"))?,
+                b"bounded migration fixture"
+            );
+
+            let outside = root.join("outside.txt");
+            std::fs::write(&outside, b"must not be copied")?;
+            symlink(&outside, nested.join("leak.txt"))?;
+            assert!(tree_digest_path(&fixture, &source, false).is_err());
+            let blocked = root.join("state/specs/staged/blocked");
+            assert!(copy_tree_path(&fixture, &source, &blocked, false, &digest).is_err());
+            assert!(!blocked.exists());
+
+            let source_fd = pin(fixture.root().fd(), Path::new("source"))?;
+            let parent = ensure_private_chain(&fixture, Path::new("state/specs/staged"))?;
+            mkdirat(parent.fd(), "direct", Mode::from_raw_mode(0o700))?;
+            let target_fd = openat2(
+                parent.fd(),
+                Path::new("direct"),
+                READ_DIRECTORY,
+                Mode::empty(),
+                CLOSED_TREE,
+            )?;
+            let destination = Directory::from_fd(target_fd);
+            let mut budget = Budget::default();
+            assert!(copy_directory(&source_fd, &destination, "", 0, &mut budget).is_err());
+            drop(destination);
+            assert_eq!(std::fs::read(&outside)?, b"must not be copied");
+            let _ = std::fs::remove_dir_all(root.join("state/specs/staged/direct"));
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn rooted_digest_rejects_oversized_files() -> Result<(), Failure> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "mcp-lab-migration-size-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir(&root)?;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        let source = root.join("source");
+        std::fs::create_dir(&source)?;
+        let result = (|| -> Result<(), Failure> {
+            let file = std::fs::File::create(source.join("large.bin"))?;
+            file.set_len(MAX_FILE + 1)?;
+            let fixture = Fixture::open(&root, true)?;
+            assert!(tree_digest_path(&fixture, &source, false).is_err());
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&root);
+        result
+    }
+
