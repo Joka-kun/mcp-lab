@@ -32,7 +32,7 @@ GitHub Issues is an optional channel for bug reports and feature requests. For a
 uv sync --locked --no-dev
 . .venv/bin/activate
 python scripts/validate_components.py
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -t . -v
 python -m compileall -q src tests scripts
 uv pip check
 git diff --check
