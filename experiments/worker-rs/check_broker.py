@@ -1,7 +1,8 @@
 """Replay in-process Python BrokerService receipts through the Rust supervisor.
 
 Uses the project's private disposable Git fixture. Docker launch and removal
-are fakes. Never invokes a check, connects to a socket or uses a live registry.
+are fakes. Never invokes a check or uses a live registry. Rust replays sanitized receipts
+through a private test-only Unix socket, never the live Broker.
 """
 
 import json
@@ -177,7 +178,7 @@ class Traces(test_broker._BrokerTestCase):
         )
         self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
         self.assertIn("1 passed", run.stdout)
-        print(f"Compared {len(self.traces)} traces against {audited} audited calls; no Docker or socket.")
+        print(f"Compared {len(self.traces)} traces against {audited} audited calls through private Rust replay socket; no Docker or live Broker socket.")
 
 
 if __name__ == "__main__":

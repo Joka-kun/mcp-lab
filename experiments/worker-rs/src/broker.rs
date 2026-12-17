@@ -109,7 +109,7 @@ impl BrokerClient {
             .as_object_mut()
             .ok_or_else(|| BrokerError::protocol("broker response must be a JSON object"))?;
         match object.get("ok").and_then(Value::as_bool) {
-            Some(true) => {
+            Some(true) if !object.contains_key("error") => {
                 let result = object
                     .remove("result")
                     .ok_or_else(|| BrokerError::protocol("broker response omitted result"))?;
@@ -118,20 +118,24 @@ impl BrokerClient {
                 }
                 Ok(result)
             }
-            Some(false) => {
-                let error = object.get("error").and_then(Value::as_object);
+            Some(false) if !object.contains_key("result") => {
+                let error = object
+                    .get("error")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| BrokerError::protocol("broker response omitted error"))?;
                 let code = error
-                    .and_then(|value| value.get("code"))
+                    .get("code")
                     .and_then(Value::as_str)
-                    .unwrap_or("error");
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| BrokerError::protocol("broker error omitted code"))?;
                 let message = error
-                    .and_then(|value| value.get("message"))
+                    .get("message")
                     .and_then(Value::as_str)
-                    .unwrap_or("broker refused the request");
+                    .ok_or_else(|| BrokerError::protocol("broker error omitted message"))?;
                 Err(BrokerError::new(code, message))
             }
-            None => Err(BrokerError::protocol(
-                "broker response is missing a boolean ok field",
+            _ => Err(BrokerError::protocol(
+                "broker response has an invalid or contradictory envelope",
             )),
         }
     }
@@ -690,6 +694,28 @@ mod tests {
         ] {
             receipt["worker_id"] = json!(id);
             assert!(parse_worker_id(receipt.as_object().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn contradictory_start_refusal_cannot_release_a_slot() {
+        for response in [
+            b"{\"ok\":false,\"error\":{\"code\":\"admission\",\"message\":\"busy\"},\"result\":{}}\n".as_slice(),
+            b"{\"ok\":false,\"error\":{\"code\":\"admission\"}}\n",
+            b"{\"ok\":true,\"result\":{},\"error\":null}\n",
+        ] {
+            let directory = SocketDir::new();
+            let server = serve_once(&directory, response.to_vec());
+            let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+            let (mut supervisor, mut check, ticket) = start_ticket();
+            let error = client.exchange(&ticket, Some(&start_fields())).unwrap_err();
+            assert_eq!(error.code(), "protocol");
+            server.join().unwrap();
+            check.receive(&ticket, Reply::Uncertain).unwrap();
+            assert_eq!(check.take_request().unwrap().operation(), Operation::Status);
+            supervisor.request_stop();
+            assert_eq!(supervisor.in_flight(), 1);
+            assert_eq!(supervisor.exit_outcome(), None);
         }
     }
 

@@ -1,47 +1,70 @@
-//! Test-only adapter for check_broker.py. No transport or worker launch.
+//! Test-only Unix replay of sanitized receipts from check_broker.py.
+//! No Docker launch, live registry or actual Broker socket is accessed.
 use mcp_lab_worker_lifecycle::{
     Outcome, Supervisor,
-    check::{Disposition, Operation, Refusal, Reply, Target, WorkerState},
+    broker::BrokerClient,
+    check::{Disposition, Operation, Refusal, Reply, Target},
 };
 use serde_json::{Value, json};
-use std::num::NonZeroI32;
+use std::{
+    io::{BufRead, BufReader, Write},
+    num::NonZeroI32,
+    os::unix::net::UnixListener,
+    path::PathBuf,
+    thread,
+    time::Duration,
+};
 
-fn receipt(json: &Value) -> Reply {
-    if json.is_null() {
-        return Reply::Uncertain;
+struct SocketDir(PathBuf);
+
+impl SocketDir {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("mcp-trace-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
     }
-    if let Some(reason) = json.get("error") {
-        return Reply::StartRefused(match reason.as_str().unwrap() {
-            "admission" => Refusal::Admission,
-            "resource_impossible" => Refusal::Impossible,
-            "launch" => Refusal::Launch,
-            _ => panic!("unexpected Broker error"),
-        });
+
+    fn socket(&self) -> PathBuf {
+        self.0.join("b.sock")
     }
-    let id = json["worker_id"].as_str().unwrap();
-    let worker = u128::from_str_radix(id, 16).unwrap();
-    assert_eq!(format!("{worker:032x}"), id);
-    let state = json["state"].as_str().unwrap();
-    if let Some(cancelled) = json.get("cancelled") {
-        let accepted = cancelled.as_bool().unwrap();
-        assert!(!accepted || state == "cancelled");
-        return Reply::CancelAck(worker, accepted);
+}
+
+impl Drop for SocketDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
-    let exit = match &json["exit_code"] {
-        Value::Null => None,
-        n => Some(i32::try_from(n.as_i64().unwrap()).unwrap()),
+}
+
+fn replay_once(listener: &UnixListener, reply: &Value) -> thread::JoinHandle<Value> {
+    let listener = listener.try_clone().unwrap();
+    // Only the envelope is recreated; the actual Broker's sanitized receipt
+    // is passed verbatim through the same parser as the real worker client.
+    let response = if reply.is_null() {
+        None
+    } else if let Some(code) = reply.get("error") {
+        Some(json!({"ok": false, "error": {"code": code, "message": "disposable fixture"}}))
+    } else {
+        Some(json!({"ok": true, "result": reply}))
     };
-    Reply::Report(
-        worker,
-        match (state, exit) {
-            ("done", Some(0)) => WorkerState::Done,
-            ("running", None) => WorkerState::Running,
-            ("failed", Some(0)) => panic!("failed with zero exit"),
-            ("failed", code) => WorkerState::Failed(code.and_then(NonZeroI32::new)),
-            ("cancelled", code) => WorkerState::Cancelled(code),
-            _ => panic!("inconsistent worker result"),
-        },
-    )
+    thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request = serde_json::from_str(&line).unwrap();
+        if let Some(response) = response {
+            let stream = reader.get_mut();
+            serde_json::to_writer(&mut *stream, &response).unwrap();
+            stream.write_all(b"\n").unwrap();
+        }
+        request
+    })
 }
 
 #[test]
@@ -65,6 +88,9 @@ fn replay_disposable_broker_trace() {
         ("cancelled_launch_failure", 10, Failed(None)),
     ];
     assert_eq!(traces.as_object().unwrap().len(), cases.len());
+    let directory = SocketDir::new();
+    let listener = UnixListener::bind(directory.socket()).unwrap();
+    let client = BrokerClient::new(directory.socket(), Duration::from_secs(2)).unwrap();
     for (name, attempt, expected) in cases {
         let mut dispatcher = Supervisor::new(1.try_into().unwrap());
         let mut check = dispatcher.reserve_check(10, attempt).unwrap();
@@ -86,7 +112,22 @@ fn replay_disposable_broker_trace() {
             };
             assert_eq!(row["operation"], operation, "{name}");
             assert_eq!(row["lookup"], lookup, "{name}");
-            check.receive(&ticket, receipt(&row["reply"])).unwrap();
+            let server = replay_once(&listener, &row["reply"]);
+            let fields = json!({});
+            let reply = client.exchange(
+                &ticket,
+                (ticket.operation() == Operation::Start).then_some(&fields),
+            );
+            let reply = if row["reply"].is_null() {
+                assert_eq!(reply.unwrap_err().code(), "protocol", "{name}");
+                Reply::Uncertain
+            } else {
+                reply.unwrap_or_else(|error| panic!("{name}: {error}"))
+            };
+            let mut expected = lookup;
+            expected["operation"] = json!(operation);
+            assert_eq!(server.join().unwrap(), expected, "{name}");
+            check.receive(&ticket, reply).unwrap();
             assert_eq!(dispatcher.in_flight(), 1);
         }
         dispatcher
