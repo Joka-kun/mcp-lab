@@ -882,3 +882,65 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
     assert_eq!(fs::read(&lab.db).unwrap(), before);
     assert!(!lab.socket.exists());
 }
+
+#[test]
+fn live_full_host_targets_without_gateway_uses_static_socket() {
+    let lab = Lab::new();
+    let socket = lab._home.path().join("host.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let config =
+        json!({"test-host":socket, "another":lab._home.path().join("unused.sock")}).to_string();
+    let before = fs::read(&lab.db).unwrap();
+
+    let mut cmd = Session::command();
+    cmd.env("HOME", lab._home.path())
+        .env("MCP_LAB_STATE_DIR", &lab.root)
+        .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
+        .env("MCP_LAB_HOST_SOCKETS", &config)
+        .args(["server", "run", "--live-writable"]);
+    let mut full = Session::connect(cmd, &[], true);
+    let expected = json!({"targets":["another","test-host"]});
+    assert_eq!(invoke(&mut full, "host_targets"), expected);
+    assert_eq!(
+        full.call("host_targets", json!({"target":null}))["result"]["structuredContent"],
+        expected
+    );
+    let worker = thread::spawn(move || {
+        let start = Instant::now();
+        let mut client = loop {
+            match listener.accept() {
+                Ok((client, _)) => break client,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && start.elapsed() < Duration::from_secs(5) =>
+                {
+                    thread::sleep(Duration::from_millis(2))
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(&client).read_line(&mut line).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({"action":"list"})
+        );
+        writeln!(
+            client,
+            "{}",
+            json!({"ok":true,"host":"isolated","user":"test","home":"/home/test","os":"Linux"})
+        )
+        .unwrap();
+    });
+    let reply = full.call("host_targets", json!({"target":"test-host"}));
+    worker.join().unwrap();
+    assert_eq!(
+        reply["result"]["structuredContent"],
+        json!({"ok":true,"host":"isolated","user":"test","home":"/home/test","os":"Linux"})
+    );
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+}
