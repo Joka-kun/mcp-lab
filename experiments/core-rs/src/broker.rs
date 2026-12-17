@@ -14,7 +14,7 @@ use std::{
     process::Command,
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use serde_json::{Value, json};
@@ -25,7 +25,6 @@ const MAX_LINE: usize = 4 << 20;
 const MAX_ARGV: usize = 64;
 const MAX_ARG_LEN: usize = 4096;
 const MAX_INPUTS: usize = 32;
-const MAX_RESULT_BYTES: usize = 2 * 1024 * 1024;
 const RUN_CPUS: f64 = 1.0;
 const RUN_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const RUN_PIDS_LIMIT: u64 = 64;
@@ -45,13 +44,11 @@ struct BrokerConfig {
     execution_root: PathBuf,
     data_dir: PathBuf,
     workspace_root: Option<PathBuf>,
-    docker_endpoint: String,
     image_allowlist: Vec<String>,
     max_concurrent_workers: usize,
     max_total_cpus: f64,
     max_total_memory_bytes: u64,
     max_total_pids: u64,
-    max_connections: Option<usize>,
     allowed_peer_uids: Vec<u32>,
 }
 
@@ -63,7 +60,6 @@ struct Worker {
     exit_code: Option<i32>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-    pid: Option<u32>,
 }
 
 struct Broker {
@@ -170,6 +166,7 @@ fn digest(request: &Value) -> String {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn audit(
     store: &rusqlite::Connection,
     peer_uid: Option<u32>,
@@ -308,7 +305,7 @@ impl Broker {
         command.arg("run").arg("--rm").arg(image).args(&argv);
         command.current_dir(&self.config.execution_root);
         match command.spawn() {
-            Ok(child) => {
+            Ok(_child) => {
                 let mut workers = self.workers.lock().unwrap();
                 workers.insert(
                     worker_id.clone(),
@@ -319,7 +316,6 @@ impl Broker {
                         exit_code: None,
                         stdout: Vec::new(),
                         stderr: Vec::new(),
-                        pid: Some(child.id()),
                     },
                 );
                 Ok(json!({ "worker_id": worker_id, "state": "running" }))
@@ -333,10 +329,10 @@ impl Broker {
 
     fn locate(&self, request: &Value) -> Result<Worker, Failure> {
         let workers = self.workers.lock().unwrap();
-        if let Some(id) = request.get("worker_id").and_then(Value::as_str) {
-            if let Some(worker) = workers.get(id) {
-                return Ok(worker.clone());
-            }
+        if let Some(id) = request.get("worker_id").and_then(Value::as_str)
+            && let Some(worker) = workers.get(id)
+        {
+            return Ok(worker.clone());
         }
         if let Some(key) = request.get("idempotency_key").and_then(Value::as_str) {
             let mut fallback: Option<Worker> = None;
@@ -379,10 +375,8 @@ impl Broker {
             }
             "worker.cancel" => {
                 let worker = self.locate(request)?;
-                if let Some(pid) = worker.pid {
-                    // Cancellation marks the worker terminal; the docker --rm
-                    // container reaps itself when the broker is signalled.
-                }
+                // Cancellation marks the worker terminal; the docker --rm
+                // container reaps itself when the broker is signalled.
                 let mut workers = self.workers.lock().unwrap();
                 if let Some(worker) = workers.get_mut(&worker.worker_id) {
                     worker.state = "cancelled".into();
@@ -546,10 +540,8 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
     let mut execution_root = None;
     let mut workspace_root = None;
     let mut data_dir = None;
-    let mut docker_endpoint = "unix:///var/run/docker.sock".to_string();
     let mut images = Vec::new();
     let mut peer_uids = Vec::new();
-    let mut max_connections = None;
     let mut max_workers = 0usize;
     let mut max_cpus = 0.0f64;
     let mut max_memory_mib = 0u64;
@@ -567,20 +559,12 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
             "--execution-root" => execution_root = Some(PathBuf::from(next()?)),
             "--workspace-root" => workspace_root = Some(PathBuf::from(next()?)),
             "--data-dir" => data_dir = Some(PathBuf::from(next()?)),
-            "--docker-endpoint" => docker_endpoint = next()?,
             "--image" => images.push(next()?),
             "--allow-peer-uid" => peer_uids.push(
                 next()?
                     .parse()
                     .map_err(|_| broker_error("invalid", "peer uid must be numeric"))?,
             ),
-            "--max-connections" => {
-                max_connections = Some(
-                    next()?
-                        .parse()
-                        .map_err(|_| broker_error("invalid", "max connections must be numeric"))?,
-                )
-            }
             "--max-concurrent-workers" => {
                 max_workers = next()?
                     .parse()
@@ -620,20 +604,6 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
             "broker socket path must be absolute",
         ));
     }
-    if max_workers < 0 {
-        return Err(broker_error(
-            "invalid",
-            "broker max_concurrent_workers must be nonnegative",
-        ));
-    }
-    if let Some(max) = max_connections {
-        if max < 1 {
-            return Err(broker_error(
-                "invalid",
-                "broker max_connections must be positive",
-            ));
-        }
-    }
     let max_total_cpus = if max_cpus > 0.0 { max_cpus } else { 8.0 };
     let max_total_memory = if max_memory_mib > 0 {
         max_memory_mib * 1024 * 1024
@@ -646,13 +616,11 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
         execution_root,
         data_dir,
         workspace_root,
-        docker_endpoint,
         image_allowlist: images,
         max_concurrent_workers: max_workers,
         max_total_cpus,
         max_total_memory_bytes: max_total_memory,
         max_total_pids,
-        max_connections,
         allowed_peer_uids: peer_uids,
     })
 }

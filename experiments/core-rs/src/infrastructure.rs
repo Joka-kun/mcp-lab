@@ -3786,10 +3786,10 @@ pub(super) fn infrastructure_register(
     let normalized_name = validate_name(name)?;
     validate_endpoint(endpoint)?;
     if endpoint != "local" {
-        if !host_key_sha256.is_some_and(|sha| sha256_valid(sha)) {
+        if !host_key_sha256.is_some_and(sha256_valid) {
             return Err("remote targets require a pinned host-key SHA-256".into());
         }
-        if !credential_ref.is_some_and(|cred| identifier_valid(cred)) {
+        if !credential_ref.is_some_and(identifier_valid) {
             return Err("remote targets require a valid credential reference".into());
         }
     } else if host_key_sha256.is_some() || credential_ref.is_some() {
@@ -3848,5 +3848,5 @@ pub(super) fn infrastructure_register(
 
 fn register_database() -> Result<Connection, Failure> {
     let dir = std::env::var_os("MCP_LAB_SPIKE_DIR").ok_or("MCP_LAB_SPIKE_DIR is required")?;
-    Ok(crate::fixture::Fixture::open(Path::new(&dir), true)?.database()?)
+    crate::fixture::Fixture::open(Path::new(&dir), true)?.database()
 }

@@ -1517,7 +1517,7 @@ pub(super) fn lab_restore_beads(
         )
         .map_err(|_| "unknown workspace ID".to_string())?
     };
-    let (source, records): (std::path::PathBuf, Map<String, Value>) =
+    let (source, _records): (std::path::PathBuf, Map<String, Value>) =
         if let Some(stores) = manifest.get("beads_stores").and_then(Value::as_object) {
             let entry = stores.get(workspace_id).and_then(Value::as_object).ok_or(
                 "Beads restore requires an export captured for the original registered workspace",

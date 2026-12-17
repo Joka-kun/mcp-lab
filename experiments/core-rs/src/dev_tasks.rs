@@ -1133,35 +1133,6 @@ pub(super) fn claim_task(
     Ok(payload)
 }
 
-/// Close a claimed Beads task for `principal`, appending the completion reason.
-pub(super) fn complete_task(
-    fixture: &Fixture<'_>,
-    workspace_id: &str,
-    task_id: &str,
-    principal: &str,
-    reason: &str,
-) -> Result<Payload, Failure> {
-    let mut store = Store::load_mut(fixture, workspace_id)?;
-    if !task_id_valid(task_id) {
-        return Err(err("use a valid Beads task ID"));
-    }
-    let current = store.find(task_id)?;
-    if current.status != "in_progress" || current.assignee != principal {
-        return Err(err("Beads task is not claimed by this principal"));
-    }
-    let reason = bounded_text(reason, "completion reason", 4000)?;
-    let task = store.find_mut(task_id)?;
-    task.status = "closed".to_owned();
-    task.notes = if task.notes.is_empty() {
-        reason.to_owned()
-    } else {
-        format!("{}\n{}", task.notes, reason)
-    };
-    let payload = Payload::object(json!({"closed": true, "task": project(task, false)}))?;
-    store.save()?;
-    Ok(payload)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

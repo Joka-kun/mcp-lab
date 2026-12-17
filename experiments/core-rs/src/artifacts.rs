@@ -1063,9 +1063,8 @@ pub(super) fn activate_component(
         .ok()
         .flatten()
     });
-    match evidence_binary {
-        None => return Err("component candidate is not installed from the trusted catalog".into()),
-        Some(_) => {}
+    if evidence_binary.is_none() {
+        return Err("component candidate is not installed from the trusted catalog".into());
     }
     let health = component_health(project_root, component_id, Some(version))?;
     if health["status"] != "healthy" {
