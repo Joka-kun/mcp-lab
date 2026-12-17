@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from catalog_parity import stdio
-from check import RUST, SNAPSHOT, call_params, fixture
+from check import RUST, SNAPSHOT, call_params, concurrent_reads, fixture
 from mcp_lab import beads
 
 
@@ -123,6 +123,20 @@ class NativeBeads(unittest.TestCase):
                 self.assertEqual(rows(call("dev_tasks")), ready)
                 for case, want in zip(cases, expected, strict=True):
                     self.assertEqual(rows(call("dev_task_search", **case)), want)
+
+                # The sealed executable cache must not serialize independent
+                # native Beads invocations or share one memfd read offset.
+                search_args = {"workspace_id": wid, "query": "native"}
+                expected_concurrent = session.request(
+                    "tools/call", call_params("dev_task_search", search_args)
+                )
+                self.assertFalse(expected_concurrent.get("isError"), expected_concurrent)
+                latencies, elapsed = concurrent_reads(
+                    session, "dev_task_search", 4, expected_concurrent,
+                    arguments=search_args,
+                )
+                self.assertEqual(len(latencies), 4)
+                self.assertGreater(elapsed, 0)
                 for invalid in ("../native", "00000000-0000-0000-0000-000000000000", "alpha"):
                     self.assertTrue(call("dev_tasks", invalid)["isError"])
                 self.assertTrue(call("dev_task_create", title="bad", description="bad",
