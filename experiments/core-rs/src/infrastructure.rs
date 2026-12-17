@@ -296,14 +296,33 @@ fn parse_reply(response: &[u8]) -> Result<Value, HostError> {
 }
 
 fn timeout_of(payload: &Value) -> Result<u64, HostError> {
-    let seconds = payload
-        .get("timeout_seconds")
-        .and_then(Value::as_i64)
-        .unwrap_or(30);
+    let invalid = || HostError("timeout must be between 1 and 600 seconds");
+    let seconds = match payload.get("timeout_seconds") {
+        None => 30,
+        Some(value) => value.as_u64().ok_or_else(invalid)?,
+    };
     if !(1..=600).contains(&seconds) {
-        return Err(HostError("timeout must be between 1 and 600 seconds"));
+        return Err(invalid());
     }
-    Ok(seconds as u64)
+    Ok(seconds)
+}
+
+fn gateway_device_names(
+    static_sockets: &BTreeMap<String, String>,
+    reply: &Value,
+) -> Result<Vec<String>, HostError> {
+    let targets = reply
+        .get("targets")
+        .and_then(Value::as_array)
+        .filter(|_| reply["ok"] == Value::Bool(true))
+        .ok_or(HostError("invalid SSH device list"))?;
+    let mut names: std::collections::BTreeSet<String> = static_sockets.keys().cloned().collect();
+    for target in targets {
+        names.insert(host_name(
+            target.as_str().ok_or(HostError("invalid SSH device list"))?,
+        )?);
+    }
+    Ok(names.into_iter().collect())
 }
 
 fn host_request(target: Option<&str>, payload: &Value) -> Result<Value, HostError> {
@@ -311,28 +330,16 @@ fn host_request(target: Option<&str>, payload: &Value) -> Result<Value, HostErro
     let gateway = gateway_socket()?;
     let action = payload.get("action").and_then(Value::as_str);
     if target.is_none() && action == Some("devices") {
-        let mut names: Vec<String> = static_sockets.keys().cloned().collect();
         if let Some(gateway) = &gateway {
             match exchange(
                 gateway,
                 &json!({"action": "devices"}),
                 Duration::from_secs(5),
-            ) {
-                Ok(reply) => {
-                    let targets = reply.get("targets").and_then(Value::as_array);
-                    let Some(targets) = targets.filter(|t| reply["ok"] == Value::Bool(true)) else {
-                        return Ok(json!({
-                            "targets": sorted(&static_sockets),
-                            "warning": "SSH list unavailable, showing static hosts only",
-                        }));
-                    };
-                    for name in targets {
-                        names.push(host_name(
-                            name.as_str().ok_or(HostError("invalid SSH device list"))?,
-                        )?);
-                    }
-                }
-                Err(HostError(_)) => {
+            )
+            .and_then(|reply| gateway_device_names(&static_sockets, &reply))
+            {
+                Ok(names) => return Ok(json!({"targets": names})),
+                Err(_) => {
                     return Ok(json!({
                         "targets": sorted(&static_sockets),
                         "warning": "SSH list unavailable, showing static hosts only",
@@ -340,8 +347,7 @@ fn host_request(target: Option<&str>, payload: &Value) -> Result<Value, HostErro
                 }
             }
         }
-        names.sort();
-        return Ok(json!({"targets": names}));
+        return Ok(json!({"targets": sorted(&static_sockets)}));
     }
     let name = host_name(target.ok_or(HostError("unknown host target"))?)?;
     if matches!(action, Some("add") | Some("remove")) {
@@ -378,9 +384,7 @@ fn host_request(target: Option<&str>, payload: &Value) -> Result<Value, HostErro
 }
 
 fn sorted(map: &BTreeMap<String, String>) -> Vec<String> {
-    let mut names: Vec<String> = map.keys().cloned().collect();
-    names.sort();
-    names
+    map.keys().cloned().collect()
 }
 
 /// host_call: require write is enforced by the caller profile in main.rs.
@@ -3348,6 +3352,54 @@ mod host_frame_tests {
         }
         assert!(host_name(&"я".repeat(64)).is_ok());
         assert!(host_name(&"я".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn host_timeout_rejects_explicit_non_integer_values() {
+        assert_eq!(timeout_of(&json!({})).unwrap(), 30);
+        for seconds in [1, 30, 600] {
+            assert_eq!(
+                timeout_of(&json!({"timeout_seconds": seconds})).unwrap(),
+                seconds
+            );
+        }
+        for invalid in [
+            json!(null),
+            json!(true),
+            json!("30"),
+            json!(30.0),
+            json!(0),
+            json!(-1),
+            json!(601),
+            json!(u64::MAX),
+        ] {
+            assert!(timeout_of(&json!({"timeout_seconds": invalid})).is_err());
+        }
+    }
+
+    #[test]
+    fn gateway_devices_deduplicate_and_reject_invalid_lists() {
+        let sockets = BTreeMap::from([
+            ("alpha".to_owned(), "/tmp/a".to_owned()),
+            ("минипк".to_owned(), "/tmp/b".to_owned()),
+        ]);
+        assert_eq!(
+            gateway_device_names(
+                &sockets,
+                &json!({"ok":true,"targets":["alpha","beta","beta","минипк"]})
+            )
+            .unwrap(),
+            ["alpha", "beta", "минипк"]
+        );
+        for invalid in [
+            json!({"ok":false,"targets":[]}),
+            json!({"ok":true,"targets":null}),
+            json!({"ok":true,"targets":["valid",42]}),
+            json!({"ok":true,"targets":["valid","_bad"]}),
+        ] {
+            assert!(gateway_device_names(&sockets, &invalid).is_err());
+        }
+        assert_eq!(sorted(&sockets), ["alpha", "минипк"]);
     }
 
     #[test]
