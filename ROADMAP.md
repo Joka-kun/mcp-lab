@@ -1,6 +1,6 @@
 # MCP Lab roadmap
 
-Updated 2026-12-16 · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md)
+Updated 2026-12-17 · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md)
 
 ## Current milestone · 0.3.0
 
@@ -106,6 +106,8 @@ private operator journal holds deployment receipts and rollback details.
   baseline when private Beads stores or migration receipts are not backed up.
 
 ## Next qualification
+
+- Broker idle healthcheck: same-image isolated A/B (20 × 1s samples, 0.1 CPU) measured 2s = 2.43%, 5s = 1.15%, no probe = 0.00%. Candidate: 5s interval / 12 retries preserves the nominal ~60s failure window. Tracked in Beads `mcplab-0c41166691606691`; CI and fault-injection qualification pending. Production unchanged.
 
 - Compare v10 queue reads and write costs on representative datasets.
   Keep a pre-migration snapshot: v9 cannot open a v10 registry.
