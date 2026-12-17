@@ -269,16 +269,20 @@ fn read_manifest(bundle: &Directory) -> Result<(Map<String, Value>, &'static str
         .get("files")
         .and_then(Value::as_object)
         .ok_or(LabError("backup manifest or file checksums do not match"))?;
+    let database = backup_database(files)?;
+    Ok((manifest, database))
+}
+
+fn backup_database(files: &Map<String, Value>) -> Result<&'static str, Failure> {
     // Exactly one root registry. Never guess from a suffix or prefer one of two.
-    let database = match (
+    match (
         files.contains_key(WRITABLE_DATABASE),
         files.contains_key(STATE_DATABASE),
     ) {
-        (true, false) => WRITABLE_DATABASE,
-        (false, true) => STATE_DATABASE,
-        _ => return Err(LabError("backup manifest or file checksums do not match").into()),
-    };
-    Ok((manifest, database))
+        (true, false) => Ok(WRITABLE_DATABASE),
+        (false, true) => Ok(STATE_DATABASE),
+        _ => Err(LabError("backup manifest or file checksums do not match").into()),
+    }
 }
 
 fn open_regular(dir: &impl rustix::fd::AsFd, name: &str) -> Result<File, Failure> {
@@ -497,7 +501,11 @@ fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
         Mode::empty(),
     )?;
     copy_tree(&root, &content, BACKUP_DIR)?;
-    let files = inventory(&Directory::from_fd(content))?;
+    let content = Directory::from_fd(content);
+    let files = inventory(&content)?;
+    // Reject an unverifiable registry before publishing the manifest.
+    let database = backup_database(&files)?;
+    check_database(&content.open_file(database, u64::MAX)?)?;
     let manifest = json!({
         "schema": 1,
         "state_dir": STATE_DIR_STAMP,
@@ -972,6 +980,35 @@ mod backup_tests {
         assert_eq!(serde_json::from_slice::<Value>(&bytes)?, valid);
         assert!(write_backup_manifest(&fd, &json!({})).is_err());
         assert_eq!(std::fs::read(root.join(MANIFEST))?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn backup_create_refuses_invalid_registry_before_manifest() -> Result<(), Failure> {
+        use std::os::unix::fs::DirBuilderExt;
+
+        for scenario in ["missing", "ambiguous", "corrupt"] {
+            let root = std::env::temp_dir().join(format!("mcp-lab-backup-test-{}", Uuid::new_v4()));
+            std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+            struct Cleanup<'a>(&'a std::path::Path);
+            impl Drop for Cleanup<'_> {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_dir_all(self.0);
+                }
+            }
+            let _cleanup = Cleanup(&root);
+            if scenario == "ambiguous" {
+                for name in [STATE_DATABASE, WRITABLE_DATABASE] {
+                    let db = rusqlite::Connection::open(root.join(name))?;
+                    db.execute_batch("CREATE TABLE sample(value INTEGER);")?;
+                }
+            } else if scenario == "corrupt" {
+                std::fs::write(root.join(STATE_DATABASE), vec![0x42; 4096])?;
+            }
+            let fixture = Fixture::open(&root, false)?;
+            assert!(create_backup(&fixture).is_err(), "{scenario}");
+            assert!(list_backups(&fixture)?.is_empty(), "{scenario}");
+        }
         Ok(())
     }
 
