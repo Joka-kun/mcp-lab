@@ -319,7 +319,9 @@ fn gateway_device_names(
     let mut names: std::collections::BTreeSet<String> = static_sockets.keys().cloned().collect();
     for target in targets {
         names.insert(host_name(
-            target.as_str().ok_or(HostError("invalid SSH device list"))?,
+            target
+                .as_str()
+                .ok_or(HostError("invalid SSH device list"))?,
         )?);
     }
     Ok(names.into_iter().collect())
