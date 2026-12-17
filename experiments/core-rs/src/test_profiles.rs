@@ -413,7 +413,11 @@ mod helper_tests {
             .collect();
         assert_eq!(
             pairs,
-            [("z", "3"), ("a", "2"), ("b", "123456789012345678901234567890")]
+            [
+                ("z", "3"),
+                ("a", "2"),
+                ("b", "123456789012345678901234567890")
+            ]
         );
         assert!(object("{}", "invalid", "shape").unwrap().is_empty());
         for raw in ["null", "[]", "true", "1", r#""text""#] {
