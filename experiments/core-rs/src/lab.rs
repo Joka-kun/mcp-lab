@@ -257,7 +257,11 @@ fn resolve_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Directory, F
 
 fn read_manifest(bundle: &Directory) -> Result<(Map<String, Value>, &'static str), Failure> {
     let raw = bundle.read_file(MANIFEST, MAX_MANIFEST)?;
-    let Value::Object(manifest) = serde_json::from_slice(&raw)? else {
+    parse_backup_manifest(&raw)
+}
+
+fn parse_backup_manifest(raw: &[u8]) -> Result<(Map<String, Value>, &'static str), Failure> {
+    let Value::Object(manifest) = crate::workflow_runs::parse_unique_json(raw)? else {
         return Err(LabError("unsupported backup manifest schema version").into());
     };
     if manifest.get("schema") != Some(&json!(1)) {
@@ -1022,6 +1026,33 @@ mod bounded_io_tests {
 mod backup_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn backup_manifest_rejects_duplicate_fields() -> Result<(), Failure> {
+        for raw in [
+            br#"{"schema":2,"schema":1,"files":{"state.sqlite3":"digest"}}"#.as_slice(),
+            br#"{"schema":1,"files":{},"files":{"state.sqlite3":"digest"}}"#.as_slice(),
+            br#"{"schema":1,"files":{"state.sqlite3":"wrong","state.sqlite3":"digest"}}"#
+                .as_slice(),
+            br#"{"schema":1,"files":{"state.sqlite3":"wrong","state\u002esqlite3":"digest"}}"#
+                .as_slice(),
+        ] {
+            assert!(
+                parse_backup_manifest(raw).is_err(),
+                "duplicate manifest field accepted"
+            );
+        }
+        let (manifest, database) = parse_backup_manifest(
+            br#"{"schema":1,"files":{"state.sqlite3":"digest"},"created_at":1}"#,
+        )?;
+        assert_eq!(database, STATE_DATABASE);
+        assert_eq!(manifest["files"][STATE_DATABASE], "digest");
+        let (_, database) = parse_backup_manifest(
+            br#"{"schema":1,"files":{"workspace-fixture-write.sqlite3":"digest"}}"#,
+        )?;
+        assert_eq!(database, WRITABLE_DATABASE);
+        Ok(())
+    }
 
     #[test]
     fn backup_quick_check_rejects_multiple_integrity_errors() -> Result<(), Failure> {
