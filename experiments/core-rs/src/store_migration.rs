@@ -50,6 +50,15 @@ impl fmt::Display for PreviewError {
 }
 impl std::error::Error for PreviewError {}
 
+/// Deterministic fault-injection hook: `MCP_LAB_FAULT_INJECT=<stage>` fails
+/// the named migration/rollback stage without sleeps or race timing.
+pub(super) fn fault_inject(stage: &str) -> bool {
+    std::env::var("MCP_LAB_FAULT_INJECT")
+        .as_deref()
+        .map(|value| value == stage)
+        .unwrap_or(false)
+}
+
 #[derive(Serialize)]
 struct Kind {
     kind: &'static str,
@@ -517,6 +526,12 @@ pub(super) fn rename_path(
     if !safe_component(source_name) || !safe_component(target_name) {
         return Err("invalid migration rename entry".into());
     }
+    if fault_inject("migration-quarantine-rename") && matches!(source_name, ".beads" | "openspec") {
+        return Err("injected migration quarantine rename failure".into());
+    }
+    if fault_inject("rollback-restore-rename") && matches!(target_name, ".beads" | "openspec") {
+        return Err("injected rollback restore rename failure".into());
+    }
     let source_parent = open_relative_directory(fixture, source_parent_relative)?;
     let target_parent = open_relative_directory(fixture, target_parent_relative)?;
     rename_child(&source_parent, source_name, &target_parent, target_name)
@@ -743,6 +758,9 @@ pub(super) fn copy_tree_path(
     with_staged_copy(&parent, name, |pinned, destination| {
         let mut copy_budget = Budget::default();
         copy_directory(&source_fd, destination, "", 0, &mut copy_budget)?;
+        if fault_inject("migration-digest-after-staging") {
+            return Err("injected migration digest failure after staging".into());
+        }
 
         let mut staged_budget = Budget::default();
         let staged_digest = tree_digest(pinned, beads, &mut staged_budget)?;

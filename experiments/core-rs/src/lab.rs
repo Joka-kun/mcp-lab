@@ -423,6 +423,9 @@ fn copy_backup_file(
     }
     let size = u64::try_from(before.st_size)?;
     output.set_len(0)?;
+    if crate::store_migration::fault_inject("backup-mid-copy") {
+        return Err(LabError("injected backup copy failure").into());
+    }
     let mut bounded = input.take(size);
     let copied = std::io::copy(&mut bounded, output)?;
     let after = rustix::fs::fstat(bounded.get_ref())?;
@@ -629,6 +632,9 @@ fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, F
         return Err(LabError("restore requires the original absolute MCP Lab state path").into());
     }
     let content = verified_content(&bundle, &manifest, database)?;
+    if crate::store_migration::fault_inject("restore-before-mutation") {
+        return Err(LabError("injected restore failure before live mutation").into());
+    }
     // This fixture merges the whole bundled tree, including its synthetic Beads store.
     let root = fixture.root().fd();
     for name in [STATE_DATABASE, "runs"] {
