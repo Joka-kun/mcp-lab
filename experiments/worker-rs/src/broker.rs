@@ -1,172 +1,5 @@
-//! Bounded Unix-socket client for the MCP Lab Broker.
-//!
-//! The Broker remains the authority for workspace binding, image allowlists,
-//! resource admission and execution. This client only transports one validated
-//! request and translates its receipt into the worker check state machine.
-use crate::check::{Operation, Refusal, Reply, Target, Ticket, WorkerId, WorkerState};
-use rustix::{
-    event::{PollFd, PollFlags, Timespec, poll},
-    fs::{AtFlags, FileType, Mode, OFlags, Stat, open, statat},
-    io::Errno,
-    net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with, sockopt},
-    process::geteuid,
-};
-use serde_json::{Map, Value};
-use std::io::{self, Read, Write};
-use std::num::NonZeroI32;
-use std::os::fd::{AsFd, AsRawFd};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
-const MAX_LINE_BYTES: usize = 4 << 20;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BrokerError {
-    code: String,
-    message: String,
-}
-
-impl BrokerError {
-    fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            code: code.into(),
-            message: message.into(),
-        }
-    }
-
-    fn io(operation: &str, error: io::Error) -> Self {
-        let code = match error.kind() {
-            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => "timeout",
-            _ => "transport",
-        };
-        Self::new(code, format!("broker {operation} failed: {error}"))
-    }
-
-    fn protocol(message: impl Into<String>) -> Self {
-        Self::new("protocol", message)
-    }
-
-    pub fn code(&self) -> &str {
-        &self.code
-    }
-
-    pub fn message(&self) -> &str {
-        &self.message
-    }
-}
-
-impl std::fmt::Display for BrokerError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}: {}", self.code, self.message)
-    }
-}
-
-impl std::error::Error for BrokerError {}
-
-#[derive(Clone, Debug)]
-pub struct BrokerClient {
-    socket_path: PathBuf,
-    timeout: Duration,
-}
-
-impl BrokerClient {
-    pub fn new(socket_path: impl Into<PathBuf>, timeout: Duration) -> Result<Self, BrokerError> {
-        let socket_path = socket_path.into();
-        if !socket_path.is_absolute() {
-            return Err(BrokerError::new(
-                "invalid",
-                "broker socket path must be absolute",
-            ));
-        }
-        if timeout.is_zero() {
-            return Err(BrokerError::new(
-                "invalid",
-                "broker timeout must be greater than zero",
-            ));
-        }
-        Ok(Self {
-            socket_path,
-            timeout,
-        })
-    }
-
-    /// Send one JSON object and receive one bounded JSON-line response.
-    pub fn call(&self, request: &Value) -> Result<Value, BrokerError> {
-        if !request.is_object() {
-            return Err(BrokerError::new(
-                "invalid",
-                "broker request must be a JSON object",
-            ));
-        }
-        let encoded = encode_request(request)?;
-
-        // One budget for connect, partial writes and partial reads.
-        let started = Instant::now();
-        let mut stream = connect_broker(&self.socket_path, started, self.timeout)?;
-        write_frame(&mut stream, &encoded, started, self.timeout)?;
-        // Do not retain up to one wire budget of request bytes while waiting
-        // for the reply. The original request remains owned by the caller.
-        drop(encoded);
-        let mut payload: Value = {
-            let frame = read_frame(&mut stream, started, self.timeout)?;
-            serde_json::from_slice(&frame)
-                .map_err(|_| BrokerError::protocol("broker sent invalid JSON"))?
-        };
-        let object = payload
-            .as_object_mut()
-            .ok_or_else(|| BrokerError::protocol("broker response must be a JSON object"))?;
-        match object.get("ok").and_then(Value::as_bool) {
-            Some(true) if !object.contains_key("error") => {
-                let result = object
-                    .remove("result")
-                    .ok_or_else(|| BrokerError::protocol("broker response omitted result"))?;
-                if !result.is_object() {
-                    return Err(BrokerError::protocol("broker result must be a JSON object"));
-                }
-                Ok(result)
-            }
-            Some(false) if !object.contains_key("result") => {
-                let error = object
-                    .get("error")
-                    .and_then(Value::as_object)
-                    .ok_or_else(|| BrokerError::protocol("broker response omitted error"))?;
-                let code = error
-                    .get("code")
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| BrokerError::protocol("broker error omitted code"))?;
-                let message = error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| BrokerError::protocol("broker error omitted message"))?;
-                Err(BrokerError::new(code, message))
-            }
-            _ => Err(BrokerError::protocol(
-                "broker response has an invalid or contradictory envelope",
-            )),
-        }
-    }
-
-    /// Execute the current state-machine ticket. Start-only fields are supplied
-    /// by the caller; identity and operation always come from the ticket.
-    pub fn exchange(
-        &self,
-        ticket: &Ticket,
-        start_fields: Option<&Value>,
-    ) -> Result<Reply, BrokerError> {
-        let operation = operation_name(ticket.operation());
-        let mut request = match (ticket.operation(), start_fields) {
-            (Operation::Start, Some(fields)) => fields.as_object().cloned().ok_or_else(|| {
-                BrokerError::new("invalid", "worker.start fields must be an object")
-            })?,
-            (Operation::Start, None) => {
-                return Err(BrokerError::new(
-                    "invalid",
-                    "worker.start requires its validated execution fields",
-                ));
-            }
-            (_, Some(_)) => {
+[... output truncated ...]
+ => {
                 return Err(BrokerError::new(
                     "invalid",
                     "only worker.start accepts execution fields",
@@ -352,6 +185,10 @@ fn connect_broker(
         }
         Err(error) => return Err(BrokerError::io("connect", error.into())),
     }
+    // Path ownership and inode stability do not authenticate the process
+    // accepting the connection. Compare the kernel-reported peer UID with
+    // the same effective UID required by socket_stat, before any write.
+    verify_peer_uid(&fd, geteuid().as_raw())?;
     let after = socket_stat(&dir, name)?;
     if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) {
         return Err(BrokerError::new(
@@ -365,6 +202,18 @@ fn connect_broker(
         .set_nonblocking(false)
         .map_err(|error| BrokerError::io("socket mode", error))?;
     Ok(stream)
+}
+
+fn verify_peer_uid(fd: impl AsFd, expected: u32) -> Result<(), BrokerError> {
+    let credentials = sockopt::socket_peercred(fd)
+        .map_err(|error| BrokerError::io("peer credentials", error.into()))?;
+    if credentials.uid.as_raw() != expected {
+        return Err(BrokerError::new(
+            "untrusted_peer",
+            "broker peer UID mismatch",
+        ));
+    }
+    Ok(())
 }
 
 fn write_frame(
@@ -789,6 +638,18 @@ mod tests {
             assert_eq!(error.code(), "protocol");
             let _ = server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn peer_credentials_must_match_owner_uid() {
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        let uid = geteuid().as_raw();
+        verify_peer_uid(&client, uid).unwrap();
+        let error = verify_peer_uid(&client, uid ^ 1).unwrap_err();
+        assert_eq!(error.code(), "untrusted_peer");
+        drop(client);
+        let mut first = [0; 1];
+        assert_eq!(peer.read(&mut first).unwrap(), 0);
     }
 
     #[test]
