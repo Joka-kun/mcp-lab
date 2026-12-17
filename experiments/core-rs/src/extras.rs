@@ -40,7 +40,7 @@ use std::{
 };
 
 use rusqlite::{OptionalExtension, params};
-use rustix::fs::{Mode, OFlags, fdatasync, mkdirat, openat, renameat};
+use rustix::fs::{FileType, Mode, OFlags, fdatasync, fstat, mkdirat, openat, renameat};
 use rustix::io::Errno;
 use serde::Deserialize;
 use std::os::unix::fs::MetadataExt;
@@ -1562,7 +1562,7 @@ fn cleanup_stale_imports(parent: &Directory, parent_path: &Path) -> Result<(), F
     for entry in parent.entries()? {
         let entry = entry?;
         let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
+        let Ok(name) = file_name.to_str() else {
             continue;
         };
         let Some(suffix) = name.strip_prefix(".mcp-import-") else {
