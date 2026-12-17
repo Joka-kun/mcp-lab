@@ -221,6 +221,13 @@ fn ready_row(row: Value) -> Value {
     )
 }
 
+fn preview_text(text: &str) -> (&str, usize) {
+    let mut chars = text.chars();
+    let prefix_count = chars.by_ref().take(PREVIEW_CHARS).count();
+    let end = text.len() - chars.as_str().len();
+    (&text[..end], prefix_count + chars.count())
+}
+
 fn project(row: &Value, brief: bool, detailed: bool) -> Result<Value, Failure> {
     project_with_mode(row, brief, detailed, false)
 }
@@ -287,8 +294,8 @@ fn project_with_mode(
         if validate_only {
             continue;
         }
-        let count = text.chars().count();
-        result[field] = json!(text.chars().take(PREVIEW_CHARS).collect::<String>());
+        let (preview, count) = preview_text(text);
+        result[field] = json!(preview);
         result[format!("{field}_truncated")] = json!(count > PREVIEW_CHARS);
         result[format!("{field}_sha256")] = json!(digest(text));
         result[format!("{field}_length")] = json!(count);
@@ -400,9 +407,33 @@ pub(super) fn detail(row: &Value) -> Result<Value, Failure> {
 #[cfg(test)]
 mod tests {
     use super::{
-        READY, fields, project, project_with_mode, ready_row, search_count, select_search_page,
+        PREVIEW_CHARS, READY, fields, preview_text, project, project_with_mode, ready_row,
+        search_count, select_search_page,
     };
     use serde_json::{Value, json};
+
+    #[test]
+    fn preview_borrows_unicode_prefix_and_preserves_full_length() {
+        for unit in ["a", "Я", "🙂", "e\u{301}"] {
+            for n in [
+                0,
+                1,
+                PREVIEW_CHARS - 1,
+                PREVIEW_CHARS,
+                PREVIEW_CHARS + 1,
+                2000,
+            ] {
+                let text = unit.repeat(n);
+                let (preview, count) = preview_text(&text);
+                assert_eq!(
+                    preview,
+                    text.chars().take(PREVIEW_CHARS).collect::<String>()
+                );
+                assert_eq!(count, text.chars().count());
+                assert_eq!(preview.as_ptr(), text.as_ptr());
+            }
+        }
+    }
 
     #[test]
     fn ready_projection_moves_selected_values_without_changing_shape() {
