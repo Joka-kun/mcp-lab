@@ -35,7 +35,7 @@ mod workspace_cli;
 mod workspace_files;
 mod workspace_metadata;
 
-use std::{env, error::Error, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, env, error::Error, path::PathBuf, sync::Arc};
 use tokio::sync::Semaphore;
 
 use fixture::Fixture;
@@ -317,7 +317,8 @@ enum FixtureTool {
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 89] = [
+type Descriptor = (&'static str, FixtureTool, &'static str);
+const DESCRIPTORS: [Descriptor; 89] = [
     (
         include_str!("../lab_status.json"),
         FixtureTool::LabStatus,
@@ -908,10 +909,47 @@ mod payload_tests {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Entry {
-    tool: Tool,
+    index: usize,
+    access: AccessClass,
     read: FixtureTool,
     unavailable: &'static str,
+}
+
+/// The ordered descriptors drive tools/list; the index is only for lookup.
+struct Catalog {
+    tools: Vec<Tool>,
+    entries: HashMap<String, Entry>,
+}
+
+impl Catalog {
+    fn new(descriptors: &[Descriptor], include: impl Fn(&str) -> bool) -> Result<Self, Failure> {
+        let mut tools = Vec::with_capacity(descriptors.len());
+        let mut entries = HashMap::with_capacity(descriptors.len());
+        for &(descriptor, read, unavailable) in descriptors {
+            let tool: Tool = serde_json::from_str(descriptor)?;
+            let name = tool.name.as_ref();
+            if !include(name) {
+                continue;
+            }
+            let entry = Entry {
+                index: tools.len(),
+                access: access_class(name).ok_or("missing tool permission policy")?,
+                read,
+                unavailable,
+            };
+            if entries.insert(name.to_owned(), entry).is_some() {
+                return Err("duplicate tool descriptor".into());
+            }
+            tools.push(tool);
+        }
+        Ok(Self { tools, entries })
+    }
+
+    fn entry(&self, name: &str) -> Option<Entry> {
+        self.entries.get(name).copied()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -930,9 +968,8 @@ enum AccessClass {
     Backup,
 }
 
-// Keep the profile contract explicit for every published tool. Unknown names
-// fail closed to Full access; the descriptor test below forces new tools to be
-// classified before they can be released.
+// Every advertised tool needs an explicit policy. Requests for unknown tools
+// are rejected before reaching the permission checks.
 fn access_class(name: &str) -> Option<AccessClass> {
     use AccessClass::*;
     Some(match name {
@@ -1029,13 +1066,28 @@ fn access_class(name: &str) -> Option<AccessClass> {
     })
 }
 
+#[cfg(test)]
 fn permission_allowed(
     name: &str,
     profile: Profile,
     writable: bool,
     arguments: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> bool {
-    match access_class(name).unwrap_or(AccessClass::Full) {
+    permission_allowed_for_class(
+        access_class(name).unwrap_or(AccessClass::Full),
+        profile,
+        writable,
+        arguments,
+    )
+}
+
+fn permission_allowed_for_class(
+    access: AccessClass,
+    profile: Profile,
+    writable: bool,
+    arguments: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> bool {
+    match access {
         AccessClass::ReadOnly => true,
         AccessClass::ProjectAttach => writable && profile != Profile::ReadOnly,
         AccessClass::FixtureWrite => writable && profile == Profile::Full,
@@ -1096,15 +1148,7 @@ struct Spike {
     profile: Profile,
     sessions: sessions::Sessions,
     blocking: Arc<Semaphore>,
-    tools: Vec<Entry>,
-    /// Memoized tools/list payload: tools are immutable after construction.
-    tool_list: Vec<Tool>,
-}
-
-impl Spike {
-    fn entry(&self, name: &str) -> Option<&Entry> {
-        self.tools.iter().find(|entry| name == entry.tool.name)
-    }
+    catalog: Catalog,
 }
 
 impl ServerHandler for Spike {
@@ -1167,11 +1211,13 @@ impl ServerHandler for Spike {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.tool_list.clone()))
+        Ok(ListToolsResult::with_all_items(self.catalog.tools.clone()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.entry(name).map(|entry| entry.tool.clone())
+        self.catalog
+            .entry(name)
+            .map(|entry| self.catalog.tools[entry.index].clone())
     }
 
     async fn call_tool(
@@ -1180,8 +1226,12 @@ impl ServerHandler for Spike {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let Entry {
-            read, unavailable, ..
-        } = *self
+            read,
+            unavailable,
+            access,
+            ..
+        } = self
+            .catalog
             .entry(&params.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
         let writable = self.writable;
@@ -1203,12 +1253,8 @@ impl ServerHandler for Spike {
         {
             return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
         }
-        let permitted = permission_allowed(
-            &params.name,
-            self.profile,
-            writable,
-            params.arguments.as_ref(),
-        );
+        let permitted =
+            permission_allowed_for_class(access, self.profile, writable, params.arguments.as_ref());
         // Permission must be checked before processing arguments or touching the fixture.
         if !permitted {
             if write_tools {
@@ -2072,21 +2118,9 @@ async fn main() -> Result<(), Failure> {
     {
         return Err("native Beads requires an offline read-only snapshot".into());
     }
-    let mut tools: Vec<Entry> = DESCRIPTORS
-        .iter()
-        .map(|(descriptor, read, unavailable)| {
-            Ok(Entry {
-                tool: serde_json::from_str(descriptor)?,
-                read: *read,
-                unavailable,
-            })
-        })
-        .collect::<Result<_, serde_json::Error>>()?;
-    if live {
-        tools.retain(|entry| observer::Observer::supports(&entry.tool.name));
-    }
-    // Tools are immutable after construction; memoize the tools/list payload once.
-    let tool_list: Vec<Tool> = tools.iter().map(|entry| entry.tool.clone()).collect();
+    let catalog = Catalog::new(&DESCRIPTORS, |name| {
+        !live || observer::Observer::supports(name)
+    })?;
     let server = Spike {
         dir: match &observer {
             Some(o) => o.registry.clone(),
@@ -2102,8 +2136,7 @@ async fn main() -> Result<(), Failure> {
         blocking: Arc::new(Semaphore::new(
             std::thread::available_parallelism().map_or(1, |count| count.get()),
         )),
-        tools,
-        tool_list,
+        catalog,
     };
     server.serve(stdio()).await?.waiting().await?;
     Ok(())
@@ -2128,17 +2161,108 @@ mod access_policy_tests {
         }
     }
 
+    #[test]
+    fn indexed_catalog_preserves_order_routes_and_observer_filter() {
+        let full = Catalog::new(&DESCRIPTORS, |_| true).unwrap();
+        let observer = Catalog::new(&DESCRIPTORS, observer::Observer::supports).unwrap();
+        let expected = DESCRIPTORS
+            .iter()
+            .map(|(json, _, _)| serde_json::from_str::<Tool>(json).unwrap().name)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            full.tools.iter().map(|t| &t.name).collect::<Vec<_>>(),
+            expected.iter().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            observer.tools.iter().map(|t| &t.name).collect::<Vec<_>>(),
+            expected
+                .iter()
+                .filter(|n| observer::Observer::supports(n))
+                .collect::<Vec<_>>()
+        );
+        for (index, ((_, read, unavailable), name)) in DESCRIPTORS.iter().zip(&expected).enumerate()
+        {
+            let entry = full.entry(name).unwrap();
+            assert_eq!(entry.index, index);
+            assert_eq!(
+                std::mem::discriminant(&entry.read),
+                std::mem::discriminant(read)
+            );
+            assert_eq!(entry.unavailable, *unavailable);
+            assert!(Some(entry.access) == access_class(name));
+            assert_eq!(
+                observer.entry(name).is_some(),
+                observer::Observer::supports(name)
+            );
+        }
+        assert!(full.entry("not_in_the_catalog").is_none());
+        assert!(Catalog::new(&[DESCRIPTORS[0], DESCRIPTORS[0]], |_| true).is_err());
+    }
+
+    #[test]
+    #[ignore = "manual release-mode dispatch microbenchmark"]
+    fn benchmark_indexed_dispatch() {
+        use std::{hint::black_box, time::Instant};
+        const PAIRS: usize = 17;
+        const ROUNDS: usize = 4096;
+        let catalog = Catalog::new(&DESCRIPTORS, |_| true).unwrap();
+        let names: Vec<_> = catalog
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_ref())
+            .collect();
+        let linear = |name: &str| {
+            catalog
+                .tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .and_then(|tool| access_class(&tool.name))
+        };
+        let indexed = |name: &str| catalog.entry(name).map(|entry| entry.access);
+        for name in &names {
+            assert!(indexed(name).is_some() && indexed(name) == linear(name));
+        }
+        let measure = |lookup: &dyn Fn(&str) -> Option<AccessClass>| {
+            let start = Instant::now();
+            for _ in 0..ROUNDS {
+                for name in &names {
+                    black_box(lookup(black_box(name)));
+                }
+            }
+            start.elapsed().as_nanos()
+        };
+        let (mut before, mut after) = ([0; PAIRS], [0; PAIRS]);
+        for i in 0..PAIRS {
+            if i % 2 == 0 {
+                before[i] = measure(&linear);
+                after[i] = measure(&indexed);
+            } else {
+                after[i] = measure(&indexed);
+                before[i] = measure(&linear);
+            }
+        }
+        before.sort_unstable();
+        after.sort_unstable();
+        let calls = (ROUNDS * names.len()) as f64;
+        println!(
+            "median ns/lookup over {PAIRS} alternating pairs of {calls} calls: linear={:.2}, indexed={:.2}",
+            before[PAIRS / 2] as f64 / calls,
+            after[PAIRS / 2] as f64 / calls
+        );
+    }
+
     // Test harness only. The Python oracle derives its expectations from
     // create_server independently of DESCRIPTORS and access_class.
     #[test]
     #[ignore = "exercised by check_access_parity.py"]
     fn emit_role_ceiling() {
+        let catalog = Catalog::new(&DESCRIPTORS, |_| true).unwrap();
         let mut matrix = std::collections::BTreeMap::new();
-        for (descriptor, _, _) in DESCRIPTORS {
-            let tool: Tool = serde_json::from_str(descriptor).unwrap();
+        for tool in &catalog.tools {
+            let entry = catalog.entry(&tool.name).unwrap();
             let allowed = [Profile::Full, Profile::ReadOnly, Profile::ProjectManagement]
-                .map(|profile| permission_allowed(&tool.name, profile, true, None));
-            assert!(matrix.insert(tool.name, allowed).is_none());
+                .map(|profile| permission_allowed_for_class(entry.access, profile, true, None));
+            assert!(matrix.insert(&tool.name, allowed).is_none());
         }
         println!("ROLE_CEILING={}", serde_json::to_string(&matrix).unwrap());
     }
