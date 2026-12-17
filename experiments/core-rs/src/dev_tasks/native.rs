@@ -336,22 +336,32 @@ pub(super) fn search_from(
         list.push("--brief")
     }
     list.extend(["--limit", &count]);
-    let mut rows = reader.read(&list)?;
-    if !query.is_empty() {
+    let rows = reader.read(&list)?;
+    if query.is_empty() {
+        select_search_page(rows, limit, offset, brief)
+    } else {
         for row in rows {
             merged.insert(row["id"].as_str().ok_or("invalid id")?.to_owned(), row);
         }
-        rows = merged.into_iter().map(|(_, row)| row).collect();
+        select_search_page(merged.into_iter().map(|(_, row)| row), limit, offset, brief)
     }
+}
+
+fn select_search_page(
+    rows: impl IntoIterator<Item = Value>,
+    limit: i64,
+    offset: i64,
+    brief: bool,
+) -> Result<Vec<Value>, Failure> {
     let mut result = Vec::new();
-    for (i, row) in rows.iter().filter(|r| r["title"].is_string()).enumerate() {
+    for (i, row) in rows.into_iter().filter(|r| r["title"].is_string()).enumerate() {
         if i < offset as usize {
             if !brief {
-                project_with_mode(row, false, false, true)?;
+                project_with_mode(&row, false, false, true)?;
             }
             continue;
         }
-        result.push(project(row, brief, false)?);
+        result.push(project(&row, brief, false)?);
         if limit > 0 && result.len() == limit as usize {
             break;
         }
@@ -373,7 +383,7 @@ pub(super) fn detail(row: &Value) -> Result<Value, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{project, project_with_mode, search_count};
+    use super::{project, project_with_mode, search_count, select_search_page};
     use serde_json::{Value, json};
 
     #[test]
@@ -397,6 +407,39 @@ mod tests {
             assert!(project_with_mode(&malformed, false, false, true).is_err());
             assert!(project(&malformed, false, false).is_err());
         }
+    }
+
+    #[test]
+    fn search_page_preserves_first_position_and_last_value_after_deduplication() {
+        let mut merged = serde_json::Map::new();
+        for row in [
+            json!({"id": "test-z", "title": "first"}),
+            json!({"id": "test-a", "title": "second"}),
+            json!({"id": "test-z", "title": "updated"}),
+            json!({"id": "test-x"}),
+            json!({"id": "test-b", "title": "third"}),
+        ] {
+            merged.insert(row["id"].as_str().unwrap().to_owned(), row);
+        }
+        let page = select_search_page(
+            merged.into_iter().map(|(_, row)| row),
+            2,
+            1,
+            true,
+        )
+        .unwrap();
+        assert_eq!(page[0]["id"], "test-a");
+        assert_eq!(page[1]["id"], "test-b");
+        assert_eq!(
+            select_search_page(
+                [json!({"id": "test-z", "title": "updated"})],
+                0,
+                0,
+                true,
+            )
+            .unwrap()[0]["title"],
+            "updated"
+        );
     }
 
     #[test]
