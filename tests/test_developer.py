@@ -454,6 +454,28 @@ class DeveloperServiceTests(unittest.TestCase):
             self.assertEqual(get_run(run_id), receipt)
             self.assertEqual(developer.complete_work(**verified, principal=owner), closed)
 
+    def test_workspace_profile_cache_keys_include_available_profiles(self):
+        cache = developer._workspace_profile_default_cached
+        cache.cache_clear()
+        self.addCleanup(cache.cache_clear)
+        raw = json.dumps({self.workspace: "small"})
+        with patch.dict(os.environ, {"MCP_LAB_WORKSPACE_TEST_PROFILES_JSON": raw}):
+            profiles = {"basic": {}, "small": {}}
+            self.assertEqual(
+                developer._workspace_profile_default(self.workspace, "basic", profiles),
+                "small",
+            )
+            self.assertEqual(
+                developer._workspace_profile_default(self.workspace, "basic", profiles),
+                "small",
+            )
+            self.assertEqual(cache.cache_info().hits, 1)
+            with self.assertRaisesRegex(ValueError, "approved profiles"):
+                developer._workspace_profile_default(
+                    self.workspace, "basic", {"basic": {}}
+                )
+            self.assertEqual(cache.cache_info().misses, 2)
+
     def test_fractional_cpu_profile_and_reclaim(self):
         profile = {"worker_image": "mcp-lab:test-worker",
                    "check": ["/usr/local/bin/python"], "cpus": 0.25}
