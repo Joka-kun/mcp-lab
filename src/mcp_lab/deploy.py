@@ -457,16 +457,6 @@ def service_running(root: Path, service: str) -> bool:
     return result.stdout.strip() == "true"
 
 
-def container_health(root: Path, service: str) -> str:
-    """Docker health of a service container: healthy/unhealthy/starting/missing."""
-    container = _container_id(root, service)
-    if not container:
-        return "missing"
-    result = _run(
-        root, ["docker", "inspect", "--format", "{{.State.Health.Status}}", container],
-        timeout=30, check=False,
-    )
-    return result.stdout.strip() or "unknown"
 
 
 def delegate_state_command(

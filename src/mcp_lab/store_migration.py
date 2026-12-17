@@ -29,6 +29,7 @@ from mcp_lab.state import (
     _assert_owned_private, _database, _workspace_unregister_preview,
     maintenance_lock, private_state_dir, resolve_workspace,
 )
+from mcp_lab._private import remove_path as _remove, utc_stamp as _utc_stamp
 
 RECEIPT_DIRNAME = "migrated"
 RECEIPT_SCHEMA = 1
@@ -42,8 +43,6 @@ class MigrationError(ValueError):
     """A migration or rollback was refused before changing any data."""
 
 
-def _utc_stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
 
 def _tree_digest(root: Path) -> str:
@@ -402,11 +401,6 @@ def _apply_locked(stage: Path, plan: dict[str, Any]) -> dict[str, Any]:
     return {**plan, "status": "migrated", "kinds": kinds, "receipt": str(path)}
 
 
-def _remove(path: Path) -> None:
-    if path.is_symlink() or path.is_file():
-        path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
 
 
 def _source_name(kind: str) -> str:
