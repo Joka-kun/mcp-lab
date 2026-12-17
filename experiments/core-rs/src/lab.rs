@@ -556,14 +556,7 @@ fn verify_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Map<String, V
 fn write_backup_manifest(dest: &impl rustix::fd::AsFd, manifest: &Value) -> Result<(), Failure> {
     let raw = crate::json_bytes_bounded(manifest, MAX_MANIFEST as usize, false)
         .map_err(|_| LabError("backup manifest exceeds size limit"))?;
-    let receipt = rustix::fs::openat(
-        dest,
-        MANIFEST,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o600),
-    )?;
-    File::from(receipt).write_all(&raw)?;
-    Ok(())
+    crate::extras::publish_new_file(dest, MANIFEST, &raw)
 }
 
 fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
@@ -1237,6 +1230,15 @@ mod backup_tests {
         assert_eq!(serde_json::from_slice::<Value>(&bytes)?, valid);
         assert!(write_backup_manifest(&fd, &json!({})).is_err());
         assert_eq!(std::fs::read(root.join(MANIFEST))?, bytes);
+        assert_eq!(std::fs::read_dir(&root)?.count(), 1);
+        std::fs::remove_file(root.join(MANIFEST))?;
+        let outside = root.join("outside");
+        std::fs::write(&outside, b"keep")?;
+        std::os::unix::fs::symlink(&outside, root.join(MANIFEST))?;
+        assert!(write_backup_manifest(&fd, &json!({})).is_err());
+        assert_eq!(std::fs::read(&outside)?, b"keep");
+        assert!(std::fs::symlink_metadata(root.join(MANIFEST))?.is_symlink());
+        assert_eq!(std::fs::read_dir(&root)?.count(), 2);
         Ok(())
     }
 
