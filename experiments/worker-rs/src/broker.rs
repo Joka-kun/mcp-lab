@@ -17,7 +17,6 @@ use serde::{
     ser::{Serialize, SerializeMap, Serializer},
 };
 use serde_json::{Map, Value};
-use std::borrow::Cow;
 use std::io::{self, Read, Write};
 use std::num::NonZeroI32;
 use std::os::fd::{AsFd, AsRawFd};
@@ -263,7 +262,7 @@ impl<'de, const ENVELOPE: bool, const RECEIPT_ONLY: bool> Deserialize<'de>
 struct TicketRequest<'a> {
     operation: &'static str,
     lookup_name: &'static str,
-    lookup: Cow<'a, str>,
+    lookup: &'a str,
     fields: Option<&'a Map<String, Value>>,
 }
 
@@ -271,7 +270,7 @@ impl Serialize for TicketRequest<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(2 + self.fields.map_or(0, Map::len)))?;
         map.serialize_entry("operation", self.operation)?;
-        map.serialize_entry(self.lookup_name, self.lookup.as_ref())?;
+        map.serialize_entry(self.lookup_name, self.lookup)?;
         if let Some(fields) = self.fields {
             for (key, value) in fields {
                 map.serialize_entry(key, value)?;
@@ -311,15 +310,28 @@ fn encode_ticket(ticket: &Ticket, start_fields: Option<&Value>) -> Result<Vec<u8
             "worker request identity fields are owned by the current ticket",
         ));
     }
+    let mut worker_hex = [0; 32];
     let (lookup_name, lookup) = match (ticket.operation(), ticket.target()) {
         // Lost start replies are reconciled by the original key, never relaunch.
-        (_, Target::Key(key)) => ("idempotency_key", Cow::Borrowed(key.as_str())),
+        (_, Target::Key(key)) => ("idempotency_key", key.as_str()),
         (Operation::Start, Target::Worker(_)) => {
             return Err(BrokerError::protocol(
                 "worker.start ticket must use an idempotency key",
             ));
         }
-        (_, Target::Worker(worker)) => ("worker_id", Cow::Owned(format!("{worker:032x}"))),
+        (_, Target::Worker(worker)) => {
+            // Fixed-width lowercase ASCII, with no intermediate String allocation.
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            let mut value = *worker;
+            for digit in worker_hex.iter_mut().rev() {
+                *digit = HEX[(value & 0xf) as usize];
+                value >>= 4;
+            }
+            (
+                "worker_id",
+                std::str::from_utf8(&worker_hex).expect("ASCII hex digits"),
+            )
+        }
     };
     encode_request(&TicketRequest {
         operation: operation_name(ticket.operation()),
@@ -1265,6 +1277,20 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<UniqueObject<true, true>>(wire).is_err());
             assert!(serde_json::from_str::<UniqueObject<true, false>>(wire).is_err());
+        }
+    }
+
+    #[test]
+    fn worker_lookup_preserves_exact_fixed_width_wire_encoding() {
+        for worker in [1, 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210, u128::MAX] {
+            let (_supervisor, mut check, start) = start_ticket();
+            check
+                .receive(&start, Reply::Report(worker, WorkerState::Running))
+                .unwrap();
+            let status = check.take_request().unwrap();
+            let wire =
+                format!("{{\"operation\":\"worker.status\",\"worker_id\":\"{worker:032x}\"}}\n");
+            assert_eq!(encode_ticket(&status, None).unwrap(), wire.as_bytes());
         }
     }
 

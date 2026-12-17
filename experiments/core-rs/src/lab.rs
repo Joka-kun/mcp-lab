@@ -179,11 +179,9 @@ pub(super) fn lab_backup(
             let manifest = match reference {
                 Some(reference) => verify_backup(fixture, reference)?,
                 None => {
-                    let items = list_backups(fixture)?;
-                    let first = items
-                        .first()
-                        .ok_or(LabError("no backups found to verify"))?;
-                    verify_backup(fixture, first["id"].as_str().unwrap_or_default())?
+                    let id =
+                        latest_backup_id(fixture)?.ok_or(LabError("no backups found to verify"))?;
+                    verify_backup(fixture, &id)?
                 }
             };
             Payload::object(manifest)
@@ -299,11 +297,19 @@ fn open_regular(dir: &impl rustix::fd::AsFd, name: &str) -> Result<File, Failure
     Ok(file)
 }
 
-pub(super) fn hash_reader(mut reader: impl Read) -> Result<String, Failure> {
+const HASH_BUFFER_SIZE: usize = 64 * 1024;
+
+pub(super) fn hash_reader(reader: impl Read) -> Result<String, Failure> {
+    hash_reader_with_buffer(reader, &mut [0; HASH_BUFFER_SIZE])
+}
+
+fn hash_reader_with_buffer(
+    mut reader: impl Read,
+    buffer: &mut [u8; HASH_BUFFER_SIZE],
+) -> Result<String, Failure> {
     let mut digest = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
     loop {
-        let count = reader.read(&mut buffer)?;
+        let count = reader.read(buffer)?;
         if count == 0 {
             break;
         }
@@ -313,6 +319,15 @@ pub(super) fn hash_reader(mut reader: impl Read) -> Result<String, Failure> {
 }
 
 fn inventory(dir: &Directory) -> Result<Map<String, Value>, Failure> {
+    // Reuse the read buffer throughout this walk. Only bytes from the current
+    // read are hashed, and each file gets a fresh digest.
+    inventory_with_buffer(dir, &mut [0; HASH_BUFFER_SIZE])
+}
+
+fn inventory_with_buffer(
+    dir: &Directory,
+    buffer: &mut [u8; HASH_BUFFER_SIZE],
+) -> Result<Map<String, Value>, Failure> {
     let mut records = Map::new();
     for entry in dir.entries()? {
         let entry = entry?;
@@ -321,11 +336,11 @@ fn inventory(dir: &Directory) -> Result<Map<String, Value>, Failure> {
             continue;
         }
         if entry.file_type() == FileType::Directory {
-            for (key, value) in inventory(&dir.subdir(name)?)? {
+            for (key, value) in inventory_with_buffer(&dir.subdir(name)?, buffer)? {
                 records.insert(format!("{name}/{key}"), value);
             }
         } else {
-            let digest = hash_reader(dir.open_file(name, u64::MAX)?)?;
+            let digest = hash_reader_with_buffer(dir.open_file(name, u64::MAX)?, buffer)?;
             records.insert(name.to_owned(), json!(digest));
         }
     }
@@ -409,6 +424,26 @@ fn copy_tree(
     }
     Ok(())
 }
+/// Match the first row of the descending backup inventory, without decoding
+/// older manifests after we find the newest structurally valid one.
+fn latest_backup_id(fixture: &Fixture<'_>) -> Result<Option<String>, Failure> {
+    let Some(dir) = fixture.root().optional_subdir(BACKUP_DIR)? else {
+        return Ok(None);
+    };
+    let mut ids = Vec::new();
+    for entry in dir.entries()? {
+        let entry = entry?;
+        if let Ok(id) = entry.file_name().to_str() {
+            ids.push(id.to_owned());
+        }
+    }
+    ids.sort_unstable_by(|left, right| right.cmp(left));
+    Ok(ids.into_iter().find(|id| {
+        dir.subdir(id)
+            .is_ok_and(|bundle| read_manifest(&bundle).is_ok())
+    }))
+}
+
 fn list_backups(fixture: &Fixture<'_>) -> Result<Vec<Value>, Failure> {
     let Some(dir) = fixture.root().optional_subdir(BACKUP_DIR)? else {
         return Ok(Vec::new());
@@ -795,13 +830,18 @@ mod bounded_io_tests {
 
     #[test]
     fn streaming_hash_matches_reference_across_chunks() {
-        for size in [0, 1, 65535, 65536, 65537, 200000] {
+        let mut buffer = [0; HASH_BUFFER_SIZE];
+        for size in [200000, 65537, 65536, 65535, 1, 0] {
             let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
             let expected: String = Sha256::digest(&bytes)
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect();
             assert_eq!(hash_reader(bytes.as_slice()).unwrap(), expected);
+            assert_eq!(
+                hash_reader_with_buffer(bytes.as_slice(), &mut buffer).unwrap(),
+                expected
+            );
         }
     }
 
@@ -1028,6 +1068,52 @@ mod backup_tests {
         drop(fixture);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn implicit_backup_verify_uses_latest_listable_bundle() -> Result<(), Failure> {
+        let root = std::env::temp_dir().join(format!("mcp-lab-backup-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root)?;
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        let db_path = root.join(STATE_DATABASE);
+        let db = rusqlite::Connection::open(&db_path)?;
+        db.pragma_update(None, "user_version", SCHEMA)?;
+        db.execute_batch("CREATE TABLE sample(value INTEGER);")?;
+        drop(db);
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
+
+        let fixture = Fixture::open(&root, false)?;
+        assert_eq!(latest_backup_id(&fixture)?, None);
+        let created = create_backup(&fixture)?;
+        let backup_root = root.join(BACKUP_DIR);
+        std::fs::create_dir(backup_root.join("zzz-malformed"))?;
+        std::fs::write(backup_root.join("zzz-malformed").join(MANIFEST), b"{")?;
+        std::fs::write(backup_root.join("zzz-not-directory"), b"")?;
+        assert_eq!(
+            latest_backup_id(&fixture)?.as_deref(),
+            Some(created.id.as_str())
+        );
+        assert!(lab_backup(&fixture, false, "verify", None, false).is_ok());
+
+        // A structurally valid newer manifest with bad checksums is selected
+        // and fails verification; do not silently fall back to an older backup.
+        let bad = backup_root.join("zzz-corrupt");
+        std::fs::create_dir(&bad)?;
+        std::fs::copy(
+            backup_root.join(&created.id).join(MANIFEST),
+            bad.join(MANIFEST),
+        )?;
+        assert_eq!(list_backups(&fixture)?[0]["id"], "zzz-corrupt");
+        assert_eq!(latest_backup_id(&fixture)?.as_deref(), Some("zzz-corrupt"));
+        assert!(lab_backup(&fixture, false, "verify", None, false).is_err());
+        Ok(())
     }
 
     #[test]

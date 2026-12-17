@@ -51,6 +51,10 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
       - name: Rust unit tests, clippy gate and release build
         working-directory: experiments/core-rs
+        env:
+          # Preserve file/line backtraces without emitting full debug symbols in CI.
+          # The test profile inherits dev; the release profile is unaffected.
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
         run: |
           cargo fmt --all -- --check
           cargo test --locked

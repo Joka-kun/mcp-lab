@@ -2,7 +2,7 @@
 //! Argument validation, CAS semantics and projections mirror src/mcp_lab/beads.py;
 mod native;
 pub(super) mod owner;
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
@@ -161,30 +161,42 @@ fn digest(value: &str) -> String {
     crate::lower_hex(&Sha256::digest(value.as_bytes()))
 }
 
+// Keep the full schema for search, borrowing strings directly from the
+// bounded fixture buffer when they contain no JSON escapes.
+#[derive(Debug, Default, Deserialize)]
+#[serde(transparent)]
+struct SearchText<'a>(#[serde(borrow)] Cow<'a, str>);
+
+impl AsRef<str> for SearchText<'_> {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-struct Link {
-    id: String,
+struct Link<Text = String> {
+    id: Text,
     #[serde(default)]
-    dependency_type: String,
+    dependency_type: Text,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-struct Task {
-    id: String,
-    title: String,
-    status: String,
+struct Task<Text = String> {
+    id: Text,
+    title: Text,
+    status: Text,
     priority: i64,
-    issue_type: String,
+    issue_type: Text,
     #[serde(default)]
-    assignee: String,
+    assignee: Text,
     #[serde(default)]
-    description: String,
+    description: Text,
     #[serde(default)]
-    notes: String,
+    notes: Text,
     #[serde(default)]
-    dependencies: Vec<Link>,
+    dependencies: Vec<Link<Text>>,
     #[serde(default)]
-    dependents: Vec<Link>,
+    dependents: Vec<Link<Text>>,
 }
 
 /// The fixture-resident Beads store: `beads/<workspace_id>/` with a
@@ -213,6 +225,22 @@ impl Store {
         workspace_id: &str,
         exclusive: bool,
     ) -> Result<Self, Failure> {
+        let (prefix, raw, store, lock) = Self::read_fixture(fixture, workspace_id, exclusive)?;
+        let tasks: Vec<Task> = serde_json::from_slice(&raw)
+            .map_err(|_| err("Beads store issues.json is not valid task JSON"))?;
+        Ok(Self {
+            prefix,
+            tasks,
+            directory: Some(store),
+            _lock: lock,
+        })
+    }
+
+    fn read_fixture(
+        fixture: &Fixture<'_>,
+        workspace_id: &str,
+        exclusive: bool,
+    ) -> Result<(String, Vec<u8>, Directory, Option<std::fs::File>), Failure> {
         native::registered(fixture, workspace_id)?;
         let beads = fixture
             .root()
@@ -237,14 +265,7 @@ impl Store {
         let raw = store
             .read_file("issues.json", MAX_STORE_BYTES as u64)
             .map_err(|_| err("Beads store issues.json is unreadable"))?;
-        let tasks: Vec<Task> = serde_json::from_slice(&raw)
-            .map_err(|_| err("Beads store issues.json is not valid task JSON"))?;
-        Ok(Self {
-            prefix,
-            tasks,
-            directory: Some(store),
-            _lock: lock,
-        })
+        Ok((prefix, raw, store, lock))
     }
 
     fn read_prefix(store: &Directory) -> Result<String, Failure> {
@@ -336,33 +357,39 @@ fn write_tasks(
     })
 }
 
-fn project(task: &Task, brief: bool) -> Value {
+fn project<Text: AsRef<str>>(task: &Task<Text>, brief: bool) -> Value {
     let mut row = json!({
-        "id": task.id,
-        "title": task.title,
-        "status": task.status,
+        "id": task.id.as_ref(),
+        "title": task.title.as_ref(),
+        "status": task.status.as_ref(),
         "priority": task.priority,
-        "issue_type": task.issue_type,
-        "assignee": task.assignee,
+        "issue_type": task.issue_type.as_ref(),
+        "assignee": task.assignee.as_ref(),
         "dependency_count": task.dependencies.len(),
         "dependent_count": task.dependents.len(),
     });
     if !brief {
         let description = task
             .description
+            .as_ref()
             .chars()
             .take(PREVIEW_CHARS)
             .collect::<String>();
-        let notes = task.notes.chars().take(PREVIEW_CHARS).collect::<String>();
+        let notes = task
+            .notes
+            .as_ref()
+            .chars()
+            .take(PREVIEW_CHARS)
+            .collect::<String>();
         row["description"] = json!(description);
-        let description_length = task.description.chars().count();
-        let notes_length = task.notes.chars().count();
+        let description_length = task.description.as_ref().chars().count();
+        let notes_length = task.notes.as_ref().chars().count();
         row["description_truncated"] = json!(description_length > PREVIEW_CHARS);
-        row["description_sha256"] = json!(digest(&task.description));
+        row["description_sha256"] = json!(digest(task.description.as_ref()));
         row["description_length"] = json!(description_length);
         row["notes"] = json!(notes);
         row["notes_truncated"] = json!(notes_length > PREVIEW_CHARS);
-        row["notes_sha256"] = json!(digest(&task.notes));
+        row["notes_sha256"] = json!(digest(task.notes.as_ref()));
         row["notes_length"] = json!(notes_length);
     }
     row
@@ -402,8 +429,8 @@ fn lower_contains(text: &str, needle: &str, scratch: &mut String) -> bool {
     }
 }
 
-fn search(
-    store: &Store,
+fn search<Text: AsRef<str>>(
+    tasks: &[Task<Text>],
     query: &str,
     limit: i64,
     offset: i64,
@@ -417,24 +444,24 @@ fn search(
     }
     let needle = query.to_lowercase();
     let mut scratch = String::new();
-    let matches = store.tasks.iter().filter(|task| {
+    let matches = tasks.iter().filter(|task| {
         needle.is_empty()
-            || lower_contains(&task.id, &needle, &mut scratch)
-            || lower_contains(&task.title, &needle, &mut scratch)
-            || lower_contains(&task.description, &needle, &mut scratch)
+            || lower_contains(task.id.as_ref(), &needle, &mut scratch)
+            || lower_contains(task.title.as_ref(), &needle, &mut scratch)
+            || lower_contains(task.description.as_ref(), &needle, &mut scratch)
     });
     let mut seen = HashMap::new();
     let mut selected = Vec::new();
     let mut offset = offset;
     for task in matches {
-        if !task_id_valid(&task.id) {
+        if !task_id_valid(task.id.as_ref()) {
             return Err(err("Beads returned an invalid task ID"));
         }
         if offset > 0 {
             offset -= 1;
             continue;
         }
-        if seen.insert(task.id.as_str(), ()).is_some() {
+        if seen.insert(task.id.as_ref(), ()).is_some() {
             continue;
         }
         selected.push(project(task, brief));
@@ -937,8 +964,10 @@ pub(super) fn dev_task_search(
         }
         return native::search(fixture, &workspace, query.trim(), limit, offset, brief);
     }
-    let store = Store::load(fixture, &workspace)?;
-    Payload::json_rows(search(&store, &query, limit, offset, brief)?)
+    let (_, raw, _, _) = Store::read_fixture(fixture, &workspace, false)?;
+    let tasks: Vec<Task<SearchText<'_>>> = serde_json::from_slice(&raw)
+        .map_err(|_| err("Beads store issues.json is not valid task JSON"))?;
+    Payload::json_rows(search(&tasks, &query, limit, offset, brief)?)
 }
 
 pub(super) fn dev_task_create(
@@ -1154,7 +1183,7 @@ mod tests {
     fn full_search_uses_lowercase_sha256_of_untruncated_utf8() {
         let mut item = task("ml-a", "open", &[]);
         item.description = "Пример 🧪\n".repeat(120);
-        let rows = search(&store(vec![item]), "", 1, 0, false).unwrap();
+        let rows = search(&[item], "", 1, 0, false).unwrap();
         assert_eq!(rows[0]["description_truncated"], true);
         assert_eq!(
             rows[0]["description_sha256"],
@@ -1178,15 +1207,15 @@ mod tests {
         assert_eq!(ready[0]["id"], json!("ml-a"));
         assert_eq!(ready[0]["dependency_count"], json!(0));
 
-        let all = search(&store, "", 0, 0, false).unwrap();
+        let all = search(&store.tasks, "", 0, 0, false).unwrap();
         assert_eq!(all.len(), 3);
-        let brief = search(&store, "", 1, 0, true).unwrap();
+        let brief = search(&store.tasks, "", 1, 0, true).unwrap();
         assert_eq!(brief.len(), 1);
         assert!(brief[0].get("description").is_none());
-        let paged = search(&store, "", 10, 2, false).unwrap();
+        let paged = search(&store.tasks, "", 10, 2, false).unwrap();
         assert_eq!(paged.len(), 1);
         assert_eq!(paged[0]["id"], json!("ml-c"));
-        let found = search(&store, "ml-b", 10, 0, false).unwrap();
+        let found = search(&store.tasks, "ml-b", 10, 0, false).unwrap();
         assert_eq!(found.len(), 1);
     }
 
@@ -1562,15 +1591,53 @@ mod tests {
         let mut item = task("ml-A", "open", &[]);
         item.description = "RUST КОРЕ".into();
         let store = store(vec![item]);
-        assert_eq!(search(&store, "rust", 10, 0, true).unwrap().len(), 1);
-        assert_eq!(search(&store, "коре", 10, 0, true).unwrap().len(), 1);
-        assert!(search(&store, "absent", 10, 0, true).unwrap().is_empty());
+        assert_eq!(search(&store.tasks, "rust", 10, 0, true).unwrap().len(), 1);
+        assert_eq!(search(&store.tasks, "коре", 10, 0, true).unwrap().len(), 1);
+        assert!(
+            search(&store.tasks, "absent", 10, 0, true)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn search_json_borrows_plain_text_and_decodes_escaped_text() {
+        let json = br#"[
+            {"id":"ml-a","title":"Plain","status":"open","priority":2,"issue_type":"task",
+             "description":"\u039f\u03a3\uD83E\uDDEA","notes":"Line\n\u00df",
+             "dependencies":[{"id":"ml-b"}],"dependents":[{"id":"ml-c","dependency_type":"blocks"}]},
+            {"id":"ml-b","title":"Other","status":"closed","priority":3,"issue_type":"task"}
+        ]"#;
+        let owned: Vec<Task> = serde_json::from_slice(json).unwrap();
+        let borrowed: Vec<Task<SearchText<'_>>> = serde_json::from_slice(json).unwrap();
+        assert!(matches!(borrowed[0].title.0, Cow::Borrowed("Plain")));
+        assert!(matches!(&borrowed[0].description.0, Cow::Owned(text) if text == "ΟΣ🧪"));
+        assert!(matches!(
+            borrowed[0].dependencies[0].id.0,
+            Cow::Borrowed("ml-b")
+        ));
+        for query in ["", "ml-b", "ος", "🧪", "missing"] {
+            for brief in [true, false] {
+                assert_eq!(
+                    search(&borrowed, query, 1, 0, brief).unwrap(),
+                    search(&owned, query, 1, 0, brief).unwrap(),
+                );
+            }
+        }
+
+        // Even a row outside the requested page must be parsed in full.
+        let invalid = String::from_utf8(json.to_vec()).unwrap().replace(
+            r#""title":"Other""#,
+            r#""title":"Other","dependents":[{"id":"ml-c","dependency_type":1}]"#,
+        );
+        assert!(serde_json::from_str::<Vec<Task>>(&invalid).is_err());
+        assert!(serde_json::from_str::<Vec<Task<SearchText<'_>>>>(&invalid).is_err());
     }
 
     #[test]
     fn search_query_bounds() {
         let store = store(vec![task("ml-a", "open", &[])]);
-        assert!(search(&store, &"q".repeat(257), 10, 0, false).is_err());
-        assert!(search(&store, "q\nx", 10, 0, false).is_err());
+        assert!(search(&store.tasks, &"q".repeat(257), 10, 0, false).is_err());
+        assert!(search(&store.tasks, "q\nx", 10, 0, false).is_err());
     }
 }
