@@ -167,6 +167,21 @@ class WorkflowReadOnlyTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
             self.assertFalse(result.is_error, result.content)
         with closing(sqlite3.connect(self.state.joinpath("state.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], _SCHEMA_VERSION)
+            # A matching version alone is not proof that the migration restored
+            # the indexes needed by the scoped queue's hot path.
+            runs = {row[1]: row for row in db.execute("PRAGMA index_list(workflow_runs)")}
+            events = {row[1]: row for row in db.execute("PRAGMA index_list(workflow_events)")}
+            self.assertEqual(runs["workflow_runs_workspace"][4], 1)
+            self.assertEqual(events["workflow_events_verified_run"][4], 1)
+            self.assertEqual(
+                [row[2] for row in db.execute("PRAGMA index_info(workflow_events_run)")],
+                ["run_id", "sequence"],
+            )
+            self.assertEqual(
+                [row[2] for row in db.execute("PRAGMA index_info(workflow_events_verified_run)")],
+                ["run_id"],
+            )
+            self.assertNotIn("workflow_events_verified", events)
         imported = [(RUN_ID, "verified", "attempt-1")]
         self.assertEqual(self.history(), (imported, imported))
 
