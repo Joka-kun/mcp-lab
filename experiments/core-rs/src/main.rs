@@ -2265,9 +2265,12 @@ mod access_policy_tests {
         let backup_create = serde_json::json!({"action": "create"});
         for tool in &catalog.tools {
             let entry = catalog.entry(&tool.name).unwrap();
-            let arguments = (tool.name == "lab_backup").then_some(backup_create.as_object().unwrap());
-            let allowed = [Profile::Full, Profile::ReadOnly, Profile::ProjectManagement]
-                .map(|profile| permission_allowed_for_class(entry.access, profile, true, arguments));
+            let arguments =
+                (tool.name == "lab_backup").then_some(backup_create.as_object().unwrap());
+            let allowed =
+                [Profile::Full, Profile::ReadOnly, Profile::ProjectManagement].map(|profile| {
+                    permission_allowed_for_class(entry.access, profile, true, arguments)
+                });
             assert!(matrix.insert(&tool.name, allowed).is_none());
         }
         println!("ROLE_CEILING={}", serde_json::to_string(&matrix).unwrap());
@@ -2280,17 +2283,17 @@ mod access_policy_tests {
         for action in ["list", "verify", "create", "restore"] {
             let arguments = serde_json::json!({"action": action});
             for writable in [false, true] {
-                let allowed = [Profile::Full, Profile::ReadOnly, Profile::ProjectManagement]
-                    .map(|profile| permission_allowed(
-                        "lab_backup",
-                        profile,
-                        writable,
-                        arguments.as_object(),
-                    ));
+                let allowed =
+                    [Profile::Full, Profile::ReadOnly, Profile::ProjectManagement].map(|profile| {
+                        permission_allowed("lab_backup", profile, writable, arguments.as_object())
+                    });
                 matrix.insert(format!("{action}:writable={writable}"), allowed);
             }
         }
-        println!("BACKUP_ACTION_MATRIX={}", serde_json::to_string(&matrix).unwrap());
+        println!(
+            "BACKUP_ACTION_MATRIX={}",
+            serde_json::to_string(&matrix).unwrap()
+        );
     }
 
     #[test]
@@ -2299,7 +2302,8 @@ mod access_policy_tests {
             let tool: Tool = serde_json::from_str(descriptor).unwrap();
             let class = access_class(&tool.name).unwrap();
             let backup_create = serde_json::json!({"action": "create"});
-            let arguments = (tool.name == "lab_backup").then_some(backup_create.as_object().unwrap());
+            let arguments =
+                (tool.name == "lab_backup").then_some(backup_create.as_object().unwrap());
             for profile in [Profile::Full, Profile::ReadOnly, Profile::ProjectManagement] {
                 let expected = match class {
                     AccessClass::ReadOnly => true,
@@ -2392,13 +2396,43 @@ mod access_policy_tests {
             }
         }
         for profile in [Profile::ReadOnly, Profile::ProjectManagement] {
-            assert!(!permission_allowed("lab_backup", profile, true, create.as_object()));
-            assert!(!permission_allowed("lab_backup", profile, true, restore.as_object()));
+            assert!(!permission_allowed(
+                "lab_backup",
+                profile,
+                true,
+                create.as_object()
+            ));
+            assert!(!permission_allowed(
+                "lab_backup",
+                profile,
+                true,
+                restore.as_object()
+            ));
         }
-        assert!(permission_allowed("lab_backup", Profile::Full, true, create.as_object()));
-        assert!(permission_allowed("lab_backup", Profile::Full, true, restore.as_object()));
-        assert!(!permission_allowed("lab_backup", Profile::Full, false, create.as_object()));
-        assert!(!permission_allowed("lab_backup", Profile::Full, false, restore.as_object()));
+        assert!(permission_allowed(
+            "lab_backup",
+            Profile::Full,
+            true,
+            create.as_object()
+        ));
+        assert!(permission_allowed(
+            "lab_backup",
+            Profile::Full,
+            true,
+            restore.as_object()
+        ));
+        assert!(!permission_allowed(
+            "lab_backup",
+            Profile::Full,
+            false,
+            create.as_object()
+        ));
+        assert!(!permission_allowed(
+            "lab_backup",
+            Profile::Full,
+            false,
+            restore.as_object()
+        ));
     }
 
     #[test]
