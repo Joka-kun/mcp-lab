@@ -115,7 +115,7 @@ class UnittestCheckTests(unittest.TestCase):
             tests.mkdir()
             (tests / "__init__.py").write_text("class HermeticStateMixin: pass\n")
             (tests / "test_fixture.py").write_text(
-                "import unittest\nfrom tests import HermeticStateMixin\n"
+                "import unittest\nfrom . import HermeticStateMixin\n"
                 "class Test(HermeticStateMixin, unittest.TestCase):\n"
                 "    def test_ok(self): self.assertTrue(True)\n"
             )
