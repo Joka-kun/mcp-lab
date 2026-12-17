@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-// The live Python registry has its own schema contract; fixture snapshots remain v11.
+// Live-state compatibility is independent from the disposable fixture schema.
 const LIVE_SCHEMA: i32 = 12;
 
 pub(super) struct Observer {
