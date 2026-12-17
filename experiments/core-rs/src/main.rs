@@ -981,7 +981,8 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "workspace_migration_rollback"
         | "openspec_archive"
         | "openspec_create_change"
-        | "openspec_write_artifact" => FixtureWrite,
+        | "openspec_write_artifact"
+        | "codebase_index" => FixtureWrite,
         "lab_update_status"
         | "lab_update_preview"
         | "lab_update_apply"
@@ -1024,8 +1025,7 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "dev_record_publication"
         | "dev_heartbeat"
         | "dev_resume"
-        | "dev_complete"
-        | "codebase_index" => Full,
+        | "dev_complete" => Full,
         "lab_status"
         | "developer_components"
         | "host_diagnostics"
@@ -2316,6 +2316,32 @@ mod access_policy_tests {
             true,
             None
         ));
+        for name in [
+            "workspace_repair",
+            "workspace_unregister",
+            "project_import",
+            "project_move",
+            "project_git_merge_preview",
+            "project_git_merge_apply",
+            "dev_task_create",
+            "dev_task_update",
+            "dev_task_complete",
+            "dev_task_dependency",
+            "codebase_index",
+        ] {
+            assert!(
+                !permission_allowed(name, Profile::Full, false, None),
+                "{name} must require the explicit writable fixture opt-in"
+            );
+            assert!(
+                permission_allowed(name, Profile::Full, true, None),
+                "{name} must remain available to writable Full"
+            );
+            assert!(
+                !permission_allowed(name, Profile::ReadOnly, true, None),
+                "{name} must remain unavailable to ReadOnly"
+            );
+        }
     }
 
     #[test]
