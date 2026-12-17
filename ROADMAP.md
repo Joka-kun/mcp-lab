@@ -4,7 +4,7 @@
 
 **Единственный интеграционный PR: #281.** Не открывать параллельные PR для Core, Broker, Worker, Docker или отдельных оптимизаций. Полезные изменения сначала переносить в этот PR; остальные PR закрывать как superseded после проверки их содержимого.
 
-Текущее состояние подтверждено исходниками: production Core/Broker/CLI и Docker build остаются Python/uv; Rust Core в `experiments/core-rs` пока экспериментальный, release gate сообщает 27/89 реализованных инструментов и `release_ready=false`; Rust Worker — отдельный in-memory прототип, не подключённый к Broker; отдельного Rust Broker runtime пока нет.
+Текущее состояние подтверждено исходниками: production Core/Broker/CLI и Docker build остаются Python/uv; Rust Core в `experiments/core-rs` пока экспериментальный. Все 89 дескрипторов присутствуют, но release gate не выполняет полную матрицу вызовов и не измеряет точное число поведенчески перенесённых операций; `dev_workflow.rs` содержит 14 fail-closed заглушек, а `dev_tasks.rs` использует fixture JSON вместо native Beads task/lease lifecycle. Release gate сообщает `release_ready=false`; Rust Worker — отдельный in-memory прототип, не подключённый к Broker; отдельного Rust Broker runtime пока нет.
 
 ### Текущая проверка
 
