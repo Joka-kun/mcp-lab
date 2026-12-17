@@ -296,20 +296,13 @@ fn search(
             "task search query must be at most 256 printable characters",
         ));
     }
-    let matches: Vec<&Task> = if query.is_empty() {
-        store.tasks.iter().collect()
-    } else {
-        let needle = query.to_lowercase();
-        store
-            .tasks
-            .iter()
-            .filter(|task| {
-                task.id.to_lowercase().contains(&needle)
-                    || task.title.to_lowercase().contains(&needle)
-                    || task.description.to_lowercase().contains(&needle)
-            })
-            .collect()
-    };
+    let needle = query.to_lowercase();
+    let matches = store.tasks.iter().filter(|task| {
+        needle.is_empty()
+            || task.id.to_lowercase().contains(&needle)
+            || task.title.to_lowercase().contains(&needle)
+            || task.description.to_lowercase().contains(&needle)
+    });
     let mut seen = HashMap::new();
     let mut selected = Vec::new();
     let mut offset = offset;
@@ -321,7 +314,7 @@ fn search(
             offset -= 1;
             continue;
         }
-        if seen.insert(task.id.clone(), ()).is_some() {
+        if seen.insert(task.id.as_str(), ()).is_some() {
             continue;
         }
         selected.push(project(task, brief));
@@ -642,17 +635,22 @@ fn dependency(
         .any(|link| link.id == depends_on && link.dependency_type == dependency_type);
     if operation == "add" {
         // Upstream cycle check: depends_on must not already be reachable.
-        let mut seen = vec![depends_on.to_owned()];
-        let mut stack = vec![depends_on.to_owned()];
+        // Index borrowed IDs once; repeated linear task and visited lookups
+        // made long dependency chains quadratic. Preserve first-match lookup.
+        let mut index = HashMap::with_capacity(store.tasks.len());
+        for node in &store.tasks {
+            index.entry(node.id.as_str()).or_insert(node);
+        }
+        let mut seen = std::collections::HashSet::from([depends_on]);
+        let mut stack = vec![depends_on];
         while let Some(current) = stack.pop() {
-            if let Ok(node) = store.find(&current) {
+            if let Some(node) = index.get(current) {
                 for link in &node.dependencies {
                     if link.id == task_id {
                         return Err(err("Beads dependency would create a cycle"));
                     }
-                    if !seen.contains(&link.id) {
-                        seen.push(link.id.clone());
-                        stack.push(link.id.clone());
+                    if seen.insert(link.id.as_str()) {
+                        stack.push(link.id.as_str());
                     }
                 }
             }
@@ -1242,6 +1240,33 @@ mod tests {
         assert!(store.find("ml-a").unwrap().dependencies.is_empty());
         let missing = dependency(&mut store, "ml-a", "ml-b", "remove", "blocks").unwrap();
         assert!(missing.structured["changed"] == json!(false));
+    }
+
+    #[test]
+    fn long_dependency_chain_rejects_cycle_without_mutation() {
+        let mut tasks = Vec::new();
+        for i in 0..4096 {
+            let id = format!("ml-{i}");
+            let next = format!("ml-{}", i + 1);
+            let mut item = task(&id, "open", &[]);
+            if i < 4095 {
+                item.dependencies.push(Link {
+                    id: next,
+                    dependency_type: "blocks".into(),
+                });
+            }
+            tasks.push(item);
+        }
+        let mut store = store(tasks);
+        let result = dependency(&mut store, "ml-4095", "ml-0", "add", "blocks");
+        assert_eq!(
+            result.err().unwrap().to_string(),
+            "Beads dependency would create a cycle"
+        );
+        assert!(store.find("ml-4095").unwrap().dependencies.is_empty());
+        assert!(store.find("ml-0").unwrap().dependents.is_empty());
+        let added = dependency(&mut store, "ml-0", "ml-4095", "add", "blocks").unwrap();
+        assert_eq!(added.structured["changed"], true);
     }
 
     #[test]
