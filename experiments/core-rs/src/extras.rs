@@ -42,8 +42,8 @@ use std::{
 
 use rusqlite::{OptionalExtension, params};
 use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, RenameFlags, fdatasync, fsync, fstat, mkdirat, openat, renameat,
-    renameat_with, unlinkat,
+    AtFlags, FileType, Mode, OFlags, RenameFlags, fdatasync, fstat, fsync, mkdirat, openat,
+    renameat, renameat_with, unlinkat,
 };
 use rustix::io::Errno;
 use serde::Deserialize;
@@ -1309,8 +1309,7 @@ fn load_plan(fixture: &Fixture<'_>, plan_id: &str) -> Result<serde_json::Value, 
     let bytes = directory
         .read_file(&format!("{plan_id}.json"), MAX_MERGE_PLAN_BYTES)
         .map_err(|_| "unknown merge plan")?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| "merge plan is unreadable or malformed")?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "merge plan is unreadable or malformed")?;
     serde_json::from_str(text).map_err(|_| "merge plan is unreadable or malformed".into())
 }
 
@@ -1621,16 +1620,16 @@ pub(super) fn project_git_merge_apply(
             .and_then(|v| v.as_str())
             .ok_or("malformed plan")?,
     )?;
-    let tree = sha(
-        plan.get("result_tree")
-            .and_then(|v| v.as_str())
-            .ok_or("malformed plan")?,
-    )?;
-    let target_head = sha(
-        plan.get("target_head")
-            .and_then(|v| v.as_str())
-            .ok_or("malformed plan")?,
-    )?;
+    let tree_value = plan
+        .get("result_tree")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed plan")?;
+    let tree = sha(tree_value)?;
+    let target_head_value = plan
+        .get("target_head")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed plan")?;
+    let target_head = sha(target_head_value)?;
     let result_ref = format!("refs/heads/{branch}");
 
     if status == "applied" {
@@ -1639,12 +1638,11 @@ pub(super) fn project_git_merge_apply(
             .get("branch")
             .and_then(|v| v.as_str())
             .ok_or("invalid saved merge receipt")?;
-        let commit = sha(
-            receipt
-                .get("commit_sha")
-                .and_then(|v| v.as_str())
-                .ok_or("invalid saved merge receipt")?,
-        )?;
+        let commit_value = receipt
+            .get("commit_sha")
+            .and_then(|v| v.as_str())
+            .ok_or("invalid saved merge receipt")?;
+        let commit = sha(commit_value)?;
         let current = git_run(
             &target.root,
             &target.gitdir,
@@ -1655,10 +1653,7 @@ pub(super) fn project_git_merge_apply(
                 format!("refs/heads/{receipt_branch}").as_str(),
             ],
         )?;
-        if receipt_branch != branch
-            || current.returncode != 0
-            || sha(&current.stdout)? != commit
-        {
+        if receipt_branch != branch || current.returncode != 0 || sha(&current.stdout)? != commit {
             return Err(
                 "merge result branch is missing or has changed; no branch was written".into(),
             );
@@ -1728,14 +1723,7 @@ pub(super) fn project_git_merge_apply(
         &["update-ref", &result_ref, &commit, &absent],
     ) {
         if let Some(recovered) = existing_merge_result(&target, &result_ref, &tree, &target_head)? {
-            return finish_merge_apply(
-                fixture,
-                plan_id,
-                &plan,
-                &branch,
-                &recovered,
-                "recovered",
-            );
+            return finish_merge_apply(fixture, plan_id, &plan, &branch, &recovered, "recovered");
         }
         return Err(error);
     }
@@ -3136,5 +3124,4 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         result
     }
-
 }
