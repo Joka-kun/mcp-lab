@@ -121,10 +121,17 @@ fn object<'a>(
     invalid: &'static str,
     shape: &'static str,
 ) -> Result<Vec<(String, &'a RawValue)>, ProfileError> {
-    let raw: &RawValue = serde_json::from_str(raw).map_err(|_| invalid)?;
-    serde_json::from_str::<Ordered<'_>>(raw.get())
+    // Successful configurations are parsed once; only rejected inputs need
+    // the second pass to distinguish invalid JSON from a non-object value.
+    serde_json::from_str::<Ordered<'_>>(raw)
         .map(|ordered| ordered.0)
-        .map_err(|_| shape.into())
+        .map_err(|_| {
+            if serde_json::from_str::<&RawValue>(raw).is_ok() {
+                shape.into()
+            } else {
+                invalid.into()
+            }
+        })
 }
 
 fn is_profile_id(id: &str) -> bool {
@@ -391,6 +398,37 @@ pub(super) fn discover(
 #[cfg(test)]
 mod helper_tests {
     use super::*;
+
+    #[test]
+    fn object_preserves_order_duplicates_and_error_classification() {
+        let parsed = object(
+            r#"{"z":1,"a":2,"z":3,"\u0062":123456789012345678901234567890}"#,
+            "invalid",
+            "shape",
+        )
+        .unwrap();
+        let pairs: Vec<_> = parsed
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.get()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [("z", "3"), ("a", "2"), ("b", "123456789012345678901234567890")]
+        );
+        assert!(object("{}", "invalid", "shape").unwrap().is_empty());
+        for raw in ["null", "[]", "true", "1", r#""text""#] {
+            assert_eq!(
+                object(raw, "invalid", "shape").unwrap_err().to_string(),
+                "shape"
+            );
+        }
+        for raw in ["", "{", "{\"a\":}", "{} trailing", "[1,]", "null trailing"] {
+            assert_eq!(
+                object(raw, "invalid", "shape").unwrap_err().to_string(),
+                "invalid"
+            );
+        }
+    }
 
     #[test]
     fn profile_id_and_uuid_shaped_are_strict() {
