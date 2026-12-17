@@ -39,10 +39,16 @@ class LocalCITests(unittest.TestCase):
             for name in ("beads", "openspec", "codebase-memory")
         ]))
         (self.repo / "tests/test_probe.py").write_text(
-            "import os, unittest\nclass Probe(unittest.TestCase):\n"
+            "import os, subprocess, unittest\nfrom pathlib import Path\nclass Probe(unittest.TestCase):\n"
             "    def test_image(self):\n"
             "        with open(os.environ['TRACE'], 'a') as log:\n"
             "            print('suite', os.environ.get('MCP_LAB_CI_WORKER_IMAGE') or '-', file=log)\n"
+            "        failure = os.environ.get('FAIL')\n"
+            "        root = Path(__file__).resolve().parents[1]\n"
+            "        if failure == 'drift':\n"
+            "            subprocess.run(['git', 'commit', '--allow-empty', '-qm', 'drift'], cwd=root, check=True)\n"
+            "        elif failure == 'dirty':\n"
+            "            (root / 'scripts/compose-update.sh').write_text('change\\n', encoding='utf-8')\n"
         )
         (self.repo / "tests/test_integration_beads.py").write_text(
             "import os, unittest\nclass NativeProbe(unittest.TestCase):\n"
@@ -82,12 +88,6 @@ class LocalCITests(unittest.TestCase):
   "image tag") echo "$*" >> "$TRACE"; [ "$FAIL" != tag ] ;;
   *) exit 2 ;;
 esac''')
-        tool("gitleaks", '''echo scan >> "$TRACE"
-case "$FAIL" in
-  drift) git commit --allow-empty -qm drift ;;
-  dirty) echo change >> scripts/compose-update.sh ;;
-  scan) exit 1 ;;
-esac''')
         self.git("init", "-q")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -111,7 +111,7 @@ esac''')
         self.assertRegex(candidate, rf"^mcp-lab:ci-{self.sha}-[0-9a-f]{{16}}$")
         self.assertEqual(trace, [
             f"compose build --build-arg MCP_LAB_GIT_SHA={self.sha} mcp {candidate} {self.sha}",
-            "stamp", f"suite {IMAGE}", "native true", "scan", f"image tag {IMAGE} operator:target",
+            "stamp", f"suite {IMAGE}", "native true", f"image tag {IMAGE} operator:target",
             f"image rm --no-prune {candidate}",
         ])
         result = json.loads((self.repo / f".state/ci-receipt-{self.sha}.json").read_text())
@@ -127,7 +127,7 @@ esac''')
         receipt = self.trace.with_name("receipt.json")
         for failure, check in (("build", "docker-build"), ("inspect", "qualification"),
                                ("stamp", "docker-stamp"),
-                               ("scan", "gitleaks"), ("tag", "docker-tag"),
+                               ("tag", "docker-tag"),
                                ("drift", "qualification"), ("dirty", "qualification")):
             with self.subTest(failure):
                 receipt.write_text('{"failed": 0}')
@@ -155,6 +155,6 @@ esac''')
     def test_standard_build_stamps_sha_and_fast_checks_stay_light(self):
         trace = self.invoke("checks")
         self.assertEqual(trace, ["suite -", f"build -q --build-arg MCP_LAB_GIT_SHA={self.sha} "
-                                  f"-t mcp-lab:ci-{self.sha} . - -", "native true", "scan"])
+                                  f"-t mcp-lab:ci-{self.sha} . - -", "native true"])
         (self.repo / "uncommitted").touch()
         self.assertEqual(self.invoke("checks-fast"), ["suite -", "native true"])
