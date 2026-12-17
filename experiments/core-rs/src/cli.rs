@@ -8,7 +8,7 @@
 
 use std::{
     collections::HashMap,
-    io::{self, Write},
+    io::{self, BufRead, Write},
     path::PathBuf,
 };
 
@@ -189,6 +189,8 @@ pub(super) fn dispatch_to(args: Vec<std::ffi::OsString>, state_dir: &std::path::
         "components" => components(out, &parsed, state_dir),
         "bootstrap" => bootstrap(out, state_dir),
         "broker" => broker::run(rest),
+        "host-terminal" => host_terminal_cli(out),
+        "self-update" => self_update_cli(),
         "install" | "start" | "stop" | "restart" | "update" | "logs" | "uninstall" => {
             unported(out, command.as_str())
         }
@@ -1043,5 +1045,45 @@ mod tests {
         assert!(value.is_array());
         assert_eq!(value[0]["name"], "alpha");
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// Host-terminal daemon: read JSON requests from stdin, run each against the
+/// host terminal transport and write the JSON response to stdout.
+fn host_terminal_cli(out: &mut impl Write) -> i32 {
+    let stdin = std::io::stdin();
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(_) => break,
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        match crate::infrastructure::host_terminal_from_json(&line) {
+            Ok(json) => {
+                let _ = writeln!(out, "{json}");
+            }
+            Err(error) => {
+                let _ = writeln!(out, "mcp-lab: {error}");
+            }
+        }
+    }
+    0
+}
+
+/// Owner self-update: run the Compose deployment update against MCP_LAB_ROOT.
+fn self_update_cli() -> i32 {
+    let root = std::env::var("MCP_LAB_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+        });
+    match crate::deploy::update_default(&root, false, None) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("mcp-lab: {error}");
+            1
+        }
     }
 }

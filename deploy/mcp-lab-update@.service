@@ -3,7 +3,7 @@ Description=MCP Lab owner update transaction
 
 [Service]
 EnvironmentFile=%h/.config/mcp-lab/update.env
-ExecStart=%h/.local/share/mcp-lab/operator/bin/python -I -B -m mcp_lab.self_update
+ExecStart=/usr/local/bin/mcp-lab self-update
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal

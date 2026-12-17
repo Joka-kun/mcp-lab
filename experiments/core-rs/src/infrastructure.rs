@@ -459,6 +459,15 @@ pub(super) fn host_terminal(request: &TerminalRequest) -> Result<Payload, Failur
     )
 }
 
+/// Host-terminal daemon entrypoint: deserialize one JSON request, run it
+/// against the host terminal transport and return the JSON payload.
+pub fn host_terminal_from_json(json: &str) -> Result<String, Failure> {
+    let request: TerminalRequest = serde_json::from_str(json)
+        .map_err(|e| Failure::from(format!("invalid host-terminal request: {e}")))?;
+    let payload = host_terminal(&request)?;
+    payload.to_json()
+}
+
 #[derive(Deserialize)]
 pub(super) struct SudoRequest {
     target: String,

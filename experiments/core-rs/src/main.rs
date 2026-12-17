@@ -845,6 +845,9 @@ struct Payload {
 }
 
 impl Payload {
+    pub fn to_json(&self) -> Result<String, Failure> {
+        serde_json::to_string(&self.structured).map_err(Into::into)
+    }
     fn object(value: impl Serialize) -> Result<Self, Failure> {
         // Serialize once: the pretty text is derived from the structured value
         // (serde_json preserves key order), halving per-call serialization.
