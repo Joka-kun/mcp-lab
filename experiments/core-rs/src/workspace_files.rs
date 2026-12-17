@@ -233,6 +233,24 @@ fn regular_entry(directory: &Directory, name: &str) -> Result<(), ReadError> {
     Ok(())
 }
 
+// The caller has validated the size of the pinned regular file.
+fn read_observed_size(reader: impl Read, size: usize) -> Result<Vec<u8>, ReadError> {
+    // Growth invalidates the snapshot. Read only one byte beyond the
+    // observed size, not the entire global budget for a changed file.
+    let mut output = Vec::with_capacity(size + 1);
+    reader
+        .take((size + 1) as u64)
+        .read_to_end(&mut output)
+        .map_err(|_| MISSING_FILE)?;
+    if output.len() > MAX_FILE {
+        return Err(ReadError("file exceeds the 256 KiB read limit"));
+    }
+    if output.len() != size {
+        return Err(ReadError("file changed while it was being read"));
+    }
+    Ok(output)
+}
+
 fn worktree_bytes(root: &Directory, parts: &[&str]) -> Result<Vec<u8>, ReadError> {
     let (name, parents) = parts.split_last().ok_or(PATH_ESCAPE)?;
     let mut current = None;
@@ -265,15 +283,7 @@ fn worktree_bytes(root: &Directory, parts: &[&str]) -> Result<Vec<u8>, ReadError
     let mut file =
         File::open(format!("/proc/self/fd/{}", fd.as_raw_fd())).map_err(|_| MISSING_FILE)?;
     let changed = ReadError("file changed while it was being read");
-    // Reserve room for the validated size and the bounded overflow probe.
-    let mut output = Vec::with_capacity(size + 1);
-    (&mut file)
-        .take((MAX_FILE + 1) as u64)
-        .read_to_end(&mut output)
-        .map_err(|_| MISSING_FILE)?;
-    if output.len() > MAX_FILE {
-        return Err(ReadError("file exceeds the 256 KiB read limit"));
-    }
+    let output = read_observed_size(&mut file, size)?;
     let after = fstat(&file).map_err(|_| changed)?;
     if !same_file_version(&before, &after) || after.st_size != output.len() as i64 {
         return Err(changed);
@@ -420,4 +430,33 @@ pub(super) fn read(
         size_bytes: bytes.len(),
         content,
     })
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn growth_reads_only_one_byte_past_observed_size() {
+        for size in [0, 8, 4096, MAX_FILE] {
+            let mut reader = Cursor::new(vec![b'x'; MAX_FILE + 1]);
+            assert!(read_observed_size(&mut reader, size).is_err());
+            assert_eq!(reader.position(), (size + 1) as u64);
+        }
+    }
+
+    #[test]
+    fn exact_size_and_shrink_preserve_snapshot_contract() {
+        for size in [0, 8, MAX_FILE] {
+            let data = vec![b'x'; size];
+            assert_eq!(read_observed_size(Cursor::new(&data), size).unwrap(), data);
+            if size > 0 {
+                let err = read_observed_size(Cursor::new(&data[..size - 1]), size).unwrap_err();
+                assert_eq!(err.0, "file changed while it was being read");
+            }
+        }
+        let err = read_observed_size(Cursor::new(vec![0; MAX_FILE + 1]), MAX_FILE).unwrap_err();
+        assert_eq!(err.0, "file exceeds the 256 KiB read limit");
+    }
 }
