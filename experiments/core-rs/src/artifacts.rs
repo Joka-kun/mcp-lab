@@ -471,10 +471,10 @@ fn safe_directory_chain(root: &Path, parts: &[&str]) -> Result<PathBuf, Failure>
                 format!("refusing symlinked state directory: {}", current.display()).into(),
             );
         }
-        if let Err(error) = fs::create_dir(&current) {
-            if error.kind() != std::io::ErrorKind::AlreadyExists {
-                return Err(error.into());
-            }
+        if let Err(error) = fs::create_dir(&current)
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(error.into());
         }
         if !current.is_dir() {
             return Err(
@@ -1156,4 +1156,67 @@ pub(super) fn component_binary(
         }
     }
     Err(format!("component {component_id} is not installed").into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_directory_chain_preserves_existing_directory_and_private_mode() -> Result<(), Failure> {
+        let root = tempfile::tempdir()?;
+        let existing = root.path().join("existing");
+        fs::create_dir(&existing)?;
+        fs::set_permissions(&existing, fs::Permissions::from_mode(0o755))?;
+        let sentinel = existing.join("keep");
+        fs::write(&sentinel, b"existing content")?;
+
+        let nested = safe_directory_chain(root.path(), &["existing", "nested"])?;
+        assert_eq!(nested, existing.join("nested"));
+        for path in [&existing, &nested] {
+            assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o700);
+        }
+        assert_eq!(fs::read(sentinel)?, b"existing content");
+        Ok(())
+    }
+
+    #[test]
+    fn safe_directory_chain_refuses_symlink_without_touching_target() -> Result<(), Failure> {
+        let root = tempfile::tempdir()?;
+        let target = tempfile::tempdir()?;
+        let sentinel = target.path().join("untouched");
+        fs::write(&sentinel, b"outside")?;
+        fs::set_permissions(target.path(), fs::Permissions::from_mode(0o755))?;
+        std::os::unix::fs::symlink(target.path(), root.path().join("link"))?;
+
+        let error = safe_directory_chain(root.path(), &["link", "child"]).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("refusing symlinked state directory:")
+        );
+        assert!(!target.path().join("child").exists());
+        assert_eq!(
+            fs::metadata(target.path())?.permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(fs::read(sentinel)?, b"outside");
+        Ok(())
+    }
+
+    #[test]
+    fn safe_directory_chain_propagates_create_error_other_than_already_exists()
+    -> Result<(), Failure> {
+        let root = tempfile::tempdir()?;
+        let error =
+            safe_directory_chain(&root.path().join("missing-root"), &["child"]).unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<std::io::Error>()
+                .map(std::io::Error::kind),
+            Some(std::io::ErrorKind::NotFound)
+        );
+        assert!(!root.path().join("missing-root").exists());
+        Ok(())
+    }
 }
