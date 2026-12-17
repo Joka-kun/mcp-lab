@@ -129,6 +129,19 @@ fn fits_digits(
 }
 
 fn fits_sum(limit: Decimal, consumed: Decimal, requested: Decimal) -> bool {
+    // Common integral budgets (and equal-scale fractional budgets) do not
+    // need digit-by-digit subtraction. Subtract first to avoid u128 overflow.
+    if limit.coefficient == 0 {
+        return consumed.coefficient == 0 && requested.coefficient == 0;
+    }
+    if (consumed.coefficient == 0 || consumed.exponent == limit.exponent)
+        && (requested.coefficient == 0 || requested.exponent == limit.exponent)
+    {
+        return limit
+            .coefficient
+            .checked_sub(consumed.coefficient)
+            .is_some_and(|remaining| requested.coefficient <= remaining);
+    }
     fits_digits(
         limit,
         consumed,
@@ -608,6 +621,52 @@ mod decimal_tests {
         assert!(Decimal::from_float(-1.0).is_none());
         assert!(Decimal::from_float(f64::NAN).is_none());
         assert!(Decimal::from_float(f64::INFINITY).is_none());
+    }
+
+    #[test]
+    fn fast_sum_matches_exact_digit_oracle() {
+        let coefficients = [0, 1, 2, 9, 10, 99, u64::MAX as u128, u128::MAX];
+        for exponent in [-324, -2, 0, 1, 308] {
+            for a in coefficients {
+                for b in coefficients {
+                    for c in coefficients {
+                        let limit = Decimal {
+                            coefficient: a,
+                            exponent,
+                        };
+                        let consumed = Decimal {
+                            coefficient: b,
+                            exponent,
+                        };
+                        let requested = Decimal {
+                            coefficient: c,
+                            exponent,
+                        };
+                        for consumed in [
+                            consumed,
+                            Decimal {
+                                exponent: 0,
+                                ..consumed
+                            },
+                        ] {
+                            assert_eq!(
+                                fits_sum(limit, consumed, requested),
+                                fits_digits(limit, consumed, requested.exponent, digits(c)),
+                                "{limit:?} - {consumed:?} >= {requested:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let limit = Decimal::from_float(1.0).unwrap();
+        let consumed = Decimal::from_float(0.9).unwrap();
+        assert!(fits_sum(limit, consumed, Decimal::from_float(0.1).unwrap()));
+        assert!(!fits_sum(
+            limit,
+            consumed,
+            Decimal::from_float(0.2).unwrap()
+        ));
     }
 
     #[test]
