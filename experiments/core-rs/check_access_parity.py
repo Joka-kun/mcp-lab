@@ -218,6 +218,22 @@ def fixture_snapshot(root):
 
 
 class AccessParity(unittest.TestCase):
+    def test_minimal_plan_arguments_follow_declared_length(self):
+        for pattern, expected in ((None, 32), ("^[a-f0-9]{64}$", 64)):
+            with self.subTest(pattern=pattern):
+                spec = {"type": "string"}
+                if pattern is not None:
+                    spec["pattern"] = pattern
+                schema = {
+                    "type": "object",
+                    "properties": {"plan_id": spec, "run_id": {"type": "string"}},
+                    "required": ["plan_id", "run_id"],
+                }
+                self.assertEqual(
+                    minimal_arguments(schema, Path("/tmp")),
+                    {"plan_id": "0" * expected, "run_id": "0" * 32},
+                )
+
     def test_guard_drift(self):
         source = SERVER.read_text(encoding="utf-8")
         changed = source.replace("project_management and not attachment", "project_management")
