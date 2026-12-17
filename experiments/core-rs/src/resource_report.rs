@@ -474,6 +474,14 @@ fn descent(root: &OwnedFd, relative: &str) -> Option<OwnedFd> {
     Some(dir)
 }
 
+fn verified_descent(root: &OwnedFd, relative: &str, magic: FsWord) -> Option<OwnedFd> {
+    let mut dir = subdir(root, ".").filter(|fd| mount(fd, magic))?;
+    for part in relative.split('/').filter(|part| !part.is_empty()) {
+        dir = subdir(&dir, part).filter(|fd| mount(fd, magic))?;
+    }
+    Some(dir)
+}
+
 fn read_ascii(dir: &OwnedFd, name: &'static str, limit: usize, expected: FsWord) -> Option<String> {
     let fd = openat(dir, name, READ, Mode::empty()).ok()?;
     if !mount(&fd, expected)
@@ -612,8 +620,11 @@ impl Probe for LinuxProbe<'_> {
                 // Both cpuset files are read at the same leaf. Do not retain
                 // the entire hierarchy when only one directory is needed.
                 let dir = self.cpuset_dir.get_or_init(|| {
-                    descent(&self.controller("cpuset")?, group_path(group)?)
-                        .filter(|fd| mount(fd, CGROUP_V1_MAGIC))
+                    verified_descent(
+                        &self.controller("cpuset")?,
+                        group_path(group)?,
+                        CGROUP_V1_MAGIC,
+                    )
                 });
                 return read_ascii(dir.as_ref()?, name, limit, CGROUP_V1_MAGIC);
             }
@@ -808,6 +819,11 @@ fn pinned_group_walk_reuses_ancestors_and_refuses_other_paths() -> Result<(), Fa
         let group = format!("/{relative}");
         let dirs = GroupDirectories::new(&root, &group, magic).unwrap();
         assert_eq!(dirs.dirs.len(), depth + 1);
+        let leaf = verified_descent(&root, &relative, magic).unwrap();
+        let pinned = dirs.get(&group).unwrap();
+        let (left, right) = (fstat(&leaf)?, fstat(pinned)?);
+        assert_eq!((left.st_dev, left.st_ino), (right.st_dev, right.st_ino));
+        assert!(verified_descent(&root, &relative, magic ^ 1).is_none());
         for ancestor in group_ancestors(&group) {
             let pinned = dirs.get(ancestor).unwrap();
             let direct = descent(&root, group_path(ancestor).unwrap()).unwrap();
@@ -818,6 +834,7 @@ fn pinned_group_walk_reuses_ancestors_and_refuses_other_paths() -> Result<(), Fa
         assert!(dirs.get("/x/../x").is_none());
     }
     std::os::unix::fs::symlink("x", scratch.0.join("link"))?;
+    assert!(verified_descent(&root, "link/child", magic).is_none());
     let dirs = GroupDirectories::new(&root, "/link/child", magic).unwrap();
     assert!(dirs.get("/link/child").is_none());
     assert!(dirs.get("/link").is_none());
