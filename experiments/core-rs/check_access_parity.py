@@ -9,10 +9,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from catalog_parity import stdio
+from catalog_parity import PROFILES, stdio
 from native_test_binary import native_test_binary
 
 
@@ -97,6 +98,103 @@ def backup_action_guards(source):
     if not (positions["list"] < positions["verify"] < guard < positions["create"] < positions["restore"]):
         raise AssertionError("lab_backup read actions must precede the write guard and mutations must follow it")
     return {"list": "read", "verify": "read", "create": "write", "restore": "write"}
+
+
+def minimal_arguments(schema, directory):
+    definitions = schema.get("$defs", schema.get("definitions", {}))
+
+    def value(spec, name=""):
+        if not isinstance(spec, dict):
+            return None
+        reference = spec.get("$ref")
+        if reference:
+            return value(definitions.get(reference.rsplit("/", 1)[-1], {}), name)
+        if "default" in spec:
+            return spec["default"]
+        if "const" in spec:
+            return spec["const"]
+        choices = spec.get("enum")
+        if isinstance(choices, list) and choices:
+            return choices[0]
+        for union in ("anyOf", "oneOf"):
+            choices = spec.get(union)
+            if isinstance(choices, list) and choices:
+                non_null = [item for item in choices if item.get("type") != "null"]
+                return value((non_null or choices)[0], name)
+
+        kind = spec.get("type")
+        if isinstance(kind, list):
+            kind = next((item for item in kind if item != "null"), None)
+        if kind == "object" or "properties" in spec:
+            properties = spec.get("properties") or {}
+            required = spec.get("required") or []
+            return {
+                field: value(properties[field], field)
+                for field in required
+                if field in properties
+            }
+        if kind == "array":
+            items = spec.get("items", {})
+            return [value(items, name) for _ in range(int(spec.get("minItems", 0)))]
+        if kind == "string":
+            if name in {"workspace_id", "project_id", "source_workspace_id", "target_workspace_id"}:
+                return "00000000-0000-4000-8000-000000000001"
+            if spec.get("format") == "uuid":
+                return "00000000-0000-4000-8000-000000000001"
+            if name in {"run_id", "attempt_id", "plan_id"}:
+                return "0" * 32
+            if name in {"commit_sha", "base_commit", "expected_head", "expected_base", "tree_sha"}:
+                return "0" * 40
+            if name in {"expected_candidate_sha256", "sha256", "host_key_sha256", "checksum"}:
+                return "0" * 64
+            if name == "confirmation_token":
+                return "0" * 64
+            if name == "session_token":
+                return "0" * 32 + "." + "0" * 64
+            if name == "idempotency_key":
+                return "permission-probe-0001"
+            if name == "path":
+                return str(directory / "missing")
+            if name == "destination":
+                return "permission-probe"
+            if name == "source":
+                return "https://example.invalid/repo.git"
+            if name == "repository":
+                return "example/repo"
+            if name == "branch":
+                return "permission-probe"
+            if name in {"task_id", "depends_on"}:
+                return "mcplab-probe"
+            if name == "collection_id":
+                return "probe"
+            if name == "action":
+                return "create"
+            return "p" * max(5, int(spec.get("minLength", 1)))
+        if kind == "integer":
+            return int(spec.get("minimum", 0))
+        if kind == "number":
+            return float(spec.get("minimum", 0))
+        if kind == "boolean":
+            return False
+        return None
+
+    return value(schema, "arguments")
+
+
+def fixture_snapshot(root):
+    rows = []
+    for path in sorted(root.rglob("*")):
+        info = path.lstat()
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            rows.append((relative, "symlink", os.readlink(path)))
+        elif path.is_dir():
+            rows.append((relative, "directory", info.st_mode & 0o777))
+        elif path.is_file():
+            rows.append((relative, "file", info.st_mode & 0o777, path.read_bytes()))
+        else:
+            rows.append((relative, "other", info.st_mode))
+    return rows
 
 
 class AccessParity(unittest.TestCase):
@@ -201,6 +299,115 @@ class AccessParity(unittest.TestCase):
                     blocks = result.get("content")
                     self.assertTrue(blocks and blocks[0].get("text") == f"Error executing tool {name}", reply)
                     self.assertEqual(snapshot(root), before, f"{name} changed a read-only fixture")
+
+
+    def test_all_restricted_write_invocations_match_python_and_rust(self):
+        if not RUST.is_file():
+            raise AssertionError("release Rust binary must be built before the access oracle")
+        expected = python_guards(SERVER.read_text(encoding="utf-8"))
+        protected = {name: roles for name, roles in expected.items() if not all(roles)}
+        self.assertIn("documents_collections", protected)
+        self.assertEqual(expected["project_attach"], [True, False, True])
+
+        for profile, role_index in (("read_only", 1), ("project_management", 2)):
+            denied = sorted(name for name, roles in protected.items() if not roles[role_index])
+            self.assertTrue(denied)
+            for runtime in ("python", "rust"):
+                with self.subTest(profile=profile, runtime=runtime):
+                    with tempfile.TemporaryDirectory(
+                        prefix=f"mcp-lab-{runtime}-{profile}-", dir="/tmp"
+                    ) as temporary:
+                        directory = Path(temporary) / "probe"
+                        directory.mkdir(mode=0o700)
+                        env = {
+                            "HOME": str(directory),
+                            "PATH": os.defpath,
+                            "PYTHONPATH": str(ROOT / "src"),
+                            "PYTHONDONTWRITEBYTECODE": "1",
+                            "MCP_LAB_STATE_DIR": str(directory / "registry"),
+                            "MCP_LAB_SPIKE_DIR": str(directory),
+                            "MCP_LAB_DOCUMENT_COLLECTIONS_JSON": "{}",
+                        }
+                        if runtime == "rust":
+                            # Exercise the profile ceiling, not the fixture's
+                            # independent read-only safety gate.
+                            env["MCP_LAB_SPIKE_WRITABLE"] = "1"
+                            command = [str(RUST), "server", "run", *PROFILES[profile]]
+                        else:
+                            command = [
+                                sys.executable, "-m", "mcp_lab.cli", "--root", str(ROOT),
+                                "server", "run", *PROFILES[profile],
+                            ]
+
+                        with stdio(command, env, 30, cwd=directory) as (session, _started):
+                            session.initialize(f"mcp-lab-{runtime}-{profile}-permission-oracle")
+                            session.send("notifications/initialized", {})
+                            tools = session.list_tools()
+                            self.assertEqual(set(expected), set(tools))
+                            before = fixture_snapshot(directory)
+                            for name in denied:
+                                arguments = minimal_arguments(tools[name]["inputSchema"], directory)
+                                if name == "lab_backup":
+                                    arguments["action"] = "create"
+                                reply = session.rpc(
+                                    "tools/call", {"name": name, "arguments": arguments}
+                                )
+                                result = reply.get("result")
+                                self.assertIsInstance(result, dict, (runtime, profile, name, reply))
+                                self.assertIs(result.get("isError"), True, (runtime, profile, name, reply))
+                                blocks = result.get("content") or []
+                                expected_error = (
+                                    f"Error executing tool {name}: "
+                                    "this connection does not authorize the requested operation"
+                                )
+                                self.assertTrue(
+                                    blocks and blocks[0].get("text") == expected_error,
+                                    (runtime, profile, name, reply),
+                                )
+                                self.assertEqual(
+                                    fixture_snapshot(directory), before,
+                                    f"{runtime} {profile} {name} changed a denied fixture",
+                                )
+
+                            if profile == "project_management":
+                                # The attachment exception is intentional. A
+                                # missing path reaches the handler but cannot
+                                # create a workspace or alter the fixture.
+                                arguments = minimal_arguments(
+                                    tools["project_attach"]["inputSchema"], directory
+                                )
+                                arguments["path"] = str(directory / "not-a-git-root")
+                                reply = session.rpc(
+                                    "tools/call", {"name": "project_attach", "arguments": arguments}
+                                )
+                                result = reply.get("result")
+                                self.assertIsInstance(result, dict, reply)
+                                blocks = result.get("content") or []
+                                self.assertFalse(
+                                    blocks and "does not authorize" in blocks[0].get("text", ""),
+                                    (runtime, profile, reply),
+                                )
+                                self.assertEqual(fixture_snapshot(directory), before)
+
+                            # The backup read actions are intentionally
+                            # available to restricted profiles; mutations are
+                            # checked above with action=create.
+                            backup = minimal_arguments(tools["lab_backup"]["inputSchema"], directory)
+                            for action in ("list", "verify"):
+                                arguments = dict(backup, action=action)
+                                if action == "verify":
+                                    arguments["path"] = str(directory / "missing-backup")
+                                reply = session.rpc(
+                                    "tools/call", {"name": "lab_backup", "arguments": arguments}
+                                )
+                                result = reply.get("result")
+                                self.assertIsInstance(result, dict, reply)
+                                blocks = result.get("content") or []
+                                self.assertFalse(
+                                    blocks and "does not authorize" in blocks[0].get("text", ""),
+                                    (runtime, profile, action, reply),
+                                )
+                                self.assertEqual(fixture_snapshot(directory), before)
 
     def test_role_ceiling_matches_python(self):
         expected = python_guards(SERVER.read_text(encoding="utf-8"))
