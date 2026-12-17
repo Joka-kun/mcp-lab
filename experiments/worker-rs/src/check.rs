@@ -246,6 +246,14 @@ impl Check {
                     return Err(Error::WrongReply);
                 }
                 match state {
+                    // A concurrent cancellation can report an already-cancelled
+                    // worker before its container removal fails and rolls back.
+                    // A negative acknowledgement is not proof of terminal state.
+                    WorkerState::Running
+                        if op == Fetch && self.cancelling && expected_result.is_none() =>
+                    {
+                        Next(Cancel)
+                    }
                     WorkerState::Running if op == Fetch => return Err(Error::WrongReply),
                     WorkerState::Running => Next(if self.cancelling { Cancel } else { Status }),
                     WorkerState::Cancelled(None) => {
@@ -268,5 +276,55 @@ impl Check {
         self.expected_result = expected_result;
         self.sent = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_cancel_ack_can_recover_after_concurrent_cancel_rollback() {
+        let mut supervisor = Supervisor::new(1.try_into().unwrap());
+        let mut check = supervisor.reserve_check(10, 11).unwrap();
+        let start = check.take_request().unwrap();
+        check
+            .receive(&start, Reply::Report(5, WorkerState::Running))
+            .unwrap();
+
+        check.request_cancel();
+        let cancel = check.take_request().unwrap();
+        assert_eq!(cancel.operation(), Operation::Cancel);
+        check.receive(&cancel, Reply::CancelAck(5, false)).unwrap();
+
+        let result = check.take_request().unwrap();
+        assert_eq!(result.operation(), Operation::Result);
+        check
+            .receive(&result, Reply::Report(5, WorkerState::Running))
+            .unwrap();
+        assert_eq!(supervisor.in_flight(), 1);
+        assert_eq!(
+            supervisor.finish_check(&mut check, |_| panic!()),
+            Err(Error::NotFinished)
+        );
+
+        let retry = check.take_request().unwrap();
+        assert_eq!(retry.operation(), Operation::Cancel);
+        assert_eq!(retry.target(), &Target::Worker(5));
+        check.receive(&retry, Reply::CancelAck(5, true)).unwrap();
+        let result = check.take_request().unwrap();
+        assert_eq!(
+            check.receive(&result, Reply::Report(5, WorkerState::Running)),
+            Err(Error::WrongReply)
+        );
+        check
+            .receive(&result, Reply::Report(5, WorkerState::Cancelled(Some(137))))
+            .unwrap();
+        supervisor
+            .finish_check(&mut check, |receipt| {
+                receipt.disposition == Disposition::Cancelled
+            })
+            .unwrap();
+        assert_eq!(supervisor.in_flight(), 0);
     }
 }
