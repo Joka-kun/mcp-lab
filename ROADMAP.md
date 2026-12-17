@@ -42,6 +42,8 @@
 
 ### Текущая проверка
 
+**Broker atomic status receipt · `02f9aa97`:** `worker.status` now samples state/exit_code under existing worker lock, matching `_result_payload` without marking retrieved or copying logs. Independent deterministic thread regression RED on `052b2ccc`: status did not acquire lock; GREEN: 5/5 BrokerRegistryTests PASS. Worker replay: 11 traces / 24 audited calls PASS via private replay socket (no Docker/live Broker). Initial worktree add returned 128 but exact detached HEAD and registered checkout verified; only intended files modified. Candidate full-tree verification 724→724 entries, exactly two expected tested blobs, initial ref lease rejected on concurrent HEAD; revalidated new parent and published atomically without force. No new dependencies/files, no production changes; performance not measured, full CI/parity pending.
+
 **Rust Core · `44f8abe`:** единый `extend_bounded` для JSON serialization, Host Gateway и async Update Channel, checked_add с резервом suffix, fallible allocation, общий cap без мутации при отказе. Regression exact limit/overflow/small budgets. На базе `c7a1ad3` + exact tested blobs: Core 297 PASS / 11 ignored (295 unit + 2 integration), fmt/Clippy -D warnings/diff check PASS; Worker на `dc06751` 66 PASS / 1 ignored. Три файла опубликованы атомарно, 3/3 blob hash matches, без новых зависимостей/файлов. Production не изменён; RSS/throughput не измерены.
 
 
