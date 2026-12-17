@@ -562,14 +562,13 @@ pub(super) fn documents_read(collection_id: &str, path: &str) -> Result<Payload,
     if data.contains(&0) {
         return Err(fail("binary documents are not readable as text"));
     }
-    let content =
-        String::from_utf8(data.clone()).map_err(|_| fail("document is not valid UTF-8 text"))?;
-    let sha = Sha256::digest(&data);
+    let content = String::from_utf8(data).map_err(|_| fail("document is not valid UTF-8 text"))?;
+    let sha = Sha256::digest(content.as_bytes());
     Payload::object(json!({
         "collection_id": collection_id,
         "path": path,
-        "size_bytes": data.len(),
-        "sha256": hex(&sha),
+        "size_bytes": content.len(),
+        "sha256": crate::lower_hex(&sha),
         "content": content,
     }))
 }
@@ -588,17 +587,6 @@ const CBM_INDEX_TIMEOUT: Duration = Duration::from_secs(900);
 static CBM_SHA256: once_like::Regex = once_like::Regex::new(r"^[0-9a-f]{64}$");
 static CBM_GIT_SHA: once_like::Regex = once_like::Regex::new(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$");
 
-const HEX: [u8; 16] = *b"0123456789abcdef";
-
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0xf) as usize] as char);
-    }
-    out
-}
-
 fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {
     let mut command = Command::new("git");
     command
@@ -616,6 +604,9 @@ fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {
     let identity =
         native_process::bounded(&mut command, &[], Duration::from_secs(10), CBM_MAX_OUTPUT)
             .map_err(|_| fail("Git repository identity failed"))?;
+    if identity.returncode != 0 {
+        return Err(fail("Git repository identity failed"));
+    }
     let lines: Vec<&str> = identity
         .stdout
         .lines()
@@ -654,8 +645,11 @@ fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {
         CBM_MAX_OUTPUT,
     )
     .map_err(|_| fail("Git working tree failed"))?;
+    if status.returncode != 0 {
+        return Err(fail("Git working tree failed"));
+    }
     let clean = status.stdout.trim().is_empty();
-    let status_sha = hex(&Sha256::digest(status.stdout.as_bytes()));
+    let status_sha = crate::lower_hex(&Sha256::digest(status.stdout.as_bytes()));
     Ok(json!({
         "head_sha": head,
         "clean": clean,
@@ -666,7 +660,7 @@ fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {
 
 fn project_id_for(workspace: &Path) -> String {
     let digest = Sha256::digest(workspace.to_string_lossy().as_bytes());
-    format!("mcp-lab-{}", &hex(&digest)[..16])
+    format!("mcp-lab-{}", &crate::lower_hex(&digest)[..16])
 }
 
 fn cbm_state(product: &Path, workspace: &Path) -> (PathBuf, PathBuf, PathBuf) {
@@ -736,7 +730,7 @@ fn validate_receipt(data: &Value) -> Result<(), Failure> {
             "Codebase Memory receipt does not describe a clean working tree",
         ));
     }
-    let empty_sha = hex(&Sha256::digest([]));
+    let empty_sha = crate::lower_hex(&Sha256::digest([]));
     if map["working_tree_status_sha256"].as_str() != Some(empty_sha.as_str()) {
         return Err(fail(
             "clean Codebase Memory receipt has an invalid working-tree digest",
@@ -983,7 +977,7 @@ fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String),
         .ok()
         .filter(|d| !d.is_empty() && d.len() <= 512 * 1024 * 1024)
         .ok_or_else(|| fail("Codebase Memory is not installed"))?;
-    if hex(&Sha256::digest(&binary_data)) != binary_sha {
+    if crate::lower_hex(&Sha256::digest(&binary_data)) != binary_sha {
         return Err(fail("Codebase Memory is not installed"));
     }
     Ok((
@@ -1711,6 +1705,46 @@ pub(super) fn codebase_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_snapshot_rejects_failed_status() {
+        let root = std::env::temp_dir().join(format!("mcp-lab-cbm-git-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).status.success());
+        assert!(
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "initial",
+            ])
+            .status
+            .success()
+        );
+        let clean = git_snapshot(&root).unwrap();
+        assert_eq!(clean["clean"], true);
+        std::fs::write(root.join(".git/index"), b"broken index").unwrap();
+        assert!(!git(&["status", "--porcelain=v1"]).status.success());
+        let result = git_snapshot(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(result.is_err(), "failed Git status is not a clean snapshot");
+    }
 
     #[test]
     fn defaults_apply_only_to_omitted_arguments() {
