@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 
 from catalog_parity import (
-    HERE, PORTED_TOOLS, PROFILES, RELEASE_BLOCKED, expected_session_smoke, probe, verify_descriptor_files,
+    HERE, PORTED_TOOLS, PROFILES, RELEASE_BLOCKED, expected_session_smoke, probe,
+    verify_descriptor_files, workflow_implementation_blockers,
 )
 
 
@@ -185,6 +186,9 @@ class ReleaseGate(unittest.TestCase):
         self.assertEqual([entry["dev_session_open"] for entry in gate["stdio_by_profile"].values()],
                          ["issuance_verified", "denial_verified", "denial_verified"])
         remaining = gate["not_exercised_release_requirements"]
+        self.assertEqual(gate["implementation_blockers"], workflow_implementation_blockers())
+        if gate["implementation_blockers"]["fail_closed_dev_workflow_stubs"]:
+            self.assertFalse(gate["release_ready"])
         self.assertIn("native_beads_task_and_lease_lifecycle", remaining["features"])
         self.assertIn("complete_full_read_only_project_management_invocation_matrix", remaining["permissions"])
         self.assertTrue({"streamable_http_mcp", "tunnel_end_to_end"} <= set(remaining["transport"]))
