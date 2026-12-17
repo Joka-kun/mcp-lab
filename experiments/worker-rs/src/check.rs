@@ -25,6 +25,7 @@ pub enum Target {
 #[derive(Debug)]
 pub struct Ticket {
     identity: Arc<()>,
+    sequence: u64,
     operation: Operation,
     target: Target,
 }
@@ -105,7 +106,8 @@ pub struct Check {
     attempt: AttemptId,
     worker: Option<WorkerId>,
     next: Step,
-    sent: Option<Arc<()>>,
+    sent: Option<u64>,
+    sequence: u64,
     cancelling: bool,
     expected_result: Option<WorkerState>,
 }
@@ -118,6 +120,7 @@ impl Supervisor {
             worker: None,
             next: Step::Next(Operation::Start),
             sent: None,
+            sequence: 0,
             cancelling: false,
             expected_result: None,
         })
@@ -170,6 +173,9 @@ impl Check {
         if self.sent.is_some() {
             return None;
         }
+        // Never wrap a ticket sequence or reuse an outstanding identity.
+        // Exhaustion fails closed, leaving the reservation active.
+        let sequence = self.sequence.checked_add(1)?;
         let target = match self.worker {
             Some(id) => Target::Worker(id),
             None => Target::Key(format!(
@@ -177,10 +183,13 @@ impl Check {
                 self.reservation.run_id, self.attempt
             )),
         };
-        let identity = Arc::new(());
-        self.sent = Some(Arc::clone(&identity));
+        // Reuse the admission identity rather than allocating an Arc for
+        // every status/result round trip. The sequence distinguishes tickets.
+        self.sequence = sequence;
+        self.sent = Some(sequence);
         Some(Ticket {
-            identity,
+            identity: Arc::clone(&self.reservation.identity),
+            sequence,
             operation,
             target,
         })
@@ -206,10 +215,8 @@ impl Check {
 
     /// Invalid replies leave the outstanding ticket and reservation intact.
     pub fn receive(&mut self, ticket: &Ticket, reply: Reply) -> Result<(), Error> {
-        if !self
-            .sent
-            .as_ref()
-            .is_some_and(|id| Arc::ptr_eq(id, &ticket.identity))
+        if self.sent != Some(ticket.sequence)
+            || !Arc::ptr_eq(&self.reservation.identity, &ticket.identity)
         {
             return Err(Error::Stale);
         }
@@ -286,6 +293,57 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ticket_sequence_reuses_admission_identity_without_accepting_stale_replies() {
+        let mut supervisor = Supervisor::new(1.try_into().unwrap());
+        let mut check = supervisor.reserve_check(10, 11).unwrap();
+        let start = check.take_request().unwrap();
+        check
+            .receive(&start, Reply::Report(5, WorkerState::Running))
+            .unwrap();
+        let status = check.take_request().unwrap();
+        assert!(Arc::ptr_eq(&start.identity, &status.identity));
+        assert_ne!(start.sequence, status.sequence);
+        assert_eq!(
+            check.receive(&start, Reply::Report(5, WorkerState::Done)),
+            Err(Error::Stale)
+        );
+        check.receive(&status, Reply::Uncertain).unwrap();
+        let next = check.take_request().unwrap();
+        assert_eq!(
+            check.receive(&status, Reply::Report(5, WorkerState::Done)),
+            Err(Error::Stale)
+        );
+        check
+            .receive(&next, Reply::Report(5, WorkerState::Done))
+            .unwrap();
+        let result = check.take_request().unwrap();
+        check
+            .receive(&result, Reply::Report(5, WorkerState::Done))
+            .unwrap();
+        supervisor.finish_check(&mut check, |_| true).unwrap();
+        assert_eq!(supervisor.in_flight(), 0);
+    }
+
+    #[test]
+    fn exhausted_ticket_sequence_never_wraps_or_releases_slot() {
+        let mut supervisor = Supervisor::new(1.try_into().unwrap());
+        let mut check = supervisor.reserve_check(10, 11).unwrap();
+        let start = check.take_request().unwrap();
+        check
+            .receive(&start, Reply::Report(5, WorkerState::Running))
+            .unwrap();
+        check.sequence = u64::MAX;
+        assert!(check.take_request().is_none());
+        assert_eq!(
+            check.receive(&start, Reply::Report(5, WorkerState::Done)),
+            Err(Error::Stale)
+        );
+        supervisor.request_stop();
+        assert_eq!(supervisor.in_flight(), 1);
+        assert_eq!(supervisor.exit_outcome(), None);
+    }
 
     #[test]
     fn negative_cancel_ack_can_recover_after_concurrent_cancel_rollback() {
