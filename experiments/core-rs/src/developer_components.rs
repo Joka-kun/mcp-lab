@@ -415,7 +415,7 @@ fn verified_skill_blob_sha(package_dir: &Path, relative: &str) -> Result<String,
     };
     let mut file = File::from(openat(
         &directory,
-        name,
+        *name,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )?);
