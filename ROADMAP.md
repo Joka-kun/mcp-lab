@@ -67,6 +67,8 @@ private operator journal holds deployment receipts and rollback details.
   never return the previous verified result for a different submission.
 - [x] Keep store migration reversible through SQLite and filesystem failures;
   preserve live migration receipts and reject incompatible registry restores.
+- [x] Rehearse registry and native Beads recovery for both embedded layouts
+  and report the backup destination reset required after native restore.
 
 - [x] Avoid scanning all workflow history for a candidate queue watermark
   when recent events suffice, without changing existing cursors or schema.
@@ -79,8 +81,12 @@ private operator journal holds deployment receipts and rollback details.
   allowing one standard worker when at least one CPU is available.
 - [x] Estimate additional Worker slots by approved profile in an optional
   queue view, distinguishing missing observations from exhausted resources.
+- [x] Record validated limits and launcher timing in existing private Broker
+  audit rows without changing Worker admission or inferring resource usage.
 - [x] Refill the worker queue without rescanning a saturated backlog and
   reserve aggregate capacity for workers still staging their checkout.
+- [x] Account fractional CPU requests exactly in queue and Broker budgets
+  (100 × 0.13 fits in 13 CPUs), independently of Docker's effective quotas.
 - [x] Specify when a CPU-wide job can pause queue refills. The default of
   zero keeps backfill unlimited.
 - [x] Reduce repeat reads in host diagnostics and receipt counts without

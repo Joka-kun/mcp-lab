@@ -104,7 +104,7 @@ class ProjectGitTests(unittest.TestCase):
         self.assertEqual(len(history["commits"]), 1)
         remotes = project_git.list_remotes(workspace_id)
         self.assertNotIn("secret", str(remotes))
-        self.assertIn("***@", remotes["remotes"][0]["fetch_url"])
+        self.assertEqual(remotes["remotes"][0]["fetch_url"], "https://example.test/repo.git")
         self.assertEqual(self.snapshot(root), before)
 
     def test_inspect_detached_dirty_checkout_skips_metadata_symlinks(self):
@@ -131,10 +131,7 @@ class ProjectGitTests(unittest.TestCase):
             for remote in report["remotes"]:
                 for url in (remote["fetch_url"], remote["push_url"]):
                     self.assertNotIn("sentinel", url)
-                    self.assertEqual(
-                        url, "https://***@example.test/repo.git?token=***"
-                        "&safe=ok&Password=***&auth=***&key=***#frag",
-                    )
+                    self.assertEqual(url, "https://example.test/repo.git")
 
     def test_validate_reports_integrity_and_rollback_capability(self):
         workspace_id, root = self.repository("beta", {"f.txt": "a\n"})

@@ -589,6 +589,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 from mcp_lab.backup import restore_beads
                 restore_beads(args.path, project_root=project_root, workspace_id=args.workspace_id)
                 _print_json({"workspace_id": args.workspace_id, "restored": True})
+                print(
+                    "mcp-lab: Beads may point at the temporary restore copy. Reconfigure the private "
+                    "backup destination with the pinned bd backup init before backing up again; see BACKUP_RESTORE.md.",
+                    file=sys.stderr,
+                )
                 return 0
             reference = str(args.path)
             if delegate:

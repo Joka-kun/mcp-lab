@@ -18,9 +18,11 @@ conservatively to a single run at a time; known exhaustion admits zero.
 """
 from __future__ import annotations
 
+import math
 import os
 import shutil
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 # Per-run execution budget. These numbers are the single source for the
@@ -49,6 +51,24 @@ class ResourceReport:
     cpu_slots: float | None
     memory_bytes: int | None
     disk_bytes: int | None
+
+
+def cpu_budget(value: int | float) -> Fraction:
+    """Budget finite CPU values by their canonical decimal, not binary ULPs."""
+    return Fraction(str(value))
+
+
+def cpu_budget_number(value: Fraction, *, round_up: bool) -> float:
+    """Project exact broker accounting into the existing numeric health wire."""
+    number = float(value)
+    rendered = cpu_budget(number)
+    # A reader budgets the shortest round-trippable decimal too. Do not
+    # advertise more free CPU, or less reserved CPU, than was accounted for.
+    if round_up and rendered < value:
+        return math.nextafter(number, math.inf)
+    if not round_up and rendered > value:
+        return math.nextafter(number, -math.inf)
+    return number
 
 
 def _read_int(path: Path) -> int | None:

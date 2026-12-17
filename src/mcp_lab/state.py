@@ -175,7 +175,9 @@ _LOCK_NESTING = threading.local()
 
 
 @contextmanager
-def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -> Iterator[Path]:
+def maintenance_lock(
+    *, exclusive: bool = False, timeout: float | None = None, create: bool = True,
+) -> Iterator[Path]:
     """Coordinate state operations across local processes.
 
     Cross-process coordination stays a real non-blocking flock. A nested
@@ -187,9 +189,11 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
 
     When another process holds the barrier, a request raises ``StateBusy``:
     that is a retryable condition, not a lost operation.
+    A non-provisioning reader uses create=False; missing state is not repaired.
     """
     configured = default_state_dir()
-    configured.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if create:
+        configured.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     state = configured.parent.resolve(strict=True) / configured.name
     # The lock must survive replacement of the registry directory itself.
     path = state.with_name(state.name + ".maintenance.lock")
@@ -206,7 +210,8 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
         finally:
             holds[canonical] -= 1
         return
-    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    flags = (os.O_CREAT if create else 0) | (os.O_RDWR if create or exclusive else os.O_RDONLY)
+    descriptor = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(descriptor)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
@@ -231,7 +236,10 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
         # Another process may have died after taking the exclusive lock. Check
         # its durable intent before creating or trusting either registry revision.
         _require_finished_restore(state)
-        state = _ensure_private_state_dir(state)
+        if create:
+            state = _ensure_private_state_dir(state)
+        else:
+            _assert_owned_private(state, directory=True)
         holds[canonical] = holds.get(canonical, 0) + 1
         try:
             yield state
@@ -523,6 +531,31 @@ def _database() -> Iterator[sqlite3.Connection]:
             yield connection
         finally:
             connection.close()
+
+
+@contextmanager
+def _read_database(state: Path) -> Iterator[sqlite3.Connection | None]:
+    """Read an existing registry while the caller holds its maintenance lock."""
+    database = state / _DATABASE_NAME
+    try:
+        _assert_owned_private(database, directory=False)
+    except FileNotFoundError:
+        yield None
+        return
+    # MCP Lab's registry uses a rollback journal. A read-only SQLite connection
+    # can still create -wal/-shm if the registry was externally switched to WAL.
+    with database.open("rb") as source:
+        if 2 in source.read(20)[18:20]:  # SQLite file format write/read versions
+            raise ValueError("read-only workflow lookup requires a rollback-journal registry")
+    connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=5.0, isolation_level=None)
+    try:
+        connection.row_factory = sqlite3.Row
+        version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        if version != _SCHEMA_VERSION:
+            raise ValueError(f"unsupported MCP Lab state schema version {version}; this build supports {_SCHEMA_VERSION}")
+        yield connection
+    finally:
+        connection.close()
 
 
 def _validate_name(name: str) -> tuple[str, str]:

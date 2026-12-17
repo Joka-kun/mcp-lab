@@ -24,6 +24,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -37,11 +38,12 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 from mcp_lab._process import run_bounded_process, _safe_directory_environment
-from mcp_lab.resources import RUN_CPUS, RUN_MEMORY_BYTES, RUN_PIDS_LIMIT
+from mcp_lab.resources import RUN_CPUS, RUN_MEMORY_BYTES, RUN_PIDS_LIMIT, cpu_budget, cpu_budget_number
 
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}\Z")
 _KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
@@ -405,12 +407,17 @@ def _validate_limits(limits: Any, config: BrokerConfig) -> dict[str, Any]:
         ("timeout_seconds", timeout, config.max_timeout_seconds),
         ("pids_limit", pids, config.max_pids_limit),
     ):
+        if name == "cpus" and isinstance(value, float) and not math.isfinite(value):
+            raise BrokerError("cpus must be finite", code="invalid")
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
             raise BrokerError(f"{name} must be positive and numeric", code="invalid")
         if value > upper:
             # Format the message consistently with the reservation function
             if name == "cpus":
-                msg = f"cpus: the worker requests {value:.1f} CPUs but the broker's maximum is {upper:.1f} CPUs — this request can never be satisfied"
+                # Do not coerce arbitrary-size JSON integers to float, even here.
+                requested = ("an out-of-range CPU count" if isinstance(value, int) and value.bit_length() > 53
+                             else f"{value:.1f} CPUs")
+                msg = f"cpus: the worker requests {requested} but the broker's maximum is {upper:.1f} CPUs — this request can never be satisfied"
             elif name == "memory_bytes":
                 msg = f"memory_bytes: the worker requests {value} bytes of memory but the broker's maximum is {upper} bytes — this request can never be satisfied"
             elif name == "pids_limit":
@@ -591,7 +598,8 @@ class BrokerStore:
         """
         # Hard limits depend only on this request and the configured maximums.
         # Reject impossible requests without opening SQLite or taking a write lock.
-        if cpus > max_total_cpus:
+        requested_cpu, maximum_cpu = cpu_budget(cpus), cpu_budget(max_total_cpus)
+        if requested_cpu > maximum_cpu:
             return (
                 f"cpus: the worker requests {cpus:.1f} CPUs but the broker's maximum is "
                 f"{max_total_cpus:.1f} CPUs — this request can never be satisfied",
@@ -614,15 +622,11 @@ class BrokerStore:
             connection.isolation_level = None
             connection.execute("BEGIN IMMEDIATE")
             try:
-                totals = connection.execute(
-                    "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
-                    " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
-                    " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
-                ).fetchone()
+                totals = self._reservation_totals(connection)
                 refusal = None
                 if max_concurrent_workers and totals["workers"] >= max_concurrent_workers:
                     refusal = f"the broker already runs {totals['workers']} workers"
-                elif totals["cpus"] + cpus > max_total_cpus:
+                elif totals["cpus"] + requested_cpu > maximum_cpu:
                     refusal = "the worker CPU budget would exceed the broker total"
                 elif totals["memory_bytes"] + memory_bytes > max_total_memory_bytes:
                     refusal = "the worker memory budget would exceed the broker total"
@@ -662,25 +666,26 @@ class BrokerStore:
             cursor = connection.execute("DELETE FROM broker_reservations")
             return cursor.rowcount
 
-    def current_totals(self) -> dict[str, int | float]:
-        """Read-only snapshot of aggregate reservations for capacity reporting.
+    @staticmethod
+    def _reservation_totals(connection: sqlite3.Connection) -> dict[str, int | Fraction]:
+        # One snapshot. Group equal REAL values, then parse each distinct
+        # value in Python: SQLite's text conversion can drop significant
+        # digits and SUM(REAL) cannot safely decide a decimal boundary.
+        totals = {"workers": 0, "cpus": Fraction(0), "memory_bytes": 0, "pids": 0}
+        for cpus, workers, memory, pids in connection.execute(
+            "SELECT cpus, COUNT(*), SUM(memory_bytes), SUM(pids)"
+            " FROM broker_reservations GROUP BY cpus"
+        ):
+            totals["workers"] += workers
+            totals["cpus"] += cpu_budget(cpus) * workers
+            totals["memory_bytes"] += memory
+            totals["pids"] += pids
+        return totals
 
-        Returns the current count and summed resource usage across all active
-        reservations. This is a lightweight read that never mutates state and
-        is safe to call from the health endpoint.
-        """
+    def current_totals(self) -> dict[str, int | Fraction]:
+        """Read-only exact snapshot for capacity reporting."""
         with self._lock, self._connect() as connection:
-            totals = connection.execute(
-                "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
-                " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
-                " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
-            ).fetchone()
-        return {
-            "workers": totals["workers"],
-            "cpus": float(totals["cpus"]),
-            "memory_bytes": totals["memory_bytes"],
-            "pids": totals["pids"],
-        }
+            return self._reservation_totals(connection)
 
     def audit(
         self, *, peer_uid: int | None, peer_pid: int | None, operation: str,
@@ -886,7 +891,10 @@ class BrokerService:
         detail: str | None = None
         try:
             self._authorize_peer(peer_uid, peer_pid)
-            result = self._dispatch(operation, request)
+            if operation == "worker.start":
+                result, detail = self._start_worker(request)
+            else:
+                result = self._dispatch(operation, request)
         except BrokerError as exc:
             outcome, detail = "denied", str(exc)
             raise
@@ -923,9 +931,10 @@ class BrokerService:
         """
         totals = self._store.current_totals()
         config = self.config
+        free_cpu = max(Fraction(0), cpu_budget(config.max_total_cpus) - totals["cpus"])
         available = {
             "workers": max(0, config.max_concurrent_workers - totals["workers"]) if config.max_concurrent_workers else None,
-            "cpus": max(0.0, config.max_total_cpus - totals["cpus"]),
+            "cpus": cpu_budget_number(free_cpu, round_up=False),
             "memory_bytes": max(0, config.max_total_memory_bytes - totals["memory_bytes"]),
             "pids": max(0, config.max_total_pids - totals["pids"]),
         }
@@ -935,7 +944,7 @@ class BrokerService:
                 available["memory_bytes"], max(0, host_headroom - totals["memory_bytes"])
             )
         standard_slots = min(
-            int(available["cpus"] // RUN_CPUS),
+            free_cpu // RUN_CPUS,
             available["memory_bytes"] // RUN_MEMORY_BYTES,
             available["pids"] // RUN_PIDS_LIMIT,
         )
@@ -943,7 +952,7 @@ class BrokerService:
             standard_slots = min(standard_slots, available["workers"])
         return {
             "status": "ok",
-            "current": totals,
+            "current": {**totals, "cpus": cpu_budget_number(totals["cpus"], round_up=True)},
             "limits": {
                 "max_concurrent_workers": config.max_concurrent_workers,
                 "max_total_cpus": config.max_total_cpus,
@@ -1530,8 +1539,6 @@ class BrokerService:
             return self.capacity()
         if operation == "workspace.git.merge":
             return self._merge_workspace_branch(request)
-        if operation == "worker.start":
-            return self._start_worker(request)
         if operation == "workspace.git.publish":
             return self._publish_workspace_branch(request)
         if operation in {"worker.status", "worker.result", "worker.cancel"}:
@@ -1607,7 +1614,8 @@ class BrokerService:
             raise
         return {"worker_id": worker.worker_id, "state": "cancelled", "cancelled": True}
 
-    def _start_worker(self, request: dict[str, Any]) -> dict[str, Any]:
+    def _start_worker(self, request: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+        """Return the existing wire result and an optional private audit detail."""
         from mcp_lab import docker_worker
 
         key = _bounded_text(request.get("idempotency_key"), name="idempotency_key", limit=128)
@@ -1642,14 +1650,14 @@ class BrokerService:
             if existing is not None:
                 state = existing["state"]
                 if state == "running":
-                    return {"worker_id": existing["worker_id"], "state": "running", "duplicate": True}
+                    return {"worker_id": existing["worker_id"], "state": "running", "duplicate": True}, None
                 if state == "done":
                     return {
                         "worker_id": existing["worker_id"], "state": "done", "duplicate": True,
                         "exit_code": existing["exit_code"],
                         "stdout": existing["result_stdout"] or "",
                         "stderr": existing["result_stderr"] or "",
-                    }
+                    }, None
                 # A terminal non-done intent with the same key is an explicit
                 # retry: re-launch sequentially below.
             worker = _Worker(
@@ -1703,7 +1711,8 @@ class BrokerService:
             # copied into broker-private storage and the copy's pinned Git
             # state (HEAD, tree, working status) must equal the original
             # read at staging time, so substituted content fails closed.
-            staged = self._stage_checkout(checkout, worker.worker_id, expected_tree)
+            staged, staged_head = self._stage_checkout(checkout, worker.worker_id, expected_tree)
+            launch_started_ns = time.monotonic_ns()
             result = docker_worker.launch(
                 image, argv, staged, self._home, variables,
                 memory_bytes=limits["memory_bytes"], cpus=limits["cpus"],
@@ -1714,6 +1723,7 @@ class BrokerService:
                 rootless_groups=self.config.rootless_worker_groups,
                 inputs_dir=inputs_dir,
             )
+            launcher_elapsed_ms = (time.monotonic_ns() - launch_started_ns) / 1_000_000
         except Exception as exc:  # noqa: BLE001 - launch failure is a failed worker
             with worker.lock:
                 worker.state = "failed"
@@ -1748,7 +1758,23 @@ class BrokerService:
                 and old.state in _TERMINAL_STATES
             ]:
                 del self._workers[old_id]
-        return self._result_payload(worker)
+        payload = self._result_payload(worker)
+        if payload["state"] == "cancelled":
+            return payload, None
+        # Unlike the request duration in the audit row, this interval excludes
+        # Broker admission, staging and persistence. It includes the Docker
+        # launcher setup and cleanup, not just container execution. The limits
+        # were passed to the launcher; they do not measure actual resource use.
+        return payload, json.dumps({
+            "kind": "worker_launcher_baseline",
+            "worker_id": worker.worker_id,
+            "staged_head": staged_head,
+            "staged_tree": expected_tree,
+            "limits": limits,
+            "launcher_elapsed_ms": launcher_elapsed_ms,
+            "state": payload["state"],
+            "exit_code": payload["exit_code"],
+        }, separators=(",", ":"), allow_nan=False)
 
     def _copy_stage_file(self, source: str, destination: str) -> str:
         """Copy one regular file and grant only daemon/Worker group read access."""
@@ -1780,7 +1806,7 @@ class BrokerService:
             ) & ~stat.S_IWGRP
             os.chmod(path, mode)
 
-    def _stage_checkout(self, checkout: Path, worker_id: str, expected_tree: str) -> Path:
+    def _stage_checkout(self, checkout: Path, worker_id: str, expected_tree: str) -> tuple[Path, str]:
         """Copy the verified checkout into a private, daemon-readable staging tree.
 
         Broker and Worker share the same mapped UID/GID. The Docker daemon
@@ -1791,29 +1817,31 @@ class BrokerService:
 
         stage_root = self._staging_root
         destination = stage_root / worker_id
-        shutil.copytree(
-            checkout, destination, symlinks=True, copy_function=self._copy_stage_file,
-        )
-        self._make_stage_tree_daemon_readable(destination)
-        copied_state = _checkout_git_state(destination)
-        original_state = _checkout_git_state(checkout)
-        if copied_state != original_state:
-            shutil.rmtree(destination, ignore_errors=True)
-            raise BrokerError(
-                "the worker checkout changed during staging and was refused",
-                code="binding")
-        _copied_head, copied_tree, copied_status = copied_state
-        if copied_tree != expected_tree:
-            shutil.rmtree(destination, ignore_errors=True)
-            raise BrokerError(
-                "the staged copy does not match the tree verified for this attempt",
-                code="binding")
+        # Claim the name before cleanup can run: never reuse or remove a
+        # pre-existing stage (even a dangling symlink).
+        destination.mkdir(mode=0o700)
         try:
+            shutil.copytree(
+                checkout, destination, symlinks=True, copy_function=self._copy_stage_file,
+                dirs_exist_ok=True,
+            )
+            self._make_stage_tree_daemon_readable(destination)
+            copied_state = _checkout_git_state(destination)
+            original_state = _checkout_git_state(checkout)
+            if copied_state != original_state:
+                raise BrokerError(
+                    "the worker checkout changed during staging and was refused",
+                    code="binding")
+            copied_head, copied_tree, copied_status = copied_state
+            if copied_tree != expected_tree:
+                raise BrokerError(
+                    "the staged copy does not match the tree verified for this attempt",
+                    code="binding")
             _require_staged_only_differences(copied_status)
-        except BrokerError:
+        except BaseException:
             shutil.rmtree(destination, ignore_errors=True)
             raise
-        return destination
+        return destination, copied_head
 
 
 _IPC_FRAME_TIMEOUT_SECONDS = 10.0

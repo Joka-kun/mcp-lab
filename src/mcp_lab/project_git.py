@@ -8,6 +8,7 @@ bounded process runner, and never accepts an arbitrary path or command string.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from contextlib import contextmanager
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from mcp_lab._process import ProcessResult, git_environment, run_bounded_process
 from mcp_lab.state import (
@@ -36,8 +38,16 @@ _MAX_PATHS = 500
 _PLAN_TTL_SECONDS = 1800
 _GIT_TIMEOUT = 60
 _GIT_OUTPUT = 512 * 1024
-_CREDENTIAL = re.compile(r"(//)([^/@]*)@")
-_SECRET_QUERY = re.compile(r"([?&](?:token|password|auth|key)=)[^&#]*", re.I)
+_REMOTE_CONFIG = r"^(remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$"
+_REMOTE_NAME = re.compile(r"\w[\w./-]{0,255}\Z")
+_REMOTE_HOST = r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*|\[[0-9A-Fa-f:.]+\])"
+_URI_AUTHORITY = re.compile(rf"({_REMOTE_HOST})(?::[0-9]{{1,5}})?\Z")
+_SCP_REMOTE = re.compile(rf"(?:[A-Za-z0-9_.%+~-]+@)?({_REMOTE_HOST}):([^:@].*)\Z")
+_URI_SCHEMES = frozenset({"http", "https", "ssh", "git", "file", "ftp", "ftps", "git+ssh", "ssh+git"})
+_REDACTED_REMOTE = "[redacted remote URL]"
+_MAX_DISPLAY_REMOTES = 64
+_MAX_EFFECTIVE_LOOKUPS = 16  # at most eight remotes require Git to expand URLs
+_EFFECTIVE_LOOKUP_SECONDS = 3.0
 
 
 class ProjectGitError(RuntimeError):
@@ -114,9 +124,47 @@ def _branch_name(value: str, label: str) -> str:
     return value
 
 
+def _valid_remote_host(host: str) -> bool:
+    if not host.startswith("["):
+        return ".." not in host
+    try:
+        ipaddress.IPv6Address(host[1:-1])
+    except ValueError:
+        return False
+    return True
+
+
 def _redact_url(url: str) -> str:
-    redacted = _CREDENTIAL.sub(r"\1***@", url)
-    return _SECRET_QUERY.sub(r"\1***", redacted)
+    """Project supported display syntax, not arbitrary credential-bearing paths."""
+    if (not url or len(url) > 16_384 or url != url.strip() or not url.isprintable()
+            or "\\" in url or "\ufffd" in url):
+        return _REDACTED_REMOTE
+    endpoint = re.split(r"[?#]", url, maxsplit=1)[0]
+    if "://" in endpoint:
+        try:
+            parts = urlsplit(endpoint)
+            scheme, authority = parts.scheme.lower(), parts.netloc
+            if scheme not in _URI_SCHEMES or authority.count("@") > 1 or any(c.isspace() for c in endpoint):
+                return _REDACTED_REMOTE
+            if scheme == "file":
+                if not parts.path.startswith("/") or parts.path.startswith("//") or parts.port is not None:
+                    return _REDACTED_REMOTE
+                if not authority:
+                    return f"file://{parts.path}"
+            host_port = authority.rsplit("@", 1)[-1]
+            match = _URI_AUTHORITY.fullmatch(host_port)
+            if match and _valid_remote_host(match[1]) and (parts.port is None or parts.port > 0):
+                return f"{scheme}://{host_port}{parts.path}"
+        except ValueError:
+            pass
+        return _REDACTED_REMOTE
+    scp = _SCP_REMOTE.fullmatch(endpoint)
+    if scp and _valid_remote_host(scp[1]) and "@" not in scp[2]:
+        return f"{scp[1]}:{scp[2]}"
+    # A colon before any slash is Git's SCP/helper syntax, not a local path.
+    if endpoint and not endpoint.startswith("//") and ":" not in endpoint.split("/", 1)[0] and "@" not in endpoint:
+        return endpoint
+    return _REDACTED_REMOTE
 
 
 def _sha(value: str) -> str:
@@ -263,19 +311,61 @@ def list_remotes(workspace_id: str) -> dict[str, Any]:
 
 
 def _list_remotes(root: Path) -> list[dict[str, str]]:
-    raw = _git(root, "remote", "-v").stdout
-    remotes: dict[str, dict[str, str]] = {}
-    for line in raw.splitlines():
-        if not line.strip():
+    # remote -v is a line-oriented presentation. A config value can itself
+    # contain tabs/newlines, so parsing it can turn URL data into a remote name.
+    snapshot = _git(root, "config", "--null", "--includes", "--get-regexp", _REMOTE_CONFIG, timeout=5)
+    if snapshot.returncode == 1 and not snapshot.stdout and not snapshot.stderr:
+        return []
+    if snapshot.returncode or snapshot.stdout_truncated or not snapshot.stdout.endswith("\0"):
+        raise ProjectGitError("could not read Git remotes for display")
+    remotes: dict[str, tuple[list[str], list[str]]] = {}
+    rewrite_prefixes: list[str] = []
+    for record in snapshot.stdout[:-1].split("\0"):
+        key, separator, value = record.partition("\n")
+        # A selected key that cannot be parsed unambiguously must not opt in
+        # to the no-rewrite fast path. Never expose a rewrite base or value.
+        if not key.startswith("remote."):
+            known = key.startswith("url.") and key.endswith((".insteadof", ".pushinsteadof")) and separator
+            rewrite_prefixes.append(value if known else "")
             continue
-        parts = line.split()
-        if len(parts) < 2:
+        name, _, field = key.removeprefix("remote.").rpartition(".")
+        if not separator or field not in {"url", "pushurl"} or not _REMOTE_NAME.fullmatch(name):
             continue
-        name, url = parts[0], parts[1]
-        direction = parts[2].strip("()") if len(parts) > 2 else "fetch"
-        entry = remotes.setdefault(name, {"name": name})
-        entry[f"{direction}_url"] = _redact_url(url)
-    return list(remotes.values())
+        fetch, push = remotes.setdefault(name, ([], []))
+        (fetch if field == "url" else push).append(value)
+
+    deadline = time.monotonic() + _EFFECTIVE_LOOKUP_SECONDS
+    probes = 0
+
+    def effective(name: str, *flags: str) -> str:
+        nonlocal probes
+        remaining = deadline - time.monotonic()
+        if probes >= _MAX_EFFECTIVE_LOOKUPS or remaining <= 0:
+            return _REDACTED_REMOTE
+        probes += 1
+        try:
+            result = _git(root, "remote", "get-url", *flags, "--", name, timeout=min(remaining, 1))
+        except ProjectGitError:
+            return _REDACTED_REMOTE
+        if result.returncode or result.stdout_truncated or not result.stdout.endswith("\n"):
+            return _REDACTED_REMOTE
+        # Exactly one effective URL per direction, including Git's native
+        # insteadOf/pushInsteadOf expansion. Embedded newlines fail closed.
+        return _redact_url(result.stdout[:-1])
+
+    prefixes = tuple(rewrite_prefixes)
+    output = []
+    for name in sorted(remotes)[:_MAX_DISPLAY_REMOTES]:
+        fetch, push = remotes[name]
+        # Only prove that no rewrite can match. Let Git resolve every
+        # possible match rather than duplicating priority or reset rules.
+        if (len(fetch) == 1 and fetch[0] and len(push) <= 1 and all(push)
+                and not any(url.startswith(prefixes) for url in (*fetch, *push))):
+            fetch_url, push_url = _redact_url(fetch[0]), _redact_url((push or fetch)[0])
+        else:
+            fetch_url, push_url = effective(name), effective(name, "--push")
+        output.append({"name": name, "fetch_url": fetch_url, "push_url": push_url})
+    return output
 
 
 def validate_repository(workspace_id: str) -> dict[str, Any]:

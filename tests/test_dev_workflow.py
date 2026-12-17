@@ -11,8 +11,9 @@ from unittest.mock import patch
 
 from mcp import Client
 
-from mcp_lab import developer, orchestrator
+from mcp_lab import developer, orchestrator, run_store
 from mcp_lab._process import ProcessResult, ProcessRunnerError
+from mcp_lab.broker import BrokerError
 from mcp_lab.delivery import publish_run
 from mcp_lab.server import create_server
 from mcp_lab.state import register_workspace
@@ -146,6 +147,76 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
                         message = "\n".join(item.text for item in error.content)
                         self.assertNotIn(diagnostic, message)
                         self.assertIn(expected, message)
+
+    async def test_resource_refusal_explains_the_current_candidate_without_using_old_logs(self):
+        diagnostic = "synthetic private broker diagnostic"
+        refusal = BrokerError(diagnostic, code="resource_impossible")
+        summary = (
+            "Verification did not start: the requested resources exceed Broker limits. "
+            "Check the approved test profile and Broker limits before retrying."
+        )
+
+        async def submit(client, keys, result, candidate=_PATCH):
+            with patch("mcp_lab.orchestrator._launch") as launch:
+                if isinstance(result, Exception):
+                    launch.side_effect = result
+                else:
+                    launch.return_value = result
+                response = await client.call_tool("dev_submit_patch", keys | {"patch": candidate})
+                launch.assert_called_once()
+            self.assertFalse(response.is_error, "synthetic submission unexpectedly failed")
+            self.assertEqual(response.structured_content["status"], "failed")
+            return response.structured_content["attempt"]
+
+        async def check_receipt(keys, history):
+            run_id = keys["run_id"]
+            stored = orchestrator.get_run(run_id)
+            before = len(stored["attempts"])
+            self.assertEqual(before, history)
+            with run_store._database() as db:
+                sequence = db.execute("SELECT MAX(sequence) FROM workflow_events").fetchone()[0]
+            for profile in ({}, {"read_only": True}, {"project_management": True}):
+                async with Client(create_server(**profile)) as client:
+                    for tool, params in (
+                        ("dev_results", {"run_id": run_id}), ("dev_context", {"target": run_id}),
+                    ):
+                        with self.subTest(history=history, profile=profile, tool=tool):
+                            response = await client.call_tool(tool, params)
+                            self.assertFalse(response.is_error)
+                            self.assertEqual(response.structured_content["status"], "failed")
+                            self.assertNotIn(diagnostic, response.model_dump_json())
+                            self.assertNotIn(keys["attempt_id"], response.model_dump_json())
+                            self.assertEqual(response.structured_content["check_excerpt"], summary)
+                            if tool == "dev_context":
+                                self.assertEqual(response.structured_content["handoff"]["tool"], "dev_results")
+            with run_store._database() as db:
+                self.assertEqual(db.execute("SELECT MAX(sequence) FROM workflow_events").fetchone()[0], sequence)
+            self.assertEqual(orchestrator.get_run(run_id), stored)
+
+        principal = developer.server_principal()
+        with (
+            patch("mcp_lab.beads.claim", return_value={"status": "claimed", "owner": principal}),
+            patch("mcp_lab.beads.owned_request", return_value="Change value"),
+            patch("mcp_lab.beads.owner_of", return_value=principal),
+            patch("mcp_lab.beads.heartbeat", return_value=True),
+        ):
+            async with Client(create_server()) as client:
+                claim = await client.call_tool("dev_claim", {"task_id": "fixture-limits", "workspace_id": self.workspace.id})
+                self.assertFalse(claim.is_error)
+                keys = {key: claim.structured_content[key] for key in ("run_id", "attempt_id")}
+                self.assertIsNone(await submit(client, keys, refusal))
+                await check_receipt(keys, 0)
+                attempt = await submit(client, keys, ProcessResult(7, "", ""))
+                self.assertEqual(attempt["check_exit_code"], 7)
+                failure = await client.call_tool("dev_results", {"run_id": keys["run_id"]})
+                self.assertEqual(failure.structured_content["check_excerpt"], "Check failed (exit code 7).")
+                newer = _PATCH.replace("+after", "+new candidate")
+                self.assertIsNone(await submit(client, keys, refusal, newer))
+                saved = orchestrator.get_run(keys["run_id"])
+                self.assertTrue(saved["pending_input"])
+                self.assertEqual(saved["checkpoint"]["sha256"], hashlib.sha256(newer.encode()).hexdigest())
+                await check_receipt(keys, 1)
+        self.assertEqual((self.repo / "value.txt").read_text(), "before\n")
 
     async def test_candidate_review_and_publication_guard(self):
         with (

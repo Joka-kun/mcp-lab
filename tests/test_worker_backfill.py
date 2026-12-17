@@ -16,7 +16,8 @@ from mcp_lab.state import register_workspace
 
 
 class WorkerBackfillTests(unittest.TestCase):
-    def schedule(self, names, *, limit="2", cpus=2, jobs=2, after=None, available=None):
+    def schedule(self, names, *, limit="2", cpus=2, jobs=2, after=None, available=None,
+                 request_cpu=None, waves=None):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {
                 "MCP_LAB_STATE_DIR": directory + "/registry",
@@ -27,9 +28,10 @@ class WorkerBackfillTests(unittest.TestCase):
                     os.environ["MCP_LAB_WORKER_BACKFILL_LIMIT"] = limit
                 return self._schedule(
                     Path(directory), names, cpus=cpus, jobs=jobs, after=after, available=available,
+                    request_cpu=request_cpu, waves=waves,
                 )
 
-    def _schedule(self, scratch, names, *, cpus, jobs, after, available):
+    def _schedule(self, scratch, names, *, cpus, jobs, after, available, request_cpu, waves):
         project = scratch / "project"
         project.mkdir()
         workspace = register_workspace("worker-fixture", project)
@@ -45,6 +47,8 @@ class WorkerBackfillTests(unittest.TestCase):
                 run["resource_cpus"] = 0.25
             elif name == "memory":
                 run["resource_memory_bytes"] = 16 * RUN_MEMORY_BYTES
+            elif request_cpu is not None:
+                run["resource_cpus"] = request_cpu
             runs[name], labels[run_id] = run, name
             run_store.save(run)
         pending = []
@@ -66,6 +70,8 @@ class WorkerBackfillTests(unittest.TestCase):
                 # The dispatcher yields to the oldest active job only after it
                 # has tried every possible refill. No sleeps or races.
                 if self.empty():
+                    if waves is not None:
+                        waves.append(len(pending))
                     thread = pending.pop(0)
                     with patch.object(threading, "current_thread", return_value=thread):
                         thread.target(*thread.args)
@@ -83,6 +89,8 @@ class WorkerBackfillTests(unittest.TestCase):
 
         def capacity():
             value = cpus(starts) if callable(cpus) else cpus
+            if isinstance(value, ResourceReport):
+                return value
             return ResourceReport(value, 16 * RUN_MEMORY_BYTES, 16 * RUN_DISK_BYTES)
 
         with (
@@ -96,6 +104,35 @@ class WorkerBackfillTests(unittest.TestCase):
             self.assertEqual(orchestrator.work_queue(once=True, jobs=jobs, capacity=capacity), 0)
         self.assertFalse(pending)
         return starts, runs
+
+    def test_decimal_cpu_admission_reaches_the_exact_first_wave(self):
+        names = [f"fractional-{i}" for i in range(101)]
+        memory, disk = 128 * RUN_MEMORY_BYTES, 128 * RUN_DISK_BYTES
+
+        for requested, maximum, expected in (
+            (0.13, 13.00, 100),
+            (0.13000000000000003, 13.00, 99),
+            (0.13, 12.999999999999998, 99),
+        ):
+            for use_broker in (False, True):
+                # Even a repeated poll of the idle snapshot cannot ignore the
+                # requests the coordinator is still staging against the total.
+                health = {"status": "ok",
+                          "limits": {"max_total_cpus": maximum, "max_total_memory_bytes": memory,
+                                     "max_total_pids": 128 * RUN_PIDS_LIMIT},
+                          "available": {"workers": None, "cpus": maximum, "memory_bytes": memory,
+                                        "pids": 128 * RUN_PIDS_LIMIT}}
+                capacity = ResourceReport(20 if use_broker else maximum, memory, disk)
+                waves = []
+                with (self.subTest(requested=requested, maximum=maximum, use_broker=use_broker),
+                      patch("mcp_lab.resources.controller_fd_slots", return_value=128)):
+                    starts, _ = self.schedule(
+                        names, cpus=capacity, jobs=128, request_cpu=requested, waves=waves,
+                        available=(lambda _: health) if use_broker else None,
+                    )
+                    self.assertEqual(len(starts), len(names))
+                    self.assertEqual(waves[0], expected)
+                    self.assertEqual(max(waves), expected)
 
     def test_only_two_small_workflows_can_bypass_a_cpu_wide_run(self):
         names = ["small1", "wide", *[f"small{i}" for i in range(2, 9)]]
