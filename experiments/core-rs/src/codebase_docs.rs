@@ -508,12 +508,23 @@ fn list_document_entries(
         if name.chars().count() > max_child_length.min(DOC_MAX_PATH) || name.contains('\\') {
             continue;
         }
+        let is_dir = matches!(entry.file_type(), rustix::fs::FileType::Directory);
+        // Reject only ASCII nondoc names here. Unicode casefolding can change
+        // a suffix, and directory names do not need a document suffix.
+        if !is_dir
+            && name.is_ascii()
+            && !DOC_SUFFIXES.iter().any(|suffix| {
+                name.as_bytes()
+                    .get(name.len().saturating_sub(suffix.len())..)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix.as_bytes()))
+            })
+        {
+            continue;
+        }
         let Ok(folded) = doc_component(name) else {
             continue;
         };
-        let file_type = entry.file_type();
         let allowed_suffix = DOC_SUFFIXES.iter().any(|suffix| folded.ends_with(suffix));
-        let is_dir = matches!(file_type, rustix::fs::FileType::Directory);
         if !allowed_suffix && !is_dir {
             continue;
         }
