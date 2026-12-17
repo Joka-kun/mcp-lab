@@ -2440,6 +2440,7 @@ pub(super) fn workspace_migration_rollback(
     }
     let state = fixture.path().join("state");
     let retired = state.join(format!("rollback-{}", Uuid::new_v4().simple()));
+    fs::create_dir(&retired)?;
     let mut restored = serde_json::Map::new();
     for (kind, entry) in &kinds {
         let target = PathBuf::from(
