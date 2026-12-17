@@ -317,29 +317,17 @@ pub(super) struct SudoRequest {
     target: String,
     program: String,
     args: Vec<String>,
-    command: Value,
-    consent: Approval,
-}
-
-#[derive(Deserialize)]
-pub(super) struct Approval {
-    approved: bool,
 }
 
 pub(super) fn host_sudo(request: &SudoRequest) -> Result<Payload, Failure> {
-    if !request.consent.approved {
-        return Err("host sudo was not approved".into());
-    }
-    host_call(
-        Some(&request.target),
-        &json!({
-            "action": "sudo",
-            "program": request.program,
-            "args": request.args,
-            "approved_command": request.command,
-            "timeout_seconds": 600,
-        }),
+    // The Rust stdio harness does not yet implement the negotiated MCP
+    // input_required approval round-trip. Never treat caller-supplied JSON as
+    // proof that a person approved an exact privileged command.
+    let _ = (&request.target, &request.program, &request.args);
+    Err(HostError(
+        "host sudo requires trusted interactive approval; unavailable in Rust Core",
     )
+    .into())
 }
 
 // ---------------------------------------------------------------------------
@@ -3298,5 +3286,28 @@ mod canonical_json_tests {
             "10ce1010eb866d813c4d2cf1e0cc242b4e6bf3c44511ac3ffb70e7cbe46c8ffd"
         );
         assert_eq!(a.as_object().unwrap().keys().next().unwrap(), "z");
+    }
+}
+
+
+#[cfg(test)]
+mod sudo_consent_tests {
+    use super::*;
+
+    #[test]
+    fn caller_supplied_approval_fields_never_authorize_host_sudo() {
+        let request: SudoRequest = serde_json::from_value(json!({
+            "target": "mini-pc",
+            "program": "systemctl",
+            "args": ["restart", "example.service"],
+            "command": {"argv": ["systemctl", "restart", "example.service"]},
+            "consent": {"approved": true}
+        }))
+        .unwrap();
+        let error = host_sudo(&request).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "host sudo requires trusted interactive approval; unavailable in Rust Core"
+        );
     }
 }
