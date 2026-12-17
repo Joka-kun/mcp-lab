@@ -457,6 +457,29 @@ enum FixtureTool {
     WorkspaceUnregister,
 }
 
+// The stage-2 fixture lifecycle lacks owner authorization, durable worker
+// receipts and real publication. Preserve catalog discovery, but never let
+// an experimental state transition impersonate completed verification.
+fn unqualified_fixture_workflow(tool: FixtureTool) -> bool {
+    matches!(
+        tool,
+        FixtureTool::DevClaim
+            | FixtureTool::DevComplete
+            | FixtureTool::DevContext
+            | FixtureTool::DevHandoff
+            | FixtureTool::DevHeartbeat
+            | FixtureTool::DevPublishExport
+            | FixtureTool::DevPublishLocal
+            | FixtureTool::DevPublishPreview
+            | FixtureTool::DevRebase
+            | FixtureTool::DevRecordPublication
+            | FixtureTool::DevResume
+            | FixtureTool::DevReview
+            | FixtureTool::DevSubmitPatch
+            | FixtureTool::DevWorkspaceContext
+    )
+}
+
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
 type Descriptor = (&'static str, FixtureTool, &'static str);
 const DESCRIPTORS: [Descriptor; 89] = [
@@ -1482,6 +1505,12 @@ impl ServerHandler for Spike {
             };
             return Ok(result.into());
         }
+        // Native-owner and observer routes have their own authority above.
+        // Fail closed on the incomplete disposable workflow before opening
+        // any fixture, even on a full, explicitly writable connection.
+        if unqualified_fixture_workflow(read) {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+        }
         let task = match read {
             FixtureTool::DevSessionOpen => {
                 if params.arguments.is_some_and(|args| !args.is_empty()) {
@@ -2361,6 +2390,36 @@ mod workflow_contract;
 #[cfg(test)]
 mod access_policy_tests {
     use super::*;
+
+    #[test]
+    fn incomplete_fixture_workflow_is_not_a_qualified_mcp_route() {
+        let catalog = Catalog::new(&DESCRIPTORS, |_| true).unwrap();
+        let blocked = [
+            "dev_claim",
+            "dev_complete",
+            "dev_context",
+            "dev_handoff",
+            "dev_heartbeat",
+            "dev_publish_export",
+            "dev_publish_local",
+            "dev_publish_preview",
+            "dev_rebase",
+            "dev_record_publication",
+            "dev_resume",
+            "dev_review",
+            "dev_submit_patch",
+            "dev_workspace_context",
+        ];
+        for tool in &catalog.tools {
+            let entry = catalog.entry(&tool.name).unwrap();
+            assert_eq!(
+                unqualified_fixture_workflow(entry.read),
+                blocked.contains(&tool.name.as_ref()),
+                "{}",
+                tool.name
+            );
+        }
+    }
 
     #[test]
     fn every_descriptor_has_an_explicit_access_class() {
