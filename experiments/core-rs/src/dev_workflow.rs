@@ -94,6 +94,26 @@ fn opt_str_list_len(
     }
 }
 
+fn validate_combine_with(
+    args: &serde_json::Map<String, serde_json::Value>,
+    run_id: &str,
+) -> Result<usize, Failure> {
+    let count = opt_str_list_len(args, "combine_with")?;
+    let Some(items) = args.get("combine_with").and_then(serde_json::Value::as_array) else {
+        return Ok(0);
+    };
+    // Integration combines the primary run with 1–7 additional distinct runs.
+    // Null/omitted selects single-run preview; an explicit empty list does not.
+    if !(1..=7).contains(&count)
+        || items.iter().enumerate().any(|(index, item)| {
+            item.as_str() == Some(run_id) || items[..index].contains(item)
+        })
+    {
+        return Err("select between 2 and 8 distinct workflow runs".into());
+    }
+    Ok(count)
+}
+
 // Until the actual lifecycle is ported, validate borrowed arguments without
 // materializing another JSON object containing credentials or patch contents.
 fn unsupported_workflow() -> Result<Payload, Failure> {
@@ -240,10 +260,7 @@ pub(super) fn dev_publish_preview(
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
-    let combine_with = opt_str_list_len(args, "combine_with")?;
-    if combine_with != 0 && !(2..=8).contains(&combine_with) {
-        return Err("combine_with: expected between 2 and 8 run IDs".into());
-    }
+    let combine_with = validate_combine_with(args, run_id)?;
     let _ = (
         run_id,
         opt_int(args, "page_offset")?,
@@ -398,6 +415,29 @@ mod tests {
         })();
         std::fs::remove_dir(&root)?;
         result
+    }
+
+    #[test]
+    fn integration_selection_matches_python_bounds_and_uniqueness() -> Result<(), Failure> {
+        for args in [serde_json::json!({}), serde_json::json!({"combine_with": null})] {
+            assert_eq!(validate_combine_with(args.as_object().unwrap(), "primary")?, 0);
+        }
+        for count in 1..=7 {
+            let ids: Vec<_> = (0..count).map(|i| format!("run-{i}")).collect();
+            let args = serde_json::json!({"combine_with": ids});
+            assert_eq!(validate_combine_with(args.as_object().unwrap(), "primary")?, count);
+        }
+        for items in [
+            serde_json::json!([]),
+            serde_json::json!(["primary"]),
+            serde_json::json!(["a", "a"]),
+            serde_json::json!(["a", "b", "c", "d", "e", "f", "g", "h"]),
+            serde_json::json!(["a", 42]),
+        ] {
+            let args = serde_json::json!({"combine_with": items});
+            assert!(validate_combine_with(args.as_object().unwrap(), "primary").is_err());
+        }
+        Ok(())
     }
 
     #[test]
