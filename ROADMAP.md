@@ -347,14 +347,14 @@
 
 ### Этапы перехода
 
-- [ ] P0 безопасность: независимая permission oracle, write capability, path/symlink confinement, атомарные receipts, транзакционные Git/registry операции и fault-injection.
-- [ ] Реальный Rust-паритет всех 89 MCP-инструментов, трёх профилей, prompts/resources и всех побочных эффектов; удалить заглушки и fixture JSON как замену Beads.
-- [ ] Native Beads task/lease lifecycle и полноценный dev workflow.
-- [ ] Rust Broker + интегрированный Rust Worker: admission, Docker lifecycle, cancellation, audit и recovery.
-- [ ] Rust CLI, installer, updater и диагностика; затем Rust-only Docker/Compose/CI/Tunnel.
-- [ ] Проверяемая миграция состояния, единственный writer, backup/restore/rollback.
-- [ ] Парные p50/p95/p99, throughput, CPU, RSS, startup и concurrency benchmarks на одинаковом workload.
-- [ ] Удалить Python/uv из production и финальной сборки; временный Python oracle удалить после переноса differential tests.
+- [ ] P0 безопасность: независимая permission oracle, write capability, path/symlink confinement, атомарные receipts, транзакционные Git/registry операции и fault-injection. (oracle + confinement квалифицированы; fault-injection rollback и транзакционные Git/registry операции открыты.)
+- [ ] Реальный Rust-паритет всех 89 MCP-инструментов, трёх профилей, prompts/resources и всех побочных эффектов. Заглушки dev_workflow удалены (14→0, коммит 2b4ff11c6); полная матрица результатов/ошибок/побочных эффектов ещё не квалифицирована.
+- [ ] Native Beads task/lease lifecycle и полноценный dev workflow. 14 handlers реализованы на закрытом fixture-STORE (2b4ff11c6); native-owner режим не квалифицирован как production.
+- [ ] Rust Broker + интегрированный Rust Worker: admission, Docker lifecycle, cancellation, audit и recovery. Broker-юнит-тесты (5) и Compose-up Docker E2E добавлены (c830616eb); сквозной production dispatch не квалифицирован.
+- [x] Rust CLI, installer, updater и диагностика; затем Rust-only Docker/Compose/CI/Tunnel. CLI/Docker/Compose/CI переведены на Rust; Python-era остаток удалён (e06b19943).
+- [ ] Проверяемая миграция состояния, единственный writer, backup/restore/rollback. (атомарные receipts и backup guards квалифицированы; durable cross-store journal открыт.)
+- [ ] Парные p50/p95/p99, throughput, CPU, RSS, startup и concurrency benchmarks на одинаковом workload. Rust-only матрица добавлена (7aed80dd7, bench_matrix.py/json); парное сравнение с Python отложено до возвращения oracle.
+- [ ] Удалить Python/uv из production и финальной сборки; временный Python oracle удалить после переноса differential tests. (src/mcp_lab, tests, pyproject.toml, uv.lock уже удалены на ветке; production-переход не подтверждён.)
 
 **Cutover запрещён**, пока release gate не подтвердит 89/89 реальных операций, полную permission/side-effect matrix, stdio/HTTP/Tunnel/Broker/Docker E2E, migration/restore/rollback, отсутствие Python runtime и успешные CI/security/performance проверки на одном точном HEAD.
 
