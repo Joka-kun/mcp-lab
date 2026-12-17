@@ -8,7 +8,7 @@ use crate::{
     fixture::{Directory, Fixture, is_lowercase_canonical_uuid},
 };
 
-const MAX_RECEIPT: u64 = 128 * 1024;
+pub(super) const MAX_RECEIPT: u64 = 128 * 1024;
 
 #[derive(Debug)]
 pub(super) enum StatusError {
