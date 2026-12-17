@@ -10,6 +10,79 @@ concurrency:
   group: mcp-lab-ci-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  test:
+    name: MCP Core and upstream contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+      - name: Install MCP Lab from the dependency lock
+        run: |
+          python -m pip install --disable-pip-version-check --no-input uv==0.13.16
+          uv sync --locked --no-dev
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: Verify installed MCP Lab CLI
+        run: mcp-lab --version
+      - name: Verify self-contained wheel and packaged manifest
+        run: |
+          set -euo pipefail
+          wheel_dir="$RUNNER_TEMP/mcp-lab-wheel"
+          venv="$RUNNER_TEMP/mcp-lab-wheel-venv"
+          mkdir -p "$wheel_dir"
+          uv build --wheel --out-dir "$wheel_dir"
+          uv venv "$venv"
+          wheel="$(find "$wheel_dir" -maxdepth 1 -type f -name 'mcp_lab-*.whl' -print -quit)"
+          test -n "$wheel"
+          uv export --locked --no-dev --no-emit-project --format requirements.txt --output-file "$RUNNER_TEMP/runtime-requirements.txt"
+          uv pip install --python "$venv/bin/python" --require-hashes -r "$RUNNER_TEMP/runtime-requirements.txt"
+          uv pip install --python "$venv/bin/python" --no-deps "$wheel"
+          uv pip check --python "$venv/bin/python"
+          test -f "$venv/share/mcp-lab/versions/components.lock.json"
+          (
+            cd "$RUNNER_TEMP"
+            env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/python" -c 'from mcp_lab.server import lab_status_snapshot; assert lab_status_snapshot().developer_component_count == 4'
+          )
+          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" --root "$GITHUB_WORKSPACE" status > "$RUNNER_TEMP/wheel-status.json"
+          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" --root "$GITHUB_WORKSPACE" components list > "$RUNNER_TEMP/wheel-components.json"
+          python -m json.tool "$RUNNER_TEMP/wheel-status.json" > /dev/null
+          python -m json.tool "$RUNNER_TEMP/wheel-components.json" > /dev/null
+      # Single source of check procedures: the same script Local mode runs.
+      # GitHub executes the identical checks against the exact checkout SHA.
+      - name: Run shared CI checks
+        env:
+          MCP_LAB_VENV: ${{ github.workspace }}/.venv
+          MCP_LAB_CI_STATE_DIR: ${{ runner.temp }}/mcp-lab-ci-state
+          MCP_LAB_CI_RECEIPT: ${{ runner.temp }}/ci-receipt.json
+        run: bash scripts/ci/run-checks.sh
+      - name: Upload qualification receipt
+        uses: actions/upload-artifact@c7d193f32edcb7bfad88892161225aeda64e9392 # v4.0.0
+        with:
+          name: ci-qualification-receipt
+          path: ${{ runner.temp }}/ci-receipt.json
+          if-no-files-found: error
+      - name: Smoke-test repeatable performance benchmark
+        run: |
+          report="$RUNNER_TEMP/mcp-lab-performance.json"
+          python scripts/benchmarks/benchmark_core.py --iterations 3 --warmups 1 --output "$report" > /dev/null
+          python - "$report" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          for operation, measurement in report["cli"].items():
+              summary = measurement["steady_state"]
+              print(f"PERF CLI {operation}: median={summary['median_ms']}ms p95={summary['p95_ms']}ms")
+          for operation, summary in report["mcp_stdio"]["steady_state"].items():
+              print(f"PERF MCP {operation}: median={summary['median_ms']}ms p95={summary['p95_ms']}ms")
+          PY
 
   rust-parity:
     name: Rust core parity (fmt, clippy, tests)
@@ -20,19 +93,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install qualified Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
       - name: Format check
         working-directory: experiments/core-rs
-        run: cargo fmt --check
+        run: cargo +1.99.1 fmt --all -- --check
       - name: Clippy
         working-directory: experiments/core-rs
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo +1.99.1 clippy --locked --all-targets -- -D warnings
       - name: Unit tests
         working-directory: experiments/core-rs
-        run: cargo test
+        run: cargo +1.99.1 test --locked
 
   rust-stdio-smoke:
     name: Rust release MCP stdio smoke (no Python)
