@@ -947,7 +947,8 @@ fn coverage_path(workspace: &Path, value: &str) -> Result<String, Failure> {
             "coverage path does not exist or cannot resolve safely: {value}"
         )));
     }
-    Ok(relative.to_string_lossy().into_owned().to_owned())
+    // The path came from a UTF-8 &str; retain its spelling without a second copy.
+    Ok(value.to_owned())
 }
 
 fn dedup_coverage(mut paths: Vec<String>) -> Vec<String> {
@@ -2279,6 +2280,17 @@ mod tests {
             validate_coverage_response(&duplicate_request, &response("src/a.rs", "src/a.rs"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn coverage_path_preserves_utf8_spelling_without_recopying() -> Result<(), Failure> {
+        let root = TestDirectory::new("coverage-spelling")?;
+        std::fs::create_dir(root.0.join("src"))?;
+        std::fs::write(root.0.join("src/é.rs"), b"")?;
+        for path in ["src/é.rs", "src//é.rs", "src/./é.rs"] {
+            assert_eq!(coverage_path(&root.0, path)?, path);
+        }
+        Ok(())
     }
 
     #[test]
