@@ -115,8 +115,7 @@ impl BrokerClient {
             Some(true) => {
                 let result = object
                     .remove("result")
-                    .filter(|value| !value.is_null())
-                    .unwrap_or_else(|| Value::Object(Map::new()));
+                    .ok_or_else(|| BrokerError::protocol("broker response omitted result"))?;
                 if !result.is_object() {
                     return Err(BrokerError::protocol("broker result must be a JSON object"));
                 }
@@ -310,9 +309,12 @@ fn parse_reply(operation: Operation, result: &Value) -> Result<Reply, BrokerErro
             .get("state")
             .and_then(Value::as_str)
             .ok_or_else(|| BrokerError::protocol("worker.cancel omitted its state"))?;
-        if accepted && state != "cancelled" {
+        // The Broker returns false only for an already-terminal worker.
+        if (accepted && state != "cancelled")
+            || (!accepted && !matches!(state, "done" | "failed" | "cancelled" | "interrupted"))
+        {
             return Err(BrokerError::protocol(
-                "worker.cancel acknowledged a non-cancelled worker",
+                "worker.cancel acknowledgement and state are inconsistent",
             ));
         }
         return Ok(Reply::CancelAck(worker, accepted));
@@ -334,12 +336,8 @@ fn parse_worker_id(object: &Map<String, Value>) -> Result<WorkerId, BrokerError>
             "worker_id must be 32 lowercase hexadecimal characters",
         ));
     }
-    let worker =
-        u128::from_str_radix(raw, 16).map_err(|_| BrokerError::protocol("worker_id is invalid"))?;
-    if format!("{worker:032x}") != raw {
-        return Err(BrokerError::protocol("worker_id is not canonical"));
-    }
-    Ok(worker)
+    // Length and lowercase ASCII hex validation already imply canonical form.
+    u128::from_str_radix(raw, 16).map_err(|_| BrokerError::protocol("worker_id is invalid"))
 }
 
 fn parse_state(
@@ -575,9 +573,48 @@ mod tests {
     }
 
     #[test]
+    fn cancel_refusal_requires_a_terminal_state() {
+        let mut receipt = json!({
+            "worker_id": "0000000000000000000000000000000a",
+            "cancelled": false
+        });
+        for state in ["done", "failed", "cancelled", "interrupted"] {
+            receipt["state"] = json!(state);
+            assert_eq!(
+                parse_reply(Operation::Cancel, &receipt).unwrap(),
+                Reply::CancelAck(10, false)
+            );
+        }
+        for state in ["running", "unknown", ""] {
+            receipt["state"] = json!(state);
+            assert!(parse_reply(Operation::Cancel, &receipt).is_err());
+        }
+    }
+
+    #[test]
+    fn worker_id_validation_keeps_canonical_lowercase_hex() {
+        let mut receipt = json!({"worker_id": "ffffffffffffffffffffffffffffffff"});
+        assert_eq!(
+            parse_worker_id(receipt.as_object().unwrap()).unwrap(),
+            u128::MAX
+        );
+        for id in [
+            "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+            "0a",
+            "+000000000000000000000000000000a",
+            "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        ] {
+            receipt["worker_id"] = json!(id);
+            assert!(parse_worker_id(receipt.as_object().unwrap()).is_err());
+        }
+    }
+
+    #[test]
     fn malformed_and_unterminated_frames_fail_closed() {
         for response in [
             b"not-json\n".to_vec(),
+            b"{\"ok\":true}\n".to_vec(),
+            b"{\"ok\":true,\"result\":null}\n".to_vec(),
             br#"{"ok":true,"result":{}}"#.to_vec(),
         ] {
             let directory = SocketDir::new();
@@ -601,8 +638,8 @@ mod tests {
             }
             let _ = peer.write_all(b"\n");
         });
-        let error = read_frame(&mut client, Instant::now(), Duration::from_millis(150))
-            .unwrap_err();
+        let error =
+            read_frame(&mut client, Instant::now(), Duration::from_millis(150)).unwrap_err();
         assert_eq!(error.code(), "timeout");
         drop(client);
         server.join().unwrap();
