@@ -299,9 +299,12 @@ fn report(probe: &impl Probe) -> ResourceReport {
         .filter_map(|path| quota_fraction(integer(CpuQuotaV1, path)?, integer(CpuPeriodV1, path)?))
         .reduce(f64::min);
     let quota = min_known(unified_quota, legacy_quota);
-    let (keys, path) = match group.v2 {
-        Some(path) => ([CpuSetEffective, CpuSet], path),
-        None => ([CpuSetEffectiveV1, CpuSetV1], group.cpuset.unwrap_or("/")),
+    // A named v1 cpuset membership owns this controller even when the
+    // process also belongs to the unified hierarchy on a hybrid host.
+    let (keys, path) = match (group.cpuset, group.v2) {
+        (Some(path), _) => ([CpuSetEffectiveV1, CpuSetV1], path),
+        (None, Some(path)) => ([CpuSetEffective, CpuSet], path),
+        (None, None) => ([CpuSetEffectiveV1, CpuSetV1], "/"),
     };
     let cpuset = keys.into_iter().find_map(|key| cpulist(&read(key, path)?));
     let affinity = probe
@@ -347,6 +350,43 @@ fn report(probe: &impl Probe) -> ResourceReport {
         memory_bytes: reserve(min_known(headroom, available)),
         disk_bytes: reserve(probe.disk_free().map(i128::from)),
     }
+}
+
+#[test]
+fn hybrid_cpuset_uses_explicit_legacy_controller_membership() {
+    use std::collections::BTreeMap;
+
+    let mut probe = RecordedProbe {
+        files: BTreeMap::from([
+            (
+                "/proc/self/cgroup".into(),
+                "0::/unified/job\n4:cpuset:/legacy/job\n".into(),
+            ),
+            (
+                "/sys/fs/cgroup/unified/job/cpuset.cpus.effective".into(),
+                "0-7".into(),
+            ),
+            (
+                "/sys/fs/cgroup/cpuset/legacy/job/cpuset.effective_cpus".into(),
+                "2-3".into(),
+            ),
+            (
+                "/sys/fs/cgroup/cpuset/legacy/job/cpuset.cpus".into(),
+                "0-3".into(),
+            ),
+        ]),
+        affinity: Some(8),
+        disk: None,
+    };
+    assert_eq!(report(&probe).cpu_slots, Some(2.0));
+    probe
+        .files
+        .remove("/sys/fs/cgroup/cpuset/legacy/job/cpuset.effective_cpus");
+    assert_eq!(report(&probe).cpu_slots, Some(4.0));
+    probe
+        .files
+        .insert("/proc/self/cgroup".into(), "0::/unified/job\n".into());
+    assert_eq!(report(&probe).cpu_slots, Some(8.0));
 }
 
 #[test]
