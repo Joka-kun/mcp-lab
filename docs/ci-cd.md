@@ -9,12 +9,15 @@ a second, duplicated CI implementation.
 ## Single source of checks
 
 `scripts/ci/run-checks.sh` is the only definition of the check procedures. It is
-self-sufficient: it resolves the per-install pinned runtime, bootstraps the
+self-sufficient: it builds/selects the exact release executable via Cargo's
+artifact output (not a per-install binary), bootstraps the
 Developer Ecosystem when needed, resolves the checksum-verified component
 binaries and exports the environment the smoke procedures expect. It runs:
 
 - the JSON component manifest (`jq empty`), Compose configuration and the
   Compose update / upgrade lifecycle (`bash -n`);
+- selection of the Cargo release artifact, including rejection of stale caches,
+  failed builds and ambiguous artifact output;
 - Rust format, Clippy and unit-test parity for the Core (`cargo fmt --check`,
   `cargo clippy -D warnings`, `cargo test --locked`);
 - a Docker image build and stamp check for the exact checkout SHA;

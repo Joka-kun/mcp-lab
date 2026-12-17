@@ -6,13 +6,12 @@
 # reported against the exact Git SHA under test and a qualification receipt is
 # written binding the result to SHA, tree and environment.
 #
-# The script is self-sufficient: it builds the Rust Core binary if missing,
+# The script is self-sufficient: it selects the Rust Core artifact from Cargo,
 # bootstraps the Developer Ecosystem if it is not yet installed, and exports the
 # environment the smoke procedures expect. It never depends on Python or a
 # global toolchain beyond cargo.
 #
 # Environment overrides:
-#   MCP_LAB_BIN           Rust Core binary directory (default: per-install path)
 #   MCP_LAB_CI_STATE_DIR  state root for the checks (default: fresh mktemp)
 #   MCP_LAB_CI_RECEIPT    qualification receipt path (default: <state>/ci-receipt.json)
 #   MCP_LAB_CI_SKIP       space-separated check names to skip (e.g. "docker-build")
@@ -60,26 +59,10 @@ export MCP_LAB_STATE_DIR="$registry"
 logs="$state/logs"
 mkdir -p "$logs"
 
-# Resolve the Rust Core binary the same way the ./mcp-lab wrapper does: build it
-# into a per-install cache if it is not already present.
-bin_dir="${MCP_LAB_BIN:-${XDG_DATA_HOME:-"$HOME/.local/share"}/mcp-lab/bin/$(basename "$root")-$(printf '%s' "$root" | cksum | awk '{print $1}')}"
-rust_bin="$bin_dir/mcp-lab-core-spike"
-if [ ! -x "$rust_bin" ]; then
-    rust_bin="$root/experiments/core-rs/target/release/mcp-lab-core-spike"
-fi
-if [ ! -x "$rust_bin" ]; then
-    rust_bin="$root/experiments/core-rs/target/debug/mcp-lab-core-spike"
-fi
-if [ ! -x "$rust_bin" ]; then
-    if ! command -v cargo >/dev/null 2>&1; then
-        echo "run-checks: cargo is required to build the Rust Core binary" >&2
-        exit 1
-    fi
-    echo "run-checks: building the Rust Core binary..." >&2
-    cargo build --release --frozen --manifest-path experiments/core-rs/Cargo.toml >/dev/null
-    rust_bin="$root/experiments/core-rs/target/release/mcp-lab-core-spike"
-fi
-export MCP_LAB_STDIO_COMMAND="$rust_bin"
+# Never trust a per-install executable left by another checkout revision.
+# Cargo identifies the executable for this source tree, including custom target
+# directories. Its fingerprint cache still avoids unnecessary recompilation.
+rust_bin=""
 export GITHUB_WORKSPACE="$root"
 
 pass=0
@@ -201,12 +184,27 @@ if [[ "$mode" == --all && -n "$skipped" ]]; then
     exit 2
 fi
 
+# Resolve the exact Cargo artifact before invoking any runtime probes. A build
+# failure must never fall back to an old installed or debug executable.
+rust_bin="$(cargo build --release --frozen --manifest-path experiments/core-rs/Cargo.toml \
+    --bin mcp-lab-core-spike --message-format=json-render-diagnostics |
+    jq -ers 'map(select(.reason == "compiler-artifact" and
+        .target.name == "mcp-lab-core-spike" and .executable != null)) |
+        if length == 1 then .[0].executable else error("Expected one Rust Core executable") end')"
+if [[ ! -f "$rust_bin" || ! -x "$rust_bin" ]]; then
+    echo "Cargo did not produce an executable Rust Core: $rust_bin" >&2
+    exit 1
+fi
+export MCP_LAB_STDIO_COMMAND="$rust_bin"
+export MCP_LAB_BIN="$(dirname -- "$rust_bin")"
+
 echo "== MCP Lab CI checks @ $sha (tree $tree, state: $state) =="
 
 # Phase 1 — static checks and the Rust unit suite, before any component is
 # installed so the suite's hermetic "nothing installed" assumption holds.
 check "json-manifest"       jq empty versions/components.lock.json
 check "compose-config"      docker compose config --quiet
+check "rust-runtime-selection" bash scripts/ci/test_runtime_selection.sh
 check "compose-lifecycle"   bash -n scripts/compose-update.sh
 check "accept-upgrade"      bash -n scripts/ci/accept_upgrade.sh
 check "rust-fmt"            cargo fmt --all --manifest-path experiments/core-rs/Cargo.toml -- --check
