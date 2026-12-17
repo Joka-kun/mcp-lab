@@ -1990,7 +1990,13 @@ fn catalog_import_lock(parent: &Directory) -> Result<std::fs::File, Failure> {
     Ok(file)
 }
 
-fn cleanup_stale_imports(parent: &Directory, parent_path: &Path) -> Result<(), Failure> {
+// The catalog parent is already pinned and owner-checked. Resolve cleanup
+// relative to that live descriptor, never through a replaceable catalog path.
+fn import_staging_path(parent: &Directory, leaf: &str) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", parent.fd().as_raw_fd())).join(leaf)
+}
+
+fn cleanup_stale_imports(parent: &Directory) -> Result<(), Failure> {
     for entry in parent.entries()? {
         let entry = entry?;
         let file_name = entry.file_name();
@@ -2007,7 +2013,7 @@ fn cleanup_stale_imports(parent: &Directory, parent_path: &Path) -> Result<(), F
         {
             continue;
         }
-        let path = parent_path.join(name);
+        let path = import_staging_path(parent, name);
         match fs::remove_dir_all(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -2043,23 +2049,16 @@ struct ImportStaging<'a> {
     parent: &'a Directory,
     final_leaf: String,
     staging_leaf: String,
-    staging_path: PathBuf,
     published: bool,
     committed: bool,
 }
 
 impl<'a> ImportStaging<'a> {
-    fn new(
-        parent: &'a Directory,
-        final_leaf: &str,
-        staging_leaf: String,
-        staging_path: PathBuf,
-    ) -> Self {
+    fn new(parent: &'a Directory, final_leaf: &str, staging_leaf: String) -> Self {
         Self {
             parent,
             final_leaf: final_leaf.to_owned(),
             staging_leaf,
-            staging_path,
             published: false,
             committed: false,
         }
@@ -2078,7 +2077,7 @@ impl<'a> ImportStaging<'a> {
             )?;
             self.published = false;
         }
-        match fs::remove_dir_all(&self.staging_path) {
+        match fs::remove_dir_all(import_staging_path(self.parent, &self.staging_leaf)) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
@@ -2239,7 +2238,7 @@ pub(super) fn project_import(
         .parent()
         .ok_or("import destination has no parent")?;
     let _catalog_lock = catalog_import_lock(&target.parent)?;
-    cleanup_stale_imports(&target.parent, parent_path)?;
+    cleanup_stale_imports(&target.parent)?;
     let mut staging_guard = None;
     let (result, imported_gitdir) = if target.parent.lexists(&target.leaf)? {
         let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
@@ -2279,12 +2278,7 @@ pub(super) fn project_import(
             staging_leaf.as_str(),
             Mode::from_raw_mode(0o700),
         )?;
-        let mut guard = ImportStaging::new(
-            &target.parent,
-            &target.leaf,
-            staging_leaf.clone(),
-            staging_path.clone(),
-        );
+        let mut guard = ImportStaging::new(&target.parent, &target.leaf, staging_leaf.clone());
         let staging_dir = target.parent.closed_subdir(Path::new(&staging_leaf))?;
         let staging_fd = staging_dir.fd().as_raw_fd().to_string();
         let mut command = Command::new("/usr/bin/bwrap");
@@ -3829,6 +3823,46 @@ mod tests {
         drop(fixture);
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn import_cleanup_stays_in_pinned_parent_after_replacement() -> Result<(), Failure> {
+        use std::os::unix::fs::symlink;
+
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open_disposable(&root, false)?;
+            let target = catalog_target(&fixture, "Group/Repo", true)?;
+            let group = root.join("catalog/Group");
+            let retired = root.join("catalog/Group-original");
+            let outside = root.join("outside");
+            fs::create_dir(&outside)?;
+            let stale = format!(".mcp-import-{}", "a".repeat(32));
+            let pending = format!(".mcp-import-{}", "b".repeat(32));
+
+            for parent in [&group, &outside] {
+                for name in [&stale, &pending] {
+                    fs::create_dir(parent.join(name))?;
+                    fs::write(parent.join(name).join("sentinel"), b"keep")?;
+                }
+            }
+            fs::rename(&group, &retired)?;
+            symlink(&outside, &group)?;
+
+            cleanup_stale_imports(&target.parent)?;
+            assert!(outside.join(&stale).join("sentinel").is_file());
+            assert!(outside.join(&pending).join("sentinel").is_file());
+            assert!(!retired.join(&stale).exists());
+
+            fs::create_dir(retired.join(&pending))?;
+            let mut guard = ImportStaging::new(&target.parent, &target.leaf, pending.clone());
+            guard.rollback()?;
+            assert!(outside.join(&pending).join("sentinel").is_file());
+            assert!(!retired.join(&pending).exists());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
     #[test]
     fn merge_plan_storage_is_descriptor_relative_and_refuses_symlinks() -> Result<(), Failure> {
         use std::os::unix::fs::{PermissionsExt, symlink};
