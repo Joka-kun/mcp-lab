@@ -186,7 +186,7 @@ fn head_blob(
     path: &str,
     pathspec: &str,
     head: &str,
-) -> Result<Vec<u8>, ReadError> {
+) -> Result<String, ReadError> {
     let listing = git(
         repository,
         &["ls-tree", "-z", head, "--", pathspec],
@@ -212,13 +212,12 @@ fn head_blob(
             "only committed regular text files can be read from HEAD",
         ));
     }
-    Ok(git(
+    git(
         repository,
         &["cat-file", "blob", oid],
         MAX_FILE + 1024,
         false,
-    )?
-    .into_bytes())
+    )
 }
 
 fn regular_entry(directory: &Directory, name: &str) -> Result<(), ReadError> {
@@ -257,15 +256,17 @@ fn worktree_bytes(root: &Directory, parts: &[&str]) -> Result<Vec<u8>, ReadError
         FileType::RegularFile if before.st_nlink == 1 => (),
         _ => return Err(NONREGULAR),
     }
-    if !u64::try_from(before.st_size).is_ok_and(|bytes| bytes <= MAX_FILE as u64) {
-        return Err(ReadError("file exceeds the 256 KiB read limit"));
-    }
+    let size = usize::try_from(before.st_size)
+        .ok()
+        .filter(|&bytes| bytes <= MAX_FILE)
+        .ok_or(ReadError("file exceeds the 256 KiB read limit"))?;
     // Reopen only this pinned regular inode through the kernel's own FD link.
     // No pathname race, symlink resolution, FIFO opening or directory walk.
     let mut file =
         File::open(format!("/proc/self/fd/{}", fd.as_raw_fd())).map_err(|_| MISSING_FILE)?;
     let changed = ReadError("file changed while it was being read");
-    let mut output = Vec::new();
+    // Reserve room for the validated size and the bounded overflow probe.
+    let mut output = Vec::with_capacity(size + 1);
     (&mut file)
         .take((MAX_FILE + 1) as u64)
         .read_to_end(&mut output)
@@ -384,21 +385,32 @@ pub(super) fn read(
         .verified_head(GIT_TIMEOUT, matches!(query.revision, Revision::Worktree))
         .map_err(|_| GIT_FAILED)?;
     let pathspec = format!(":(literal){}", query.path);
-    let (source, bytes) = match query.revision {
+    let (source, decoded) = match query.revision {
         Revision::Head => (
             "head",
-            head_blob(&repository, query.path, &pathspec, &head)?,
+            Ok(head_blob(&repository, query.path, &pathspec, &head)?),
         ),
-        Revision::Worktree => ("worktree", worktree_blob(&repository, &query, &pathspec)?),
+        Revision::Worktree => (
+            "worktree",
+            String::from_utf8(worktree_blob(&repository, &query, &pathspec)?),
+        ),
     };
     if git(&repository, &["rev-parse", "HEAD"], MAX_IDENTITY, false)?.trim() != head {
         return Err(ReadError("Git HEAD changed while the file was being read").into());
     }
+    // HEAD is already strict UTF-8. Preserve the binary/size error's precedence
+    // over worktree UTF-8 errors, including the original bytes on invalid UTF-8.
+    let bytes = match &decoded {
+        Ok(text) => text.as_bytes(),
+        Err(error) => error.as_bytes(),
+    };
     if bytes.len() > MAX_FILE || bytes.contains(&0) {
         return Err(ReadError("file is binary or exceeds the 256 KiB text limit").into());
     }
-    let content = std::str::from_utf8(&bytes).map_err(|_| ReadError("file is not UTF-8 text"))?;
-    let file_sha256 = crate::lower_hex(&Sha256::digest(&bytes));
+    let content = decoded
+        .as_deref()
+        .map_err(|_| ReadError("file is not UTF-8 text"))?;
+    let file_sha256 = crate::lower_hex(&Sha256::digest(bytes));
     Payload::object(ReadFile {
         workspace_id: &repository.workspace_id,
         path: query.path,

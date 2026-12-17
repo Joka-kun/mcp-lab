@@ -148,6 +148,8 @@ class DeveloperReadFile(unittest.TestCase):
             write(local / "normal.txt", b"tracked")
             write(local / "hard.txt", b"to be replaced after commit")
             write(local / "invalid.txt", b"\xff")
+            write(local / "invalid-binary.txt", b"\xff\x00")
+            write(local / "empty.txt", b"")
             write(local / "binary.txt", b"first\x00last")
             write(local / "exact.txt", b"x" * MAX_FILE)
             write(local / "oversize.txt", b"x" * (MAX_FILE + 1))
@@ -164,6 +166,8 @@ class DeveloperReadFile(unittest.TestCase):
                 for mode in ("head", "worktree"):
                     good = self.exact(py, rs, **read_args(workspace, "exact.txt", mode))
                     self.assert_read(good, workspace, "exact.txt", mode, oid, b"x" * MAX_FILE)
+                    empty = self.exact(py, rs, **read_args(workspace, "empty.txt", mode))
+                    self.assert_read(empty, workspace, "empty.txt", mode, oid, b"")
                 for path, revision, reason in (
                     ("missing", "head", "file does not exist in the current Git HEAD"),
                     ("./normal.txt", "head", "only committed regular text files can be read from HEAD"),
@@ -173,6 +177,8 @@ class DeveloperReadFile(unittest.TestCase):
                     ("hard.txt", "worktree", "only regular single-link files can be read"),
                     ("invalid.txt", "head", "Git output is not valid UTF-8 text"),
                     ("invalid.txt", "worktree", "file is not UTF-8 text"),
+                    ("invalid-binary.txt", "head", "Git output is not valid UTF-8 text"),
+                    ("invalid-binary.txt", "worktree", "file is binary or exceeds the 256 KiB text limit"),
                     ("binary.txt", "head", "file is binary or exceeds the 256 KiB text limit"),
                     ("oversize.txt", "head", "file is binary or exceeds the 256 KiB text limit"),
                     ("oversize.txt", "worktree", "file exceeds the 256 KiB read limit"),
