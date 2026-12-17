@@ -8,7 +8,7 @@
 
 ### Текущая проверка
 
-**Кодовый HEAD перед этим roadmap-only commit:** `00e82cb449c2916725d5a6e5f0894886ee137f320d54259ff27284f830d16ede`. Этот commit обновляет только существующий ROADMAP.md.
+**Кодовый HEAD перед этим roadmap-only commit:** `955e4f6a80432d20fac1dc2603e5abc6b479abc4108afa4db762a3a7c1701b4d`. Этот commit обновляет только существующий ROADMAP.md.
 
 В PR #281 реализованы следующие hardening-изменения:
 - `project_import`: каноническая проверка пути через закреплённые directory FD, no-follow parent traversal, приватный staging-каталог, advisory lock, очистка зависшего staging, rollback при ошибке регистрации и публикация через no-replace rename.
@@ -16,13 +16,14 @@
 - `workspace_repair`: проверка target через тот же ограниченный catalog resolver.
 - `git_worktree`: устранён `Box::leak` в fallback статусов; используются статические строки.
 - Beads search: пропущенные pagination rows проходят ту же валидацию без проекции полей, preview и SHA-256; добавлен regression test.
+- Rust Worker cancellation: cancellation state остаётся предварительным до подтверждения успешного cancel; при ошибке выполняется повторная проверка Status, добавлены тесты rollback/confirmation.
 - Beads/OpenSpec migration: bounded no-follow tree copy/digest и закреплённые directory operations.
 - Добавлен независимый MCP integration oracle для traversal/symlink import и move с положительными контролями.
 
 **Проверки:**
 - Последний полностью завершённый Rust build/test gate: HEAD `793365f4` — 128 Rust tests PASS, Clippy PASS, release build PASS, Worker lifecycle PASS. Это более ранний кодовый HEAD, не текущая версия.
 - На HEAD `2c180f2b` Rust tests/Clippy/release build, Worker lifecycle и bwrap/Beads fixture preparation завершились успешно; differential suite была отменена последующим push, benchmark evidence не создан.
-- Текущий HEAD `00e82cb449c2916725d5a6e5f0894886ee137f320d54259ff27284f830d16ede`: новый прогон CI/Secret Scan ещё не опубликован на момент этого обновления; результаты предыдущих HEAD не переносить на текущий. `project_move` race hardening и Beads search optimization требуют проверки на точном HEAD.
+- Текущий HEAD `955e4f6a80432d20fac1dc2603e5abc6b479abc4108afa4db762a3a7c1701b4d`: CI и Secret Scan должны быть повторно подтверждены на точном HEAD после Worker cancellation fix; результаты предыдущих HEAD не переносить на текущ.
 - Native Beads owner qualification — **BLOCKED**: self-hosted runner недоступен. Workflow явно сохраняет BLOCKED, не засчитывая пропуск как PASS.
 - Полный differential parity и парные performance measurements на точном текущем HEAD пока не подтверждены.
 
