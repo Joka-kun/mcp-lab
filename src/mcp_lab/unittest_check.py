@@ -30,7 +30,16 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, "src")
     sys.path.insert(1, str(Path.cwd()))
     try:
-        suite = unittest.defaultTestLoader.discover(args.start_directory)
+        # Package suites need qualified test module names for relative imports.
+        # Keep standalone directories supported for user-selected fixtures.
+        start = Path(args.start_directory).resolve()
+        top_level = start
+        while (top_level / "__init__.py").is_file() and top_level.parent != top_level:
+            top_level = top_level.parent
+        suite = unittest.defaultTestLoader.discover(
+            args.start_directory,
+            top_level_dir=str(top_level) if top_level != start else None,
+        )
     except (ImportError, OSError, ValueError):
         print("MCP_LAB_CHECK_DISCOVERY_FAILED", file=sys.stderr)
         return 1
