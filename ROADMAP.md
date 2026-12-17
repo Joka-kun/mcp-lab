@@ -8,6 +8,8 @@
 
 ### Текущая проверка
 
+**Rust native process capture · `f95fef49`:** shared stdout/stderr byte budget теперь ограничивает геометрическое резервирование Vec; при необходимости возвращается свободная ёмкость соседнего потока, без потери данных. RED на `bbc6afc4`: 131 072 bytes capacity при лимите 100 003 bytes. Candidate PASS на трёх реальных subprocess captures (stdout, stderr, mixed) и regression reclaim; при точном заполнении observed combined capacity ≤100 003 bytes (−23,7% vs baseline single stream). Mini-PC: 176 Rust tests PASS, 11 ignored, fmt/Clippy PASS; после параллельной правки wall-clock assertion повторно 11/11 targeted PASS, опубликованный blob идентичен. Это Vec capacity, не RSS, allocator overhead и latency не измерены. Production timeout и output length limit не изменены; новых файлов/зависимостей нет. Full CI/parity остаются открытыми.
+
 **Rust Host transport · `14c0134`:** общий дедлайн подключения, отправки и чтения Unix-socket; неблокирующее подключение, отказ при заполненном backlog, явная обработка ошибок чтения, без автоматического повторения операций. Регрессии: медленная выдача ответа и истёкший бюджет при готовом сокете. Mini-PC, изолированный checkout `bbc6afc` с патчем: 176 PASS, 11 ignored, Clippy и diff check PASS. Первый прогон заблокирован повреждённым промежуточным dev_tasks.rs; актуальная ветка уже восстановлена. Рабочий host gateway не изменён и не использовался для тестов; production parity/RSS не квалифицированы.
 
 
