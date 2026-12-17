@@ -85,27 +85,98 @@ struct Health {
     effective_worker_slots: u64,
 }
 
-#[derive(Deserialize)]
-struct Refusal {
-    code: String,
-}
+// The capacity consumer intentionally accepts partial objects, but duplicate
+// keys must never turn an ambiguous Broker receipt into usable capacity.
+struct UniqueValue(serde_json::Value);
 
-#[derive(Deserialize)]
-struct Reply<T> {
-    ok: bool,
-    result: Option<T>,
-    error: Option<Refusal>,
+impl<'de> Deserialize<'de> for UniqueValue {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+        use serde_json::{Map, Value};
+
+        struct Unique;
+        impl<'de> Visitor<'de> for Unique {
+            type Value = UniqueValue;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("unambiguous JSON")
+            }
+
+            fn visit_bool<E: Error>(self, value: bool) -> Result<Self::Value, E> {
+                Ok(UniqueValue(Value::Bool(value)))
+            }
+
+            fn visit_i64<E: Error>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(UniqueValue(value.into()))
+            }
+
+            fn visit_u64<E: Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(UniqueValue(value.into()))
+            }
+
+            fn visit_f64<E: Error>(self, value: f64) -> Result<Self::Value, E> {
+                serde_json::Number::from_f64(value)
+                    .map(|number| UniqueValue(Value::Number(number)))
+                    .ok_or_else(|| E::custom("non-finite JSON number"))
+            }
+
+            fn visit_str<E: Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(UniqueValue(Value::String(value.to_owned())))
+            }
+
+            fn visit_string<E: Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(UniqueValue(Value::String(value)))
+            }
+
+            fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
+                Ok(UniqueValue(Value::Null))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+                let mut values = Vec::new();
+                while let Some(UniqueValue(value)) = input.next_element()? {
+                    values.push(value);
+                }
+                Ok(UniqueValue(Value::Array(values)))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+                let mut fields = Map::new();
+                while let Some(key) = input.next_key::<String>()? {
+                    let serde_json::map::Entry::Vacant(entry) = fields.entry(key) else {
+                        return Err(A::Error::custom("duplicate Broker response field"));
+                    };
+                    entry.insert(input.next_value::<UniqueValue>()?.0);
+                }
+                Ok(UniqueValue(Value::Object(fields)))
+            }
+        }
+        d.deserialize_any(Unique)
+    }
 }
 
 fn decode_reply<T: serde::de::DeserializeOwned>(frame: &[u8]) -> Result<T, HealthError> {
-    let reply: Reply<T> = serde_json::from_slice(frame).map_err(|_| HealthError::Malformed)?;
-    match (reply.ok, reply.result, reply.error) {
-        (true, Some(result), None) => Ok(result),
-        (false, None, Some(error)) => Err(match error.code.as_str() {
-            "admission" => HealthError::Busy,
-            "forbidden" => HealthError::Forbidden,
-            _ => HealthError::Rejected,
-        }),
+    let UniqueValue(serde_json::Value::Object(mut reply)) =
+        serde_json::from_slice(frame).map_err(|_| HealthError::Malformed)?
+    else {
+        return Err(HealthError::Malformed);
+    };
+    match (
+        reply.remove("ok").and_then(|value| value.as_bool()),
+        reply.remove("result"),
+        reply.remove("error"),
+    ) {
+        (Some(true), Some(result @ serde_json::Value::Object(_)), None) => {
+            serde_json::from_value(result).map_err(|_| HealthError::Malformed)
+        }
+        (Some(false), None, Some(error)) => {
+            match error.get("code").and_then(serde_json::Value::as_str) {
+                Some("admission") => Err(HealthError::Busy),
+                Some("forbidden") => Err(HealthError::Forbidden),
+                Some(code) if !code.is_empty() => Err(HealthError::Rejected),
+                _ => Err(HealthError::Malformed),
+            }
+        }
         _ => Err(HealthError::Malformed),
     }
 }
@@ -478,6 +549,37 @@ fn matches_actual_broker_health() {
 mod public_capacity_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn ambiguous_health_receipts_never_authorize_capacity() {
+        for raw in [
+            r#"{"ok":true,"ok":true,"result":{}}"#,
+            r#"{"ok":true,"result":{"effective_worker_slots":0,"effective_worker_slots":6}}"#,
+            r#"{"ok":true,"result":{"available":{"cpus":0,"cpus":8}}}"#,
+            r#"{"ok":true,"result":{},"error":null}"#,
+            r#"{"ok":false,"result":null,"error":{"code":"admission"}}"#,
+            r#"{"ok":false,"error":{"code":"forbidden","code":"admission"}}"#,
+            r#"{"ok":true,"result":[]}"#,
+            r#"{"ok":false,"error":{"code":""}}"#,
+        ] {
+            assert_eq!(
+                decode_reply::<serde_json::Value>(raw.as_bytes()),
+                Err(HealthError::Malformed),
+                "{raw}"
+            );
+        }
+        let raw = br#"{"ok":true,"result":{"status":"ok","available":{"workers":null,"cpus":1.5},"effective_worker_slots":0}}"#;
+        let result = decode_reply::<serde_json::Value>(raw).unwrap();
+        assert_eq!(public_capacity(&result).unwrap(), result);
+        assert_eq!(
+            decode_reply::<serde_json::Value>(br#"{"ok":false,"error":{"code":"admission"}}"#),
+            Err(HealthError::Busy)
+        );
+        assert_eq!(
+            decode_reply::<serde_json::Value>(br#"{"ok":false,"error":{"code":"forbidden"}}"#),
+            Err(HealthError::Forbidden)
+        );
+    }
 
     #[test]
     fn ok_reply_with_slots_is_kept() {
