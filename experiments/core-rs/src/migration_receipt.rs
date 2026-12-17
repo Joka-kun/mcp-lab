@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Failure, Payload,
-    fixture::{Fixture, is_lowercase_canonical_uuid},
+    fixture::{Directory, Fixture, is_lowercase_canonical_uuid},
 };
 
 const MAX_RECEIPT: u64 = 128 * 1024;
@@ -28,12 +28,16 @@ impl fmt::Display for StatusError {
 impl std::error::Error for StatusError {}
 
 pub(super) fn status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+    Payload::object(status_value(fixture.root(), workspace_id)?)
+}
+
+// Shared read-only receipt contract for fixture MCP and the operator CLI.
+pub(super) fn status_value(root: &Directory, workspace_id: &str) -> Result<Value, Failure> {
     if !is_lowercase_canonical_uuid(workspace_id) {
         return Err(StatusError::InvalidId.into());
     }
-    let missing =
-        || Payload::object(json!({"status": "not migrated", "workspace_id": workspace_id}));
-    let Some(parent) = fixture.root().optional_private_subdir("migrated")? else {
+    let missing = || Ok(json!({"status": "not migrated", "workspace_id": workspace_id}));
+    let Some(parent) = root.optional_private_subdir("migrated")? else {
         return missing();
     };
     let Some(workspace) = parent.optional_private_subdir(workspace_id)? else {
@@ -51,7 +55,7 @@ pub(super) fn status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payloa
         _ => return Err(StatusError::Schema.into()),
     }
     // Paths and other data in the receipt are returned as data, never opened.
-    Payload::object(receipt)
+    Ok(receipt)
 }
 
 #[cfg(test)]

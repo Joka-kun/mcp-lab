@@ -91,6 +91,33 @@ class RegistryCLI(unittest.TestCase):
                 self.compare(env, "project", "show", "missing", code=1)
                 self.assertEqual(fingerprint(db), before)
 
+    def test_workspace_store_status_read_only(self):
+        with registry() as (env, db):
+            workspace_id = self.compare(env, "workspace", "list")[0]["id"]
+            self.assertEqual(self.compare(env, "workspace", "store-status", workspace_id),
+                             {"status": "not migrated", "workspace_id": workspace_id})
+            root = db.parent / "migrated"
+            root.mkdir(mode=0o700)
+            directory = root / workspace_id
+            directory.mkdir(mode=0o700)
+            receipt = directory / "receipt.json"
+            value = {"schema": 1, "workspace_id": workspace_id, "status": "migrated",
+                     "source": "/private/source", "nested": {"z": 2, "a": 1}}
+            receipt.write_text(json.dumps(value))
+            receipt.chmod(0o600)
+            before = fingerprint(db)
+            original = receipt.read_bytes()
+            self.assertEqual(self.compare(env, "workspace", "store-status", workspace_id), value)
+            self.assertEqual(receipt.read_bytes(), original)
+            self.assertEqual(fingerprint(db), before)
+            self.refused(env, "workspace", "store-status", "../escape")
+            receipt.chmod(0o644)
+            self.refused(env, "workspace", "store-status", workspace_id)
+            receipt.unlink()
+            receipt.symlink_to(db)
+            self.refused(env, "workspace", "store-status", workspace_id)
+            self.assertEqual(fingerprint(db), before)
+
     def test_large_workspace_output_preserves_exact_bytes_and_row_limit(self):
         with registry(False) as (env, db):
             populate_workspaces(db, 1000)

@@ -1,6 +1,8 @@
 //! Read-only operator commands on a pre-existing, explicitly selected registry.
 //! No fixture mode, Python fallback, Broker dependency or checkout discovery.
-use crate::{Failure, inventory, observer::Registry, queue_ledger};
+use crate::{
+    Failure, fixture::Directory, inventory, migration_receipt, observer::Registry, queue_ledger,
+};
 use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
@@ -9,13 +11,13 @@ use std::{
     io::{self, BufWriter, Write},
 };
 
-const USAGE: &str =
-    "usage: mcp-lab {workspace list | project list | project show ID | workflow list [--limit N]}";
+const USAGE: &str = "usage: mcp-lab {workspace list | workspace store-status ID | project list | project show ID | workflow list [--limit N]}";
 const UNAVAILABLE: &str =
     "mcp-lab: private registry unavailable; check MCP_LAB_STATE_DIR and maintenance status";
 
 enum Read<'a> {
     Workspaces,
+    StoreStatus(&'a str),
     Projects,
     Project(&'a str),
     Recent(u8),
@@ -32,9 +34,10 @@ enum Output {
 }
 
 impl Read<'_> {
-    fn query(&self, db: &Connection) -> Result<Option<Output>, Failure> {
+    fn query(&self, db: &Connection, root: &Directory) -> Result<Option<Output>, Failure> {
         let output = match self {
             Self::Workspaces => Output::Workspaces(inventory::operator_workspaces(db)?),
+            Self::StoreStatus(id) => Output::Json(migration_receipt::status_value(root, id)?),
             Self::Projects => Output::Projects(
                 inventory::projects(db)?
                     .into_iter()
@@ -86,6 +89,7 @@ pub(super) fn run(command: OsString, args: impl Iterator<Item = OsString>) -> i3
             return 0;
         }
         ["workspace", "list"] => Read::Workspaces,
+        ["workspace", "store-status", id] if !id.starts_with('-') => Read::StoreStatus(id),
         ["project", "list"] => Read::Projects,
         ["project", "show", id] if !id.starts_with('-') => Read::Project(id),
         ["workflow", "list"] => Read::Recent(20),
@@ -110,7 +114,9 @@ pub(super) fn run(command: OsString, args: impl Iterator<Item = OsString>) -> i3
             return 2;
         }
     };
-    match Registry::configured().and_then(|registry| registry.read(|db, _| operation.query(db))) {
+    match Registry::configured()
+        .and_then(|registry| registry.read(|db, root| operation.query(db, root)))
+    {
         Ok(Some(value)) => {
             if print_json(value).is_ok() {
                 return 0;
@@ -118,7 +124,13 @@ pub(super) fn run(command: OsString, args: impl Iterator<Item = OsString>) -> i3
             eprintln!("mcp-lab: could not write CLI output");
         }
         Ok(None) => eprintln!("mcp-lab: unknown project ID"),
-        Err(_) => eprintln!("{UNAVAILABLE}"),
+        Err(error) => {
+            if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>() {
+                eprintln!("mcp-lab: {domain}");
+            } else {
+                eprintln!("{UNAVAILABLE}");
+            }
+        }
     }
     1
 }
