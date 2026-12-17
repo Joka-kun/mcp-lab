@@ -47,7 +47,11 @@ PORTED_TOOLS = (
     "dev_heartbeat", "dev_resume", "dev_complete", "dev_context",
     "dev_results", "dev_queue", "codebase_search", "codebase_trace",
 )
-TOOL_CAPABILITIES = {"tools": {"listChanged": True}}
+TOOL_CAPABILITIES = {
+    "prompts": {"listChanged": False},
+    "resources": {"listChanged": False, "subscribe": False},
+    "tools": {"listChanged": True},
+}
 PROFILES = {"full": (), "read_only": ("--read-only",), "project_management": ("--project-management",)}
 MAX_FRAME = 1024 * 1024
 MAX_PAGES = 16
@@ -62,7 +66,6 @@ SESSION_TOKEN = re.compile(r"([0-9a-f]{32})\.[0-9a-f]{64}")
 NOT_EXERCISED = {
     "features": (
         "every_tool_invocation_result_errors_and_state_effects",
-        "mcp_prompts_and_resources_runtime",
         "native_beads_task_and_lease_lifecycle",
     ),
     "permissions": (
@@ -239,11 +242,32 @@ def session_token(reply):
     return token if match and data["session_id"] == f"mcplab-session-{match[1]}" else None
 
 
+def prompts_resources_smoke(session):
+    # The current Python server exposes these MCP surfaces but registers no
+    # prompt or resource content. Exercise the empty catalogs and exact misses.
+    for method, params, expected in (
+        ("prompts/list", {}, {"prompts": []}),
+        ("resources/list", {}, {"resources": []}),
+        ("resources/templates/list", {}, {"resourceTemplates": []}),
+    ):
+        require(session.request(method, params) == expected, f"{method} runtime differs")
+    name = "__mcp_lab_missing_prompt__"
+    prompt = session.rpc("prompts/get", {"name": name, "arguments": {}})
+    require(prompt.get("error") == {"code": 0, "message": f"Unknown prompt: {name}"},
+            "prompts/get missing-item behavior differs")
+    uri = "mcp-lab://__mcp_lab_missing_resource__"
+    resource = session.rpc("resources/read", {"uri": uri})
+    require(resource.get("error") == {
+        "code": -32602, "message": f"Unknown resource: {uri}", "data": {"uri": uri},
+    }, "resources/read missing-item behavior differs")
+
+
 def session_smoke(session, tools, profile):
     # No registry setup, file reads, authenticated external traffic, or token
     # logging. Full is the positive control for both restricted refusals.
     if SESSION_TOOL not in tools:
         return "missing_descriptor"
+    prompts_resources_smoke(session)
     params = {"name": SESSION_TOOL, "arguments": {}}
     first = session.rpc("tools/call", params).get("result")
     if profile != "full":
@@ -416,7 +440,7 @@ def main():
             require(expected <= reference.keys(), "not a subset of the Python catalog")
             require(order_matches(reference, rust), "Rust tools/list order differs from the Python subset")
             require(canonical(rust_caps) == canonical(TOOL_CAPABILITIES),
-                    "Rust announced capabilities outside its tools-only scope")
+                    "Rust announced capabilities outside the canonical MCP scope")
             drift = differences(reference, rust)["changed"]
             require(not drift, f"tool descriptors differ from Python: {', '.join(drift)}")
         print(json.dumps({
