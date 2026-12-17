@@ -462,7 +462,7 @@ class ProjectCatalogParity(unittest.TestCase):
                     "plan_id": stale["plan_id"], "confirmed": True,
                 })
                 self.assertTrue(rejected["isError"], rejected)
-                self.assertIn("target branch changed since preview", rejected["content"][0]["text"])
+                self.assertEqual(rejected, error("project_git_merge_apply"))
                 stale_ref = subprocess.run(
                     ["git", "-C", str(paths["new"]), "show-ref", "--verify", "--quiet",
                      "refs/heads/mcp-lab/stale-preview"],
