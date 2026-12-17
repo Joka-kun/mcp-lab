@@ -2940,6 +2940,24 @@ fn migrate_plan(
 // or that rename succeeded but the following fsync failed. Neither outcome
 // authorizes deleting a directory by name. Preserve the evidence and restore
 // the original when possible; durable cross-kind recovery is a separate gate.
+// Once publication may have taken place, a pathname is not proof of
+// ownership. Preserve every remaining copy if verification or rename fails.
+fn migration_publication_failure(
+    fixture: &Fixture<'_>,
+    source: &Path,
+    quarantine: &Path,
+    error: impl std::fmt::Display,
+) -> Failure {
+    match crate::store_migration::rename_path(fixture, quarantine, source) {
+        Ok(()) => format!(
+            "migration publication failed ({error}); original restored; staging and target preserved for reconciliation"
+        ).into(),
+        Err(rollback) => format!(
+            "migration publication failed ({error}); original restore failed ({rollback}); all remaining trees preserved for reconciliation"
+        ).into(),
+    }
+}
+
 fn publish_migration_stage(
     fixture: &Fixture<'_>,
     source: &Path,
@@ -2947,17 +2965,29 @@ fn publish_migration_stage(
     staged: &Path,
     target: &Path,
 ) -> Result<(), Failure> {
-    if let Err(error) = crate::store_migration::rename_path(fixture, staged, target) {
-        return match crate::store_migration::rename_path(fixture, quarantine, source) {
-            Ok(()) => Err(format!(
-                "migration publication failed ({error}); original restored; staging and target preserved for reconciliation"
-            ).into()),
-            Err(rollback) => Err(format!(
-                "migration publication failed ({error}); original restore failed ({rollback}); all remaining trees preserved for reconciliation"
-            ).into()),
-        };
+    crate::store_migration::rename_path(fixture, staged, target)
+        .map_err(|error| migration_publication_failure(fixture, source, quarantine, error))
+}
+
+fn verify_published_migration(
+    fixture: &Fixture<'_>,
+    source: &Path,
+    quarantine: &Path,
+    target: &Path,
+    kind_name: &str,
+    snapshot: &str,
+) -> Result<String, Failure> {
+    let digest = crate::store_migration::tree_digest_path(fixture, target, kind_name == "beads")
+        .map_err(|error| migration_publication_failure(fixture, source, quarantine, error))?;
+    if digest != snapshot {
+        return Err(migration_publication_failure(
+            fixture,
+            source,
+            quarantine,
+            format!("{kind_name} changed after publication"),
+        ));
     }
-    Ok(())
+    Ok(digest)
 }
 
 pub(super) fn workspace_store_migrate(
@@ -3040,20 +3070,14 @@ pub(super) fn workspace_store_migrate(
             return Err(error);
         }
         publish_migration_stage(fixture, &source, &quarantine, &staged, &target)?;
-        let target_digest = match crate::store_migration::tree_digest_path(fixture, &target, beads)
-        {
-            Ok(digest) => digest,
-            Err(error) => {
-                let _ = crate::store_migration::remove_tree_path(fixture, &target);
-                let _ = crate::store_migration::rename_path(fixture, &quarantine, &source);
-                return Err(error);
-            }
-        };
-        if target_digest != snapshot {
-            let _ = crate::store_migration::remove_tree_path(fixture, &target);
-            let _ = crate::store_migration::rename_path(fixture, &quarantine, &source);
-            return Err(format!("{kind_name} changed after publication").into());
-        }
+        let target_digest = verify_published_migration(
+            fixture,
+            &source,
+            &quarantine,
+            &target,
+            kind_name,
+            snapshot,
+        )?;
         receipt_kinds.insert(
             kind_name.to_owned(),
             serde_json::json!({
@@ -4009,6 +4033,72 @@ mod tests {
             assert_eq!(fs::read(source.join("data"))?, b"original");
             assert_eq!(fs::read(staged.join("data"))?, b"staged");
             assert_eq!(fs::read(target.join("data"))?, b"competing");
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn published_migration_verification_preserves_changed_target() -> Result<(), Failure> {
+        let root = private_catalog_fixture();
+        let result = (|| -> Result<(), Failure> {
+            let fixture = Fixture::open(&root, true)?;
+            let source = root.join("source");
+            let quarantine = root.join("quarantine");
+            let target = root.join("target");
+            fs::create_dir(&quarantine)?;
+            fs::write(quarantine.join("data"), b"original")?;
+            fs::create_dir(&target)?;
+            fs::write(target.join("data"), b"original")?;
+            let digest = crate::store_migration::tree_digest_path(&fixture, &target, false)?;
+            assert_eq!(
+                verify_published_migration(
+                    &fixture,
+                    &source,
+                    &quarantine,
+                    &target,
+                    "specs",
+                    &digest
+                )?,
+                digest
+            );
+            assert!(!source.exists());
+
+            fs::write(target.join("data"), b"new data")?;
+            let error = verify_published_migration(
+                &fixture,
+                &source,
+                &quarantine,
+                &target,
+                "specs",
+                &digest,
+            )
+            .unwrap_err();
+            assert_eq!(fs::read(target.join("data"))?, b"new data");
+            assert_eq!(fs::read(source.join("data"))?, b"original");
+            assert!(error.to_string().contains("original restored"));
+            assert!(!quarantine.exists());
+
+            // Unreadable/invalid target and an occupied original name are
+            // also recovery failures; neither tree may be destroyed.
+            fs::create_dir(&quarantine)?;
+            fs::write(quarantine.join("data"), b"retained")?;
+            std::os::unix::fs::symlink(&source, target.join("invalid"))?;
+            let error = verify_published_migration(
+                &fixture,
+                &source,
+                &quarantine,
+                &target,
+                "specs",
+                &digest,
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("original restore failed"));
+            assert_eq!(fs::read(target.join("data"))?, b"new data");
+            assert!(target.join("invalid").is_symlink());
+            assert_eq!(fs::read(source.join("data"))?, b"original");
+            assert_eq!(fs::read(quarantine.join("data"))?, b"retained");
             Ok(())
         })();
         let _ = fs::remove_dir_all(&root);
