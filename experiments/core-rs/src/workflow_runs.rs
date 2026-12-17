@@ -81,13 +81,28 @@ fn validate(run: &Value, id: &str) -> Result<(), RunError> {
     {
         return Err(RunError::InvalidReceipt);
     }
+    current_attempt(run)?;
     Ok(())
+}
+
+// The SQLite attempt index is also used for compare-and-swap completion.
+// A malformed or mismatched index must not become workflow authority.
+fn current_attempt(run: &Value) -> Result<Option<&str>, RunError> {
+    match run["attempts"]
+        .as_array()
+        .and_then(|a| a.last())
+        .and_then(|a| a.get("id"))
+    {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) => Ok(Some(id.as_str())),
+        _ => Err(RunError::InvalidReceipt),
+    }
 }
 
 pub(super) fn stored_run(db: &Connection, run_id: &str) -> Result<Option<Run>, Failure> {
     validate_id(run_id)?;
     let mut statement = db.prepare(
-        "SELECT status, CASE WHEN length(CAST(payload AS BLOB)) <= ?2 THEN payload END
+        "SELECT status, CASE WHEN length(CAST(payload AS BLOB)) <= ?2 THEN payload END, attempt_id
          FROM workflow_runs WHERE id = ?1",
     )?;
     let mut rows = statement.query(params![run_id, i64::try_from(MAX_RUN_BYTES)?])?;
@@ -102,7 +117,14 @@ pub(super) fn stored_run(db: &Connection, run_id: &str) -> Result<Option<Run>, F
         value => value.as_str()?,
     };
     let run: Value = serde_json::from_str(payload)?;
-    if validate(&run, run_id).is_err() || run["status"].as_str() != Some(status) {
+    let attempt = match row.get_ref(2)? {
+        ValueRef::Null => None,
+        value => Some(value.as_str()?),
+    };
+    if validate(&run, run_id).is_err()
+        || run["status"].as_str() != Some(status)
+        || current_attempt(&run)? != attempt
+    {
         return Err("inconsistent workflow identity in closed fixture".into());
     }
     Ok(Some(Run(run)))
@@ -171,7 +193,7 @@ pub(super) fn read(
         if let Some(run) = stored_run(tx, run_id)? {
             return Ok(run);
         }
-        let attempt_id = legacy.attempts().last().and_then(|a| a["id"].as_str());
+        let attempt_id = current_attempt(legacy.data())?;
         tx.execute(
             "INSERT INTO workflow_runs(id, status, attempt_id, payload) VALUES (?1, ?2, ?3, ?4)",
             params![run_id, legacy.status(), attempt_id, payload],
@@ -265,7 +287,7 @@ mod tests {
     fn stored_run_checks_byte_budget_and_identity_without_copying_columns() -> Result<(), Failure> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(
-            "CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT, payload TEXT);",
+            "CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT, payload TEXT, attempt_id TEXT);",
         )?;
         let id = "b".repeat(32);
         assert!(stored_run(&db, &id)?.is_none());
@@ -276,7 +298,7 @@ mod tests {
             "x".repeat(MAX_RUN_BYTES - prefix.len() - suffix.len())
         );
         db.execute(
-            "INSERT INTO workflow_runs VALUES (?1, 'verified', ?2)",
+            "INSERT INTO workflow_runs VALUES (?1, 'verified', ?2, NULL)",
             params![id, payload],
         )?;
         assert_eq!(stored_run(&db, &id)?.unwrap().status(), "verified");
@@ -300,6 +322,34 @@ mod tests {
             stored_run(&db, &id).err().unwrap().to_string(),
             "inconsistent workflow identity in closed fixture"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn stored_run_refuses_mismatched_attempt_index() -> Result<(), Failure> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, status TEXT, payload TEXT, attempt_id TEXT);")?;
+        let id = "c".repeat(32);
+        let payload = serde_json::json!({"id": id, "status": "running", "attempts": [{"id":"old"}, {"id":"current"}]}).to_string();
+        db.execute(
+            "INSERT INTO workflow_runs VALUES (?1, 'running', ?2, 'current')",
+            params![id, payload],
+        )?;
+        assert!(stored_run(&db, &id)?.is_some());
+        for attempt in [Some("old"), Some("foreign"), None] {
+            db.execute("UPDATE workflow_runs SET attempt_id=?1", [attempt])?;
+            assert_eq!(
+                stored_run(&db, &id).err().unwrap().to_string(),
+                "inconsistent workflow identity in closed fixture"
+            );
+        }
+        let malformed =
+            serde_json::json!({"id": id, "status":"running", "attempts":[{"id":42}]}).to_string();
+        db.execute(
+            "UPDATE workflow_runs SET payload=?1, attempt_id=NULL",
+            [malformed],
+        )?;
+        assert!(stored_run(&db, &id).is_err());
         Ok(())
     }
 
