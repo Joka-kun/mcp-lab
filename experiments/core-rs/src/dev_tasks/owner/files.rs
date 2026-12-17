@@ -289,30 +289,88 @@ pub(super) fn copy(
     Ok(())
 }
 
+// Bound the bytes actually hashed, not just the earlier metadata snapshot.
+fn hash_observed(input: &mut impl Read, size: u64, remaining: &mut u64) -> Result<String, Failure> {
+    let next = remaining.checked_sub(size).ok_or("inventory limit")?;
+    let limit = size.checked_add(1).ok_or("inventory limit")?;
+    let mut bounded = input.take(limit);
+    let digest = crate::lab::hash_reader(&mut bounded)?;
+    if limit - bounded.limit() != size {
+        return Err("file changed while hashing inventory".into());
+    }
+    *remaining = next;
+    Ok(digest)
+}
+
 pub(super) fn inventory(dir: &Directory) -> Result<serde_json::Value, Failure> {
-    fn walk(dir: &Directory, prefix: String, out: &mut super::Args) -> Result<(), Failure> {
+    use std::os::fd::AsRawFd;
+
+    fn walk(
+        dir: &Directory,
+        prefix: &str,
+        depth: u8,
+        entries: &mut u32,
+        remaining: &mut u64,
+        out: &mut super::Args,
+    ) -> Result<(), Failure> {
+        if depth > 40 {
+            return Err("tree too deep".into());
+        }
+        let directory_before = fs::fstat(dir.fd())?;
         for name in names(dir)? {
+            *entries = entries.checked_sub(1).ok_or("too many entries")?;
             let path = format!("{prefix}{name}");
-            let st = fs::fstat(dir.entry_fd(&name)?)?;
-            if FileType::from_raw_mode(st.st_mode) == FileType::Directory {
-                walk(
-                    &dir.closed_subdir(Path::new(&name))?,
-                    format!("{path}/"),
-                    out,
-                )?;
-            } else {
-                let file = dir.open_file(&name, MAX_BYTES)?;
-                out.insert(path, crate::lab::hash_reader(file)?.into());
+            let entry = fs::openat2(
+                dir.fd(),
+                &name,
+                OFlags::PATH | OFlags::CLOEXEC,
+                Mode::empty(),
+                CLOSED_TREE,
+            )?;
+            let before = fs::fstat(&entry)?;
+            if before.st_uid != getuid().as_raw() || before.st_mode & 0o7000 != 0 {
+                return Err("insecure tree entry".into());
             }
+            match FileType::from_raw_mode(before.st_mode) {
+                FileType::Directory => walk(
+                    &Directory::from_fd(entry),
+                    &format!("{path}/"),
+                    depth + 1,
+                    entries,
+                    remaining,
+                    out,
+                )?,
+                FileType::RegularFile if before.st_nlink == 1 => {
+                    let size = u64::try_from(before.st_size)?;
+                    if size > *remaining {
+                        return Err("inventory limit".into());
+                    }
+                    // Reopen only the already verified regular inode, not a
+                    // mutable name that could now refer to a different file.
+                    let mut file = File::open(format!("/proc/self/fd/{}", entry.as_raw_fd()))?;
+                    if !crate::fixture::same_file_version(&before, &fs::fstat(&file)?) {
+                        return Err("file changed while hashing inventory".into());
+                    }
+                    let digest = hash_observed(&mut file, size, remaining)?;
+                    if !crate::fixture::same_file_version(&before, &fs::fstat(&file)?) {
+                        return Err("file changed while hashing inventory".into());
+                    }
+                    out.insert(path, digest.into());
+                }
+                _ => return Err("unexpected tree entry".into()),
+            }
+        }
+        if !crate::fixture::same_file_version(&directory_before, &fs::fstat(dir.fd())?) {
+            return Err("directory changed while hashing inventory".into());
         }
         Ok(())
     }
-    validate_tree(dir)?;
-    if size(dir)? > MAX_BYTES {
-        return Err("inventory limit".into());
-    }
+
+    // One descriptor-relative walk validates entries and enforces the total
+    // budget as they are hashed; avoid the two redundant preflight walks.
     let mut out = super::Args::new();
-    walk(dir, String::new(), &mut out)?;
+    let mut remaining = MAX_BYTES;
+    walk(dir, "", 0, &mut 32_768, &mut remaining, &mut out)?;
     Ok(serde_json::Value::Object(out))
 }
 
@@ -366,5 +424,68 @@ mod copy_tests {
         let mut input = Cursor::new(b"oversized");
         assert!(copy_observed(&mut input, &mut std::io::sink(), MAX_BYTES + 1).is_err());
         assert_eq!(input.position(), 0);
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn inventory_preserves_nested_hashes_and_rejects_links() -> Result<(), Failure> {
+        use std::os::unix::fs::{DirBuilderExt, symlink};
+        let path =
+            std::path::Path::new("/tmp").join(format!("mcp-lab-inventory-{}", Uuid::new_v4()));
+        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        struct Cleanup<'a>(&'a Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&path);
+        std::fs::create_dir(path.join("nested"))?;
+        std::fs::write(path.join("a"), b"one")?;
+        std::fs::write(path.join("nested/b"), b"two")?;
+        let root = Directory::from_fd(fs::open(
+            &path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        assert_eq!(
+            inventory(&root)?,
+            serde_json::json!({
+                "a": crate::lab::hash_reader(b"one".as_slice())?,
+                "nested/b": crate::lab::hash_reader(b"two".as_slice())?
+            })
+        );
+        symlink("a", path.join("link"))?;
+        assert!(inventory(&root).is_err());
+        std::fs::remove_file(path.join("link"))?;
+        std::fs::hard_link(path.join("a"), path.join("hard"))?;
+        assert!(inventory(&root).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn hashing_growth_and_total_budget_are_bounded() {
+        let mut budget = 8;
+        let mut grown = Cursor::new(vec![b'x'; 128 * 1024]);
+        assert!(hash_observed(&mut grown, 0, &mut budget).is_err());
+        assert_eq!(grown.position(), 1);
+        assert_eq!(budget, 8);
+        let mut valid = Cursor::new(b"abcdef");
+        assert_eq!(
+            hash_observed(&mut valid, 6, &mut budget).unwrap(),
+            crate::lab::hash_reader(b"abcdef".as_slice()).unwrap()
+        );
+        assert_eq!(budget, 2);
+        let mut over = Cursor::new(b"abc");
+        assert!(hash_observed(&mut over, 3, &mut budget).is_err());
+        assert_eq!(over.position(), 0);
+        let mut shrunk = Cursor::new(b"a");
+        assert!(hash_observed(&mut shrunk, 2, &mut budget).is_err());
+        assert_eq!(budget, 2);
     }
 }
