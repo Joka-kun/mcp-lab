@@ -226,9 +226,7 @@ impl Check {
         let sequence = self.sequence.checked_add(1)?;
         let target = match self.worker {
             Some(id) => Target::Worker(id),
-            None => {
-                Target::Key(check_key(self.reservation.run_id, self.attempt))
-            }
+            None => Target::Key(check_key(self.reservation.run_id, self.attempt)),
         };
         // Reuse the admission identity rather than allocating an Arc for
         // every status/result round trip. The sequence distinguishes tickets.
