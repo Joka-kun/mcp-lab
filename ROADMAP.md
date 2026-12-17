@@ -8,9 +8,32 @@
 
 ### Текущая проверка
 
-В PR #281 добавлены hardening-изменения для Codebase Memory receipt, fixture write-capability/path confinement, Superpowers skill traversal/size limits, action-level backup permissions и fixture Beads. Последние изменения также добавили descriptor-relative path confinement и traversal/symlink tests для project import/move, bounded descriptor-relative tree copy/digest для Beads/OpenSpec и invocation-level permission oracle. Последний полностью проверенный зелёный HEAD — `571e79c1c6c304b551689f514adc6546063f8b91c02e9496f94c969a972ffdb6` (Rust Core parity, основной CI и Secret Scan). Кодовый HEAD `7c8e4f25043a6dfbc7a76c20d4453eaa29a9f6d366771e5cac5ab24a2d40acdf` также включает последующие изменения: эксклюзивную блокировку fixture Beads на весь цикл read/modify/write с fsync каталога; единый bounded no-follow preview/digest/copy для Beads/OpenSpec; staging, advisory lock, очистку зависших staging-каталогов и rollback при ошибке регистрации в project_import. На этом HEAD Secret Scan прошёл; Rust Core parity выполняется, основной CI ожидает запуска. Это **не release qualification** и не закрывает P0 целиком.
+**Кодовый HEAD перед этим roadmap-only commit:** `53fc07f149a96c11da5fa0a36d65d955b8b59991d6e7d9da3b11f8ab0c44a7d2`. Этот commit обновляет только существующий ROADMAP.md.
 
-Дополнение Worker: в `2e19bab320431fd200e49273e8ccf5956d1bba4e6347a37f62bf7f83e730bc13` устранено зависание при отрицательном cancel acknowledgement и возврате worker в running после отката конкурентной отмены. Локально на мини-ПК: 15 Rust Worker tests passed, 1 Broker trace test ignored (отдельный oracle), Clippy без предупреждений. Это проверка прототипа, не Docker/Broker production E2E.
+В PR #281 реализованы следующие hardening-изменения:
+- `project_import`: каноническая проверка пути через закреплённые directory FD, no-follow parent traversal, приватный staging-каталог, advisory lock, очистка зависшего staging, rollback при ошибке регистрации и публикация через no-replace rename.
+- `project_move`: descriptor-relative destination, no-replace rename, защита от вложенных/пересекающихся workspaces и linked worktrees, rollback при обычных ошибках.
+- `workspace_repair`: проверка target через тот же ограниченный catalog resolver.
+- `git_worktree`: устранён `Box::leak` в fallback статусов; используются статические строки.
+- Beads/OpenSpec migration: bounded no-follow tree copy/digest и закреплённые directory operations.
+- Добавлен независимый MCP integration oracle для traversal/symlink import и move с положительными контролями.
+
+**Проверки:**
+- Последний полностью завершённый Rust build/test gate: HEAD `793365f4` — 128 Rust tests PASS, Clippy PASS, release build PASS, Worker lifecycle PASS. Это более ранний кодовый HEAD, не текущая версия.
+- На HEAD `2c180f2b` Rust tests/Clippy/release build, Worker lifecycle и bwrap/Beads fixture preparation завершились успешно; differential suite была отменена последующим push, benchmark evidence не создан.
+- Текущий HEAD `53fc07f149a96c11da5fa0a36d65d955b8b59991d6e7d9da3b11f8ab0c44a7d2`: Secret Scan PASS; Rust Core parity и основной CI требуют завершения повторного прогона после последних изменений `project_move`.
+- Native Beads owner qualification — **BLOCKED**: self-hosted runner недоступен. Workflow явно сохраняет BLOCKED, не засчитывая пропуск как PASS.
+- Полный differential parity и парные performance measurements на точном текущем HEAD пока не подтверждены.
+
+**Оставшиеся P0:**
+1. `project_move`: нет durable move-intent journal и автоматического восстановления после аварийного завершения между filesystem rename и SQLite commit. Runtime rollback не закрывает crash window.
+2. `project_git_merge_apply`: Git `update-ref` всё ещё может произойти до durable receipt; нужен persisted intent и идемпотентное recovery.
+3. Native Beads owner qualification и полноценный task/lease lifecycle остаются неподтверждёнными.
+4. Полный функциональный parity всех реальных MCP handlers, permissions и side effects не доказан.
+
+**Параллельная работа:** сохраняется один интеграционный PR #281. Home Lab показывает доступные worker slots, но Beads/OpenSpec stores PR-workspaces доступны только для чтения; supported migration preview отклоняет текущую ownership-конфигурацию. Worker dispatch не обходился через root или изменение прав.
+
+Это не release qualification и не разрешение на merge.
 
 ### Этапы перехода
 
