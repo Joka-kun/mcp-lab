@@ -186,7 +186,9 @@ impl BrokerClient {
         }
         request.insert("operation".into(), Value::String(operation.into()));
         match (ticket.operation(), ticket.target()) {
-            (Operation::Start, Target::Key(key)) => {
+            (_, Target::Key(key)) => {
+                // A lost start reply leaves only the original key available.
+                // The Broker supports key-based status, result and cancel.
                 request.insert("idempotency_key".into(), Value::String(key.clone()));
             }
             (Operation::Start, Target::Worker(_)) => {
@@ -199,11 +201,6 @@ impl BrokerClient {
                     "worker_id".into(),
                     Value::String(format!("{worker:032x}")),
                 );
-            }
-            (_, Target::Key(_)) => {
-                return Err(BrokerError::protocol(
-                    "worker management ticket must use a worker ID",
-                ));
             }
         }
 
@@ -291,7 +288,7 @@ fn parse_reply(operation: Operation, result: &Value) -> Result<Reply, BrokerErro
         }
         return Ok(Reply::CancelAck(worker, accepted));
     }
-    Ok(Reply::Report(worker, parse_state(object)?))
+    Ok(Reply::Report(worker, parse_state(operation, object)?))
 }
 
 fn parse_worker_id(object: &Map<String, Value>) -> Result<WorkerId, BrokerError> {
@@ -312,13 +309,23 @@ fn parse_worker_id(object: &Map<String, Value>) -> Result<WorkerId, BrokerError>
     Ok(worker)
 }
 
-fn parse_state(object: &Map<String, Value>) -> Result<WorkerState, BrokerError> {
+fn parse_state(
+    operation: Operation,
+    object: &Map<String, Value>,
+) -> Result<WorkerState, BrokerError> {
     let state = object
         .get("state")
         .and_then(Value::as_str)
         .ok_or_else(|| BrokerError::protocol("worker response omitted state"))?;
     let exit_code = match object.get("exit_code") {
         Some(Value::Null) => None,
+        // The current Broker omits exit_code on duplicate running starts.
+        None if operation == Operation::Start
+            && state == "running"
+            && object.get("duplicate").and_then(Value::as_bool) == Some(true) =>
+        {
+            None
+        }
         Some(Value::Number(number)) => {
             let code = number
                 .as_i64()
@@ -469,6 +476,49 @@ mod tests {
         let error = client.exchange(&ticket, Some(&start_fields())).unwrap_err();
         assert_eq!(error.code(), "error");
         let _ = server.join().unwrap();
+    }
+
+    #[test]
+    fn lost_start_reply_recovers_by_key_without_relaunch() {
+        let directory = SocketDir::new();
+        let server = serve_once(
+            &directory,
+            b"{\"ok\":true,\"result\":{\"worker_id\":\"0000000000000000000000000000000a\",\"state\":\"running\",\"exit_code\":null}}\n"
+                .to_vec(),
+        );
+        let client = BrokerClient::new(directory.socket(), Duration::from_secs(1)).unwrap();
+        let (supervisor, mut check, start) = start_ticket();
+        check.receive(&start, Reply::Uncertain).unwrap();
+        let status = check.take_request().unwrap();
+        assert_eq!(status.operation(), Operation::Status);
+        let reply = client.exchange(&status, None).unwrap();
+        assert_eq!(reply, Reply::Report(10, WorkerState::Running));
+        check.receive(&status, reply).unwrap();
+        let request = server.join().unwrap();
+        assert_eq!(request["operation"], "worker.status");
+        assert_eq!(
+            request["idempotency_key"],
+            "00000000000000000000000000000007:00000000000000000000000000000009:check"
+        );
+        assert!(request.get("worker_id").is_none());
+        assert_eq!(supervisor.in_flight(), 1);
+    }
+
+    #[test]
+    fn duplicate_running_start_may_omit_exit_code_only_on_start() {
+        let receipt = json!({
+            "worker_id": "0000000000000000000000000000000a",
+            "state": "running",
+            "duplicate": true
+        });
+        assert_eq!(
+            parse_reply(Operation::Start, &receipt).unwrap(),
+            Reply::Report(10, WorkerState::Running)
+        );
+        assert!(parse_reply(Operation::Status, &receipt).is_err());
+        let mut malformed = receipt;
+        malformed["duplicate"] = json!(false);
+        assert!(parse_reply(Operation::Start, &malformed).is_err());
     }
 
     #[test]
