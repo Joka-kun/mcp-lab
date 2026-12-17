@@ -645,7 +645,7 @@ async fn update_exchange(socket: &str, raw: Vec<u8>, budget: Duration) -> Result
     if !line.ends_with(b"\n") || line.len() > REPLY_LIMIT {
         return Err(LabError(CHANNEL_UNAVAILABLE).into());
     }
-    let result: Value = serde_json::from_slice(&line).map_err(|_| LabError(CHANNEL_UNAVAILABLE))?;
+    let result = crate::parse_unique_json(&line).map_err(|_| LabError(CHANNEL_UNAVAILABLE))?;
     let ok = result
         .as_object()
         .and_then(|object| object.get("ok"))
@@ -819,6 +819,23 @@ mod bounded_io_tests {
             (b"{\"ok\":false}\n".as_slice(), Some(REFUSED)),
             (b"{\"ok\":true}".as_slice(), Some(CHANNEL_UNAVAILABLE)),
             (b"{\"ok\":1}\n".as_slice(), Some(CHANNEL_UNAVAILABLE)),
+            (
+                b"{\"ok\":false,\"ok\":true}\n".as_slice(),
+                Some(CHANNEL_UNAVAILABLE),
+            ),
+            (
+                b"{\"ok\":true,\"ok\":false}\n".as_slice(),
+                Some(CHANNEL_UNAVAILABLE),
+            ),
+            (
+                b"{\"ok\":true,\"\\u006fk\":true}\n".as_slice(),
+                Some(CHANNEL_UNAVAILABLE),
+            ),
+            (
+                b"{\"ok\":true,\"result\":{\"status\":\"failed\",\"status\":\"done\"}}\n"
+                    .as_slice(),
+                Some(CHANNEL_UNAVAILABLE),
+            ),
         ] {
             let server = async {
                 let (mut stream, _) = listener.accept().await?;
