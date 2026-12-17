@@ -3131,6 +3131,9 @@ pub(super) fn workspace_migration_rollback(
     if recorded.get("schema").and_then(|v| v.as_i64()) != Some(1) {
         return Err("unsupported migration receipt schema".into());
     }
+    if recorded.get("workspace_id").and_then(|v| v.as_str()) != Some(workspace_id) {
+        return Err("migration receipt workspace identity mismatch".into());
+    }
     let db = fixture.database()?;
     let root = db
         .query_row(
@@ -3181,8 +3184,25 @@ pub(super) fn workspace_migration_rollback(
         if target != state.join(kind).join(workspace_id) {
             return Err("the private store path changed since the migration".into());
         }
-        if !quarantine.starts_with(&root) {
-            return Err("quarantine is outside the workspace".into());
+        let expected_quarantine = if kind == "beads" {
+            root.join(".migrated")
+        } else {
+            let stamp = recorded
+                .get("created_at")
+                .and_then(|v| v.as_str())
+                .filter(|stamp| {
+                    !stamp.is_empty()
+                        && stamp.len() <= 64
+                        && stamp.bytes().all(|b| {
+                            b.is_ascii_alphanumeric()
+                                || matches!(b, b'-' | b'_' | b':' | b'.' | b'+')
+                        })
+                })
+                .ok_or("malformed migration quarantine timestamp")?;
+            root.join(format!("openspec.migrated-{stamp}"))
+        };
+        if quarantine != expected_quarantine {
+            return Err("quarantine path does not match the recorded migration".into());
         }
         if crate::store_migration::path_exists(fixture, &source)? {
             return Err("the original directory already exists; inspect both paths".into());
@@ -3829,7 +3849,7 @@ mod tests {
             let mut kinds = serde_json::Map::new();
             for (kind, quarantine) in [
                 ("beads", workspace.join(".migrated")),
-                ("specs", workspace.join("openspec.migrated-test")),
+                ("specs", workspace.join("openspec.migrated-123Z")),
             ] {
                 let target = state.join(kind).join(&workspace_id);
                 fs::create_dir_all(&target)?;
@@ -3854,7 +3874,7 @@ mod tests {
             fs::write(
                 &receipt,
                 serde_json::to_vec(&serde_json::json!({
-                    "schema": 1, "path": workspace, "kinds": kinds,
+                    "schema": 1, "workspace_id": workspace_id, "created_at": "123Z", "path": workspace, "kinds": kinds,
                 }))?,
             )?;
             // A valid receipt reached through a link must not authorize moves.
@@ -3890,6 +3910,34 @@ mod tests {
             assert!(!workspace.join(".beads").exists());
             assert!(!workspace.join("openspec").exists());
             assert!(receipt.is_file());
+            let mut wrong_workspace: serde_json::Value = serde_json::from_slice(&original_receipt)?;
+            wrong_workspace["workspace_id"] = serde_json::json!(Uuid::new_v4().to_string());
+            fs::write(&receipt, serde_json::to_vec(&wrong_workspace)?)?;
+            let failure = workspace_migration_rollback(&fixture, &workspace_id, true)
+                .err()
+                .expect("receipt for another workspace must be refused");
+            assert!(
+                failure.to_string().contains("workspace identity"),
+                "{failure}"
+            );
+            let unrelated = workspace.join("unrelated");
+            fs::create_dir(&unrelated)?;
+            fs::write(unrelated.join("data"), b"original")?;
+            let mut corrupted: serde_json::Value = serde_json::from_slice(&original_receipt)?;
+            corrupted["kinds"]["specs"]["quarantine"] = serde_json::json!(unrelated);
+            fs::write(&receipt, serde_json::to_vec(&corrupted)?)?;
+            let failure = workspace_migration_rollback(&fixture, &workspace_id, true)
+                .err()
+                .expect("unrelated directory must not authorize rollback");
+            assert!(failure.to_string().contains("quarantine"), "{failure}");
+            assert_eq!(fs::read(unrelated.join("data"))?, b"original");
+            assert_eq!(
+                fs::read(workspace.join("openspec.migrated-123Z/data"))?,
+                b"original"
+            );
+            assert!(!workspace.join(".beads").exists());
+            assert!(!workspace.join("openspec").exists());
+            fs::write(&receipt, &original_receipt)?;
             let specs = state.join("specs").join(&workspace_id);
             fs::write(specs.join("data"), b"changed")?;
             let error = workspace_migration_rollback(&fixture, &workspace_id, true)
