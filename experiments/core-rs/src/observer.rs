@@ -53,10 +53,14 @@ fn operator_directory(path: &Path, private: bool) -> Result<Directory, Failure> 
     Ok(Directory::from_fd(fd))
 }
 
+fn is_private_file(m: &fs::Metadata) -> bool {
+    m.uid() == getuid().as_raw() && m.mode() & 0o7777 == 0o600
+}
+
 fn private_file(dir: &Directory, name: &str) -> Result<File, Failure> {
     let file = dir.open_file(name, u64::MAX)?;
     let m = file.metadata()?;
-    if m.uid() != getuid().as_raw() || m.mode() & 0o7777 != 0o600 {
+    if !is_private_file(&m) {
         return Err("expected private registry file".into());
     }
     Ok(file)
@@ -140,7 +144,10 @@ impl Registry {
         for (opened, current) in [(&lock, parent_path.join(lock_name)), (&file, path)] {
             let m = opened.metadata()?;
             let now = fs::symlink_metadata(current)?;
-            if (m.dev(), m.ino()) != (now.dev(), now.ino()) || now.nlink() != 1 {
+            if (m.dev(), m.ino()) != (now.dev(), now.ino())
+                || now.nlink() != 1
+                || !is_private_file(&now)
+            {
                 return Err("registry changed during read".into());
             }
         }
@@ -303,6 +310,37 @@ mod tests {
             Ok(())
         });
         assert!(result.is_err(), "accepted replaced registry directory");
+        Ok(())
+    }
+
+    #[test]
+    fn registry_rejects_file_permission_changes_during_read() -> Result<(), Failure> {
+        let home = tempfile::tempdir()?;
+        fs::set_permissions(home.path(), fs::Permissions::from_mode(0o700))?;
+        let path = home.path().join("registry");
+        fs::create_dir(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        let lock = home.path().join("registry.maintenance.lock");
+        File::create(&lock)?;
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o600))?;
+        let db_path = path.join("state.sqlite3");
+        let db = Connection::open(&db_path)?;
+        db.execute_batch("PRAGMA user_version=12; CREATE TABLE example (value TEXT);")?;
+        drop(db);
+        fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600))?;
+        let registry = Registry {
+            path,
+            reader: std::sync::Mutex::new(()),
+        };
+        for file in [&lock, &db_path] {
+            assert!(registry.read(|_, _| Ok(())).is_ok());
+            let result = registry.read(|_, _| {
+                fs::set_permissions(file, fs::Permissions::from_mode(0o644))?;
+                Ok(())
+            });
+            fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
+            assert!(result.is_err(), "accepted non-private registry file");
+        }
         Ok(())
     }
 }
