@@ -3289,7 +3289,6 @@ mod canonical_json_tests {
     }
 }
 
-
 #[cfg(test)]
 mod sudo_consent_tests {
     use super::*;
