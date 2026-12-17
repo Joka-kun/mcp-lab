@@ -616,7 +616,7 @@ fn segment(name: &OsStr) -> Result<&OsStr, Failure> {
     Ok(name)
 }
 
-fn require_owner_only(stat: &Stat) -> Result<(), Failure> {
+pub(super) fn require_owner_only(stat: &Stat) -> Result<(), Failure> {
     if stat.st_uid != getuid().as_raw() || stat.st_mode & 0o077 != 0 {
         return Err("fixture must be private and owner-only".into());
     }
