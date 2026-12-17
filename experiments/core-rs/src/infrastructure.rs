@@ -284,8 +284,8 @@ fn parse_reply(response: &[u8]) -> Result<Value, HostError> {
     if !response.ends_with(b"\n") || response.len() > REPLY_LIMIT {
         return Err(HostError("incomplete or oversized host response"));
     }
-    let result: Value =
-        serde_json::from_slice(response).map_err(|_| HostError("invalid host response"))?;
+    let result = crate::workflow_runs::parse_unique_json(response)
+        .map_err(|_| HostError("invalid host response"))?;
     let Some(map) = result.as_object() else {
         return Err(HostError("invalid host response"));
     };
@@ -3475,6 +3475,27 @@ mod host_frame_tests {
         assert_eq!(parse_reply(&frame).unwrap(), json!({"ok": true}));
         assert!(parse_reply(&read_host_frame(Cursor::new(b"{\"ok\":true}")).unwrap()).is_err());
     }
+}
+
+#[test]
+fn host_reply_rejects_duplicate_json_fields_at_every_depth() {
+    for reply in [
+        "{\"ok\":false,\"ok\":true}\n",
+        "{\"ok\":true,\"data\":{\"id\":1,\"id\":2}}\n",
+        "{\"ok\":true,\"data\":[{\"x\":1,\"x\":2}]}\n",
+        "{\"ok\":true,\"\\u006fk\":false}\n",
+        "{\"ok\":true} {}\n",
+    ] {
+        assert_eq!(
+            parse_reply(reply.as_bytes()).unwrap_err().0,
+            "invalid host response"
+        );
+    }
+    let valid = "{\"ok\":true,\"data\":[{\"id\":1},{\"id\":2}],\"text\":\"Привет\"}\n";
+    assert_eq!(
+        parse_reply(valid.as_bytes()).unwrap(),
+        serde_json::from_str::<Value>(valid).unwrap()
+    );
 }
 
 #[cfg(test)]
