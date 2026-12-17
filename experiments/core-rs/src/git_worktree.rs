@@ -11,6 +11,8 @@ use crate::{
 };
 const MAX_STATUS: usize = 500;
 const MAX_IDENTITY: usize = 65_536;
+// Seven bytes per index entry, including LF; allow all three conflict stages.
+const MAX_INDEX_MODES: usize = 2 * 1024 * 1024;
 const STATUS_OUTPUT: usize = 65_536;
 const DIFF_OUTPUT: usize = 16_384;
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -92,6 +94,18 @@ fn git(
         return Err(GIT_FAILED);
     }
     Ok(result.stdout)
+}
+
+// A truncated or invalid index cannot prove that the worktree has no gitlinks.
+fn check_index_modes(index: Result<String, ReadError>) -> Result<(), ReadError> {
+    let index = index?;
+    if index
+        .lines()
+        .any(|mode| !matches!(mode, "100644" | "100755" | "120000"))
+    {
+        return Err(GIT_FAILED);
+    }
+    Ok(())
 }
 
 // Only output overflow justifies reduced detail. Do not mask Git errors.
@@ -182,16 +196,14 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
     }
     // _workspace(workspace_id, include_branch=True): toplevel, HEAD, branch.
     repository.check_status_config(std::time::Duration::from_secs(60))?;
-    // A bounded overflow must not mask status detail: skip the gitlink probe
-    // rather than erroring, mirroring the Python oracle's git_status.
-    let index = match git(&repository, &["ls-files", "--stage"], MAX_IDENTITY, false) {
-        Ok(index) => index,
-        Err(ReadError(OUTPUT_LIMIT)) => String::new(),
-        Err(error) => return Err(error.into()),
-    };
-    if index.lines().any(|line| line.starts_with("160000 ")) {
-        return Err(GIT_FAILED.into());
-    }
+    // Do not materialize paths or object IDs just to check the index mode.
+    // In contrast to ordinary status detail, incomplete safety evidence must fail closed.
+    check_index_modes(git(
+        &repository,
+        &["ls-files", "--format=%(objectmode)"],
+        MAX_INDEX_MODES,
+        false,
+    ))?;
     let identity = git(
         &repository,
         &[
@@ -257,7 +269,10 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_STATUS, STATUS_FALLBACKS, parse_status};
+    use super::{
+        GIT_FAILED, MAX_STATUS, OUTPUT_LIMIT, ReadError, STATUS_FALLBACKS, check_index_modes,
+        parse_status,
+    };
 
     #[test]
     fn streaming_status_preserves_rename_unicode_and_truncation() {
@@ -292,6 +307,25 @@ mod tests {
         ] {
             assert!(parse_status(raw, "all").is_err(), "{raw:?}");
         }
+    }
+
+    #[test]
+    fn index_modes_require_complete_safe_evidence() {
+        assert!(check_index_modes(Ok(String::new())).is_ok());
+        assert!(check_index_modes(Ok("100644\n100755\n120000\n".into())).is_ok());
+        let mut modes = "100644\n".repeat(65_536);
+        modes.push_str("160000\n");
+        assert_eq!(check_index_modes(Ok(modes)).unwrap_err().0, GIT_FAILED.0);
+        assert_eq!(
+            check_index_modes(Ok("bad\n".into())).unwrap_err().0,
+            GIT_FAILED.0
+        );
+        assert_eq!(
+            check_index_modes(Err(ReadError(OUTPUT_LIMIT)))
+                .unwrap_err()
+                .0,
+            OUTPUT_LIMIT
+        );
     }
 
     #[test]
