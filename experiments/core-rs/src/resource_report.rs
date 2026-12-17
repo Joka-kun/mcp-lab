@@ -1,6 +1,7 @@
 //! One-shot Linux resources from trusted kernel files and the selected fixture FD.
 //! This test-only adapter does not compute worker slots or dispatch work.
 use std::{
+    cell::OnceCell,
     fs::File,
     io::Read,
     os::fd::{BorrowedFd, OwnedFd},
@@ -491,10 +492,55 @@ fn read_ascii(dir: &OwnedFd, name: &'static str, limit: usize, expected: FsWord)
     String::from_utf8(result).ok()
 }
 
+// Keep only the ancestors of one validated membership path, per controller
+// and per observation. A missing child does not discard the pinned parents.
+struct GroupDirectories {
+    relative: String,
+    dirs: Vec<OwnedFd>,
+}
+
+impl GroupDirectories {
+    fn new(root: &OwnedFd, group: &str, magic: FsWord) -> Option<Self> {
+        let relative = group_path(group)?;
+        let root = subdir(root, ".").filter(|fd| mount(fd, magic))?;
+        let mut dirs = vec![root];
+        for part in relative.split('/').filter(|part| !part.is_empty()) {
+            let Some(child) = subdir(dirs.last()?, part).filter(|fd| mount(fd, magic)) else {
+                break;
+            };
+            dirs.push(child);
+        }
+        Some(Self {
+            relative: relative.to_owned(),
+            dirs,
+        })
+    }
+
+    fn get(&self, group: &str) -> Option<&OwnedFd> {
+        let relative = group_path(group)?;
+        if relative.is_empty() {
+            return self.dirs.first();
+        }
+        if relative != self.relative
+            && !self
+                .relative
+                .strip_prefix(relative)
+                .is_some_and(|suffix| suffix.starts_with('/'))
+        {
+            return None;
+        }
+        self.dirs.get(relative.split('/').count())
+    }
+}
+
 struct LinuxProbe<'a> {
     proc: Option<OwnedFd>,
     sys: Option<OwnedFd>,
     cgroups: Option<OwnedFd>,
+    unified_dirs: OnceCell<Option<GroupDirectories>>,
+    cpu_dirs: OnceCell<Option<GroupDirectories>>,
+    cpuset_dirs: OnceCell<Option<GroupDirectories>>,
+    memory_dirs: OnceCell<Option<GroupDirectories>>,
     registry: BorrowedFd<'a>,
 }
 
@@ -512,6 +558,10 @@ impl<'a> LinuxProbe<'a> {
             proc,
             sys,
             cgroups,
+            unified_dirs: OnceCell::new(),
+            cpu_dirs: OnceCell::new(),
+            cpuset_dirs: OnceCell::new(),
+            memory_dirs: OnceCell::new(),
             registry,
         }
     }
@@ -552,14 +602,24 @@ impl Probe for LinuxProbe<'_> {
                 descent(self.sys.as_ref()?, "devices/system/cpu")?,
                 SYSFS_MAGIC,
             ),
-            SourceDir::Unified => (
-                descent(self.cgroups.as_ref()?, group_path(group)?)?,
-                CGROUP_V2_MAGIC,
-            ),
-            SourceDir::Legacy(controller) => (
-                descent(&self.controller(controller)?, group_path(group)?)?,
-                CGROUP_V1_MAGIC,
-            ),
+            SourceDir::Unified => {
+                let dirs = self.unified_dirs.get_or_init(|| {
+                    GroupDirectories::new(self.cgroups.as_ref()?, group, CGROUP_V2_MAGIC)
+                });
+                return read_ascii(dirs.as_ref()?.get(group)?, name, limit, CGROUP_V2_MAGIC);
+            }
+            SourceDir::Legacy(controller) => {
+                let cache = match controller {
+                    "cpu" => &self.cpu_dirs,
+                    "cpuset" => &self.cpuset_dirs,
+                    "memory" => &self.memory_dirs,
+                    _ => return None,
+                };
+                let dirs = cache.get_or_init(|| {
+                    GroupDirectories::new(&self.controller(controller)?, group, CGROUP_V1_MAGIC)
+                });
+                return read_ascii(dirs.as_ref()?.get(group)?, name, limit, CGROUP_V1_MAGIC);
+            }
         };
         read_ascii(&dir, name, limit, magic)
     }
@@ -717,4 +777,46 @@ fn kernel_walk_never_uses_cgroup_parent_paths_or_general_aliases() {
     );
     assert!(legacy_cpu_alias(b"../../../cpu,cpuacct").is_none());
     assert!(legacy_cpu_alias(b"/proc/cpu,cpuacct").is_none());
+}
+
+#[test]
+fn pinned_group_walk_reuses_ancestors_and_refuses_other_paths() -> Result<(), Failure> {
+    use std::{fs, path::PathBuf};
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let path = std::env::temp_dir().join(format!("mcp-lab-cgroup-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&path)?;
+    let scratch = Scratch(path);
+    let root = open(&scratch.0, DIR, Mode::empty())?;
+    let magic = fstatfs(&root)?.f_type;
+    for depth in [1, 8, 64] {
+        let relative = vec!["x"; depth].join("/");
+        fs::create_dir_all(scratch.0.join(&relative))?;
+        let group = format!("/{relative}");
+        let dirs = GroupDirectories::new(&root, &group, magic).unwrap();
+        assert_eq!(dirs.dirs.len(), depth + 1);
+        for ancestor in group_ancestors(&group) {
+            let pinned = dirs.get(ancestor).unwrap();
+            let direct = descent(&root, group_path(ancestor).unwrap()).unwrap();
+            let (left, right) = (fstat(pinned)?, fstat(&direct)?);
+            assert_eq!((left.st_dev, left.st_ino), (right.st_dev, right.st_ino));
+        }
+        assert!(dirs.get("/x-other").is_none());
+        assert!(dirs.get("/x/../x").is_none());
+    }
+    std::os::unix::fs::symlink("x", scratch.0.join("link"))?;
+    let dirs = GroupDirectories::new(&root, "/link/child", magic).unwrap();
+    assert!(dirs.get("/link/child").is_none());
+    assert!(dirs.get("/link").is_none());
+    assert!(dirs.get("/").is_some());
+    let dirs = GroupDirectories::new(&root, "/x/missing", magic).unwrap();
+    assert!(dirs.get("/x/missing").is_none());
+    assert!(dirs.get("/x").is_some());
+    assert!(GroupDirectories::new(&root, "/../x", magic).is_none());
+    Ok(())
 }
