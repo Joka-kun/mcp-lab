@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 use crate::Failure;
 
 const MAX_LINE: usize = 4 << 20;
+// Worst-case JSON escaping of two retained streams fits the response frame.
+const MAX_WORKER_STREAM: usize = 256 << 10;
 const MAX_ARGV: usize = 64;
 const MAX_ARG_LEN: usize = 4096;
 const MAX_INPUTS: usize = 32;
@@ -68,6 +70,7 @@ struct Worker {
     exit_code: Option<i32>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+    output_truncated: bool,
 }
 
 struct Broker {
@@ -205,6 +208,15 @@ fn git_command() -> Command {
         }
     }
     command
+}
+
+fn capture_worker_stream(mut reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut retained = Vec::new();
+    (&mut reader)
+        .take(MAX_WORKER_STREAM as u64)
+        .read_to_end(&mut retained)?;
+    let excess = std::io::copy(&mut reader, &mut std::io::sink())?;
+    Ok((retained, excess != 0))
 }
 
 impl Broker {
@@ -407,7 +419,7 @@ impl Broker {
         command.stdout(std::process::Stdio::piped());
         command.stderr(std::process::Stdio::piped());
         match command.spawn() {
-            Ok(child) => {
+            Ok(mut child) => {
                 // Replace a previous terminal retry only after a successful spawn.
                 if let Some(previous) = previous {
                     workers.remove(&previous);
@@ -422,30 +434,40 @@ impl Broker {
                         exit_code: None,
                         stdout: Vec::new(),
                         stderr: Vec::new(),
+                        output_truncated: false,
                     },
                 );
                 drop(workers);
                 let workers = Arc::clone(&self.workers);
                 let reaper_id = worker_id.clone();
                 thread::spawn(move || {
-                    let output = child.wait_with_output();
+                    // Drain both pipes concurrently, including discarded bytes,
+                    // so hitting the capture ceiling cannot deadlock the worker.
+                    let stdout = child.stdout.take().expect("piped stdout");
+                    let stderr = child.stderr.take().expect("piped stderr");
+                    let (stdout, stderr) = thread::scope(|scope| {
+                        let error = scope.spawn(|| capture_worker_stream(stderr));
+                        (capture_worker_stream(stdout), error.join())
+                    });
+                    let status = child.wait();
                     let mut workers = workers.lock().unwrap();
                     let Some(worker) = workers.get_mut(&reaper_id) else {
                         return;
                     };
-                    match output {
-                        Ok(output) => {
-                            worker.state = if output.status.success() {
+                    match (status, stdout, stderr) {
+                        (Ok(status), Ok((stdout, out_limited)), Ok(Ok((stderr, err_limited)))) => {
+                            worker.output_truncated = out_limited || err_limited;
+                            worker.state = if status.success() && !worker.output_truncated {
                                 "done"
                             } else {
                                 "failed"
                             }
                             .into();
-                            worker.exit_code = output.status.code();
-                            worker.stdout = output.stdout;
-                            worker.stderr = output.stderr;
+                            worker.exit_code = status.code();
+                            worker.stdout = stdout;
+                            worker.stderr = stderr;
                         }
-                        Err(_) => {
+                        _ => {
                             worker.state = "failed".into();
                         }
                     }
@@ -505,13 +527,17 @@ impl Broker {
             "worker.result" => {
                 // Capture one snapshot; decode potentially large output after unlocking.
                 let worker = self.with_worker(request, Clone::clone)?;
-                Ok(json!({
+                let mut result = json!({
                     "worker_id": worker.worker_id,
                     "state": worker.state,
                     "exit_code": worker.exit_code,
                     "stdout": String::from_utf8_lossy(&worker.stdout),
                     "stderr": String::from_utf8_lossy(&worker.stderr),
-                }))
+                });
+                if worker.output_truncated {
+                    result["output_truncated"] = json!(true);
+                }
+                Ok(result)
             }
             "worker.cancel" => {
                 let worker_id = self.with_worker(request, |worker| worker.worker_id.clone())?;
@@ -1144,6 +1170,7 @@ mod tests {
                 exit_code: None,
                 stdout: Vec::new(),
                 stderr: Vec::new(),
+                output_truncated: false,
             };
             // Hold the first reservation in a known state rather than race a short-lived child.
             broker
@@ -1192,6 +1219,7 @@ mod tests {
                     exit_code: exit,
                     stdout: b"out\xff".to_vec(),
                     stderr: b"err\x00".to_vec(),
+                    output_truncated: false,
                 },
             );
         }
@@ -1236,6 +1264,39 @@ mod tests {
             broker.handle(&json!({"operation":"worker.result","worker_id":"b"}), None),
             json!({"ok":true,"result":{"worker_id":"b","state":"failed","exit_code":7,"stdout":"out\u{fffd}","stderr":"err\0"}})
         );
+    }
+
+    #[test]
+    fn oversized_worker_output_is_bounded_and_not_a_success() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 1, 8.0, 8 << 30, 256, 0);
+        // More than the per-stream ceiling on both pipes. NUL bytes also
+        // exercise worst-case JSON escaping (six bytes per input byte).
+        let request = start_request(
+            "large-output",
+            &[
+                "-c",
+                "head -c 524288 /dev/zero; head -c 524288 /dev/zero >&2",
+            ],
+        );
+        let started = broker.handle(&request, None);
+        assert_eq!(started["ok"], true, "{started}");
+        let id = &started["result"]["worker_id"];
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let reply = broker.handle(&json!({"operation":"worker.status","worker_id":id}), None);
+            if reply["result"]["state"] != "running" {
+                assert_eq!(reply["result"]["state"], "failed");
+                break;
+            }
+            assert!(Instant::now() < deadline, "output pipes did not drain");
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let reply = broker.handle(&json!({"operation":"worker.result","worker_id":id}), None);
+        assert_eq!(reply["result"]["output_truncated"], true);
+        assert_eq!(reply["result"]["stdout"].as_str().unwrap().len(), 256 << 10);
+        assert_eq!(reply["result"]["stderr"].as_str().unwrap().len(), 256 << 10);
+        assert!(serde_json::to_vec(&reply).unwrap().len() < MAX_LINE);
+        assert_eq!(broker.capacity()["current"]["workers"], 0);
     }
 
     #[test]
