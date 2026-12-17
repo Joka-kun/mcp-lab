@@ -38,6 +38,18 @@ def _fake_path(files: dict[str, str]):
 
 
 class CgroupParsingTests(unittest.TestCase):
+    def test_cpu_list_rejects_overlap_and_matches_native_bounds(self):
+        for text, expected in (
+            ("0-3,8\n", 5), ("0,1-3,7", 5), ("4294967295", 1),
+            ("0,0", None), ("0-3,2-5", None), ("0-3,3", None),
+            ("8,0-3", None), ("9-1", None), ("0-4294967295", None),
+            ("0,", None), ("+1", None), ("1-+2", None),
+            ("4294967296", None), ("0" * 5000 + "1", 1),
+            ("０", None), ("²", None), ("", None), ("max", None),
+        ):
+            with self.subTest(text=text[:80]):
+                self.assertEqual(resources._read_cpu_list(text), expected)
+
     def test_cpu_quota_reads_cgroup_v2(self):
         with _fake_path({"/sys/fs/cgroup/cpu.max": "200000 100000\n"}):
             self.assertEqual(cpu_quota_cpus(), 2.0)
