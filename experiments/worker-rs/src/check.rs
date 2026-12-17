@@ -162,11 +162,12 @@ impl Supervisor {
         commit: impl FnOnce(Completion) -> bool,
     ) -> Result<(), Error> {
         let reservation = &check.reservation;
-        if !self
-            .active
-            .get(&reservation.run_id)
-            .is_some_and(|id| Arc::ptr_eq(id, &reservation.identity))
-        {
+        let std::collections::btree_map::Entry::Occupied(entry) =
+            self.active.entry(reservation.run_id)
+        else {
+            return Err(Error::Stale);
+        };
+        if !Arc::ptr_eq(entry.get(), &reservation.identity) {
             return Err(Error::Stale);
         }
         let Step::Commit(disposition) = check.next else {
@@ -184,8 +185,12 @@ impl Supervisor {
             Disposition::Passed | Disposition::Deferred => Outcome::Clean,
             _ => Outcome::Failed,
         };
-        self.complete(reservation, outcome)
-            .map_err(|_| Error::Stale)?;
+        // The exclusive entry remains valid across the callback. A failed
+        // or unwinding commit leaves it occupied; only a receipt frees it.
+        entry.remove();
+        if outcome == Outcome::Failed {
+            self.outcome = outcome;
+        }
         check.next = Step::Closed;
         Ok(())
     }
@@ -334,6 +339,32 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panicking_or_rejected_commit_keeps_reservation_until_retry() {
+        let mut supervisor = Supervisor::new(1.try_into().unwrap());
+        let mut check = supervisor.reserve_check(10, 11).unwrap();
+        let start = check.take_request().unwrap();
+        check
+            .receive(&start, Reply::Report(5, WorkerState::Done))
+            .unwrap();
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = supervisor.finish_check(&mut check, |_| panic!("journal unavailable"));
+        }));
+        assert!(unwind.is_err());
+        assert_eq!(supervisor.in_flight(), 1);
+        assert_eq!(
+            supervisor.finish_check(&mut check, |_| false),
+            Err(Error::NotCommitted)
+        );
+        assert_eq!(supervisor.in_flight(), 1);
+        supervisor.finish_check(&mut check, |_| true).unwrap();
+        assert_eq!(supervisor.in_flight(), 0);
+        assert_eq!(
+            supervisor.finish_check(&mut check, |_| panic!("stale callback")),
+            Err(Error::Stale)
+        );
+    }
 
     #[test]
     fn unresolved_ticket_keys_keep_exact_format_after_lost_start() {
