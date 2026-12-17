@@ -73,7 +73,8 @@ def backup_action_guards(source):
     def action_position(action):
         matches = [
             i for i, stmt in enumerate(body)
-            if isinstance(stmt, ast.If) and ast.unparse(stmt.test) == f'action == "{action}"'
+            if isinstance(stmt, ast.If)
+            and ast.dump(stmt.test) == ast.dump(ast.parse(f"action == {action!r}", mode="eval").body)
         ]
         if len(matches) != 1:
             raise AssertionError(f"review changed lab_backup {action} branch")
