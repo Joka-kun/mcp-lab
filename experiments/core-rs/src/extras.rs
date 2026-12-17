@@ -683,7 +683,7 @@ fn fetch_pair(
     if formats[0] != formats[1] || !matches!(formats[0].trim(), "sha1" | "sha256") {
         return Err("Git repositories use different or unknown object formats".into());
     }
-    scratch_run(
+    scratch_checked(
         &scratch.path,
         &scratch.gitdir,
         &[
@@ -699,7 +699,7 @@ fn fetch_pair(
             .as_str(),
         ],
     )?;
-    scratch_run(
+    scratch_checked(
         &scratch.path,
         &scratch.gitdir,
         &[
@@ -1531,6 +1531,16 @@ pub(super) fn project_git_merge_preview(
     )?;
     let target_ref = format!("refs/remotes/target/{}", request.target_branch);
     let source_ref = format!("refs/remotes/source/{}", request.source_branch);
+    for (reference, expected) in [(&target_ref, &target_head), (&source_ref, &source_head)] {
+        let fetched = sha(&scratch_checked(
+            &scratch.path,
+            &scratch.gitdir,
+            &["rev-parse", reference],
+        )?)?;
+        if fetched != *expected {
+            return Err("fetched Git refs changed during merge preparation".into());
+        }
+    }
     let merge_base = merge_base(&scratch, &target_ref, &source_ref)?;
     let mut merge_ref = source_ref.clone();
     if let Some(dest) = &destination {
@@ -1628,6 +1638,19 @@ pub(super) fn project_git_merge_preview(
     Payload::object(serde_json::json!({"plan": plan, "plan_id": plan_id}))
 }
 
+// A preview containing conflicts is evidence for review, not permission
+// to publish a tree containing Git's conflict-marker blobs.
+fn require_resolved_merge(plan: &serde_json::Value) -> Result<(), Failure> {
+    let conflicts = plan
+        .get("conflicts")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("malformed merge conflict evidence")?;
+    if !conflicts.is_empty() {
+        return Err("merge plan contains unresolved conflicts".into());
+    }
+    Ok(())
+}
+
 pub(super) fn project_git_merge_apply(
     fixture: &Fixture<'_>,
     plan_id: &str,
@@ -1696,6 +1719,7 @@ pub(super) fn project_git_merge_apply(
     if status != "previewed" {
         return Err("merge plan is not applicable".into());
     }
+    require_resolved_merge(&plan)?;
 
     let expires = plan
         .get("expires_at")
@@ -1729,6 +1753,32 @@ pub(super) fn project_git_merge_apply(
     )?)?;
     if current_target != target_head {
         return Err("merge target branch changed since preview; create a new preview".into());
+    }
+
+    let source = resolve_repo(
+        fixture,
+        plan.get("source_workspace_id")
+            .and_then(|v| v.as_str())
+            .ok_or("malformed plan")?,
+    )?;
+    let source_branch = plan
+        .get("source_branch")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed plan")?;
+    if source_branch != "HEAD" {
+        branch_name(source_branch, "source branch")?;
+    }
+    let source_head = sha(plan
+        .get("source_head")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed plan")?)?;
+    let current_source = sha(&git_checked(
+        &source.root,
+        &source.gitdir,
+        &["rev-parse", &branch_ref(source_branch)],
+    )?)?;
+    if current_source != source_head {
+        return Err("merge source branch changed since preview; create a new preview".into());
     }
 
     let commit = sha(&git_write_checked(
@@ -3013,6 +3063,19 @@ mod tests {
             .is_err()
         );
         assert_eq!(count, 2, "must never publish a tree after restore fails");
+    }
+
+    #[test]
+    fn merge_apply_requires_explicit_empty_conflict_evidence() {
+        for plan in [
+            serde_json::json!({}),
+            serde_json::json!({"conflicts": null}),
+            serde_json::json!({"conflicts": ""}),
+            serde_json::json!({"conflicts": ["a", "b"]}),
+        ] {
+            assert!(require_resolved_merge(&plan).is_err());
+        }
+        assert!(require_resolved_merge(&serde_json::json!({"conflicts": []})).is_ok());
     }
 
     #[test]
