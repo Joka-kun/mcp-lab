@@ -598,7 +598,18 @@ pub(super) fn remove_tree_path(fixture: &Fixture<'_>, path: &Path) -> Result<(),
     }
     let parent = open_relative_directory(fixture, parent_relative)?;
     let pinned = pin(parent.fd(), Path::new(name))?;
-    remove_pinned_directory(&parent, name, &pinned, 0)
+    remove_pinned_tree(&parent, name, &pinned)
+}
+
+pub(super) fn remove_pinned_tree(
+    parent: &Directory,
+    name: &str,
+    pinned: &OwnedFd,
+) -> Result<(), Failure> {
+    if !safe_component(name) {
+        return Err("invalid migration cleanup name".into());
+    }
+    remove_pinned_directory(parent, name, pinned, 0)
 }
 
 fn remove_pinned_directory(
