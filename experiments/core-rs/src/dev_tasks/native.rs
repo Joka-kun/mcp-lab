@@ -210,12 +210,15 @@ pub(super) fn ready_from(client: &Client<'_>) -> Result<Payload, Failure> {
 }
 
 fn ready_row(row: Value) -> Value {
+    take_fields(row, READY)
+}
+
+fn take_fields(row: Value, keys: &[&str]) -> Value {
     let Value::Object(mut source) = row else {
         return Value::Object(Map::new());
     };
     Value::Object(
-        READY
-            .iter()
+        keys.iter()
             .filter_map(|&key| source.remove(key).map(|value| (key.to_owned(), value)))
             .collect(),
     )
@@ -384,7 +387,11 @@ fn select_search_page(
             }
             continue;
         }
-        result.push(project(&row, brief, false)?);
+        result.push(if brief {
+            take_fields(row, FIELDS)
+        } else {
+            project(&row, false, false)?
+        });
         if limit > 0 && result.len() == limit as usize {
             break;
         }
@@ -455,6 +462,26 @@ mod tests {
             let expected = fields(&row, READY);
             assert_eq!(ready_row(row), expected);
         }
+    }
+
+    #[test]
+    fn brief_search_moves_fields_without_changing_projection() {
+        let row = json!({
+            "status": "open",
+            "title": "Я🙂".repeat(4096),
+            "id": "test-a",
+            "assignee": null,
+            "description": "omitted",
+            "priority": 2,
+            "dependency_count": 1
+        });
+        let expected = project(&row, true, false).unwrap();
+        let title_ptr = row["title"].as_str().unwrap().as_ptr();
+        let mut page = select_search_page([row], 1, 0, true).unwrap();
+        let actual = page.pop().unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(actual.to_string(), expected.to_string());
+        assert_eq!(actual["title"].as_str().unwrap().as_ptr(), title_ptr);
     }
 
     #[test]
