@@ -22,7 +22,7 @@ pub(super) fn project_list(fixture: &Fixture<'_>) -> Result<Payload, Failure> {
 }
 
 #[derive(Serialize)]
-struct WorkspaceInfo {
+pub(super) struct WorkspaceInfo {
     id: String,
     label: String,
     name: String,
@@ -47,7 +47,7 @@ fn read_rows<T>(
     Ok(items)
 }
 
-fn workspaces(db: &Connection) -> Result<Vec<WorkspaceInfo>, Failure> {
+pub(super) fn workspaces(db: &Connection) -> Result<Vec<WorkspaceInfo>, Failure> {
     read_rows(
         db,
         "SELECT id, name, root_path, created_at FROM workspaces ORDER BY name_key, root_path LIMIT ?1",

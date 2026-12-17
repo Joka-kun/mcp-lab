@@ -15,6 +15,7 @@ mod inventory;
 mod lab;
 mod migration_receipt;
 mod native_process;
+mod observer;
 mod openspec;
 mod openspec_native;
 mod project_catalog;
@@ -1087,6 +1088,7 @@ async fn run_async<T: Send + 'static>(
 }
 
 struct Spike {
+    observer: Option<Arc<observer::Observer>>,
     dir: PathBuf,
     writable: bool,
     queue_fixture: bool,
@@ -1226,6 +1228,20 @@ impl ServerHandler for Spike {
             ($work:expr $(,)?) => {
                 run_async(&self.blocking, context.ct.cancelled(), $work).await
             };
+        }
+        if let Some(obs) = self.observer.clone() {
+            if params.arguments.is_some_and(|args| !args.is_empty()) {
+                return Err(ErrorData::invalid_params(
+                    "observation tools take no arguments",
+                    None,
+                ));
+            }
+            let name = params.name;
+            let result = match blocking!(move || obs.call(&name)) {
+                Some(Ok(payload)) => payload.into_result(),
+                _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
+            };
+            return Ok(result.into());
         }
         let task = match read {
             FixtureTool::DevSessionOpen => {
@@ -1673,11 +1689,20 @@ impl ServerHandler for Spike {
             FixtureTool::InfrastructureReconcile => {
                 blocking!(infrastructure::infrastructure_reconcile)
             }
-            FixtureTool::LabStatus => blocking!(move || {
-                let args = params.arguments.unwrap_or_default();
-                let access_profile = arg_string(&args, "access_profile")?;
-                lab::lab_status(&Fixture::open(&dir, writable)?, &access_profile)
-            }),
+            FixtureTool::LabStatus => {
+                if params.arguments.is_some_and(|args| !args.is_empty()) {
+                    return Err(ErrorData::invalid_params(
+                        "lab_status takes no arguments",
+                        None,
+                    ));
+                }
+                let access_profile = match self.profile {
+                    Profile::Full => "full",
+                    Profile::ReadOnly => "read_only",
+                    Profile::ProjectManagement => "project_management",
+                };
+                blocking!(move || lab::lab_status(&Fixture::open(&dir, writable)?, access_profile))
+            }
             FixtureTool::LabBackup => blocking!(move || {
                 let args = params.arguments.unwrap_or_default();
                 let action = arg_string(&args, "action")?;
@@ -2011,7 +2036,9 @@ async fn main() -> Result<(), Failure> {
         }
         flag => flag,
     };
+    let live = flag.as_deref() == Some(std::ffi::OsStr::new("--live-read-only"));
     let profile = match flag {
+        _ if live => Profile::ReadOnly,
         None => Profile::Full,
         Some(flag) if flag == "--read-only" => Profile::ReadOnly,
         Some(flag) if flag == "--project-management" => Profile::ProjectManagement,
@@ -2020,12 +2047,16 @@ async fn main() -> Result<(), Failure> {
     if args.next().is_some() {
         return Err("fixture profiles are mutually exclusive".into());
     }
+    let observer = live
+        .then(observer::Observer::configured)
+        .transpose()?
+        .map(Arc::new);
     let writable = match env::var_os("MCP_LAB_SPIKE_WRITABLE") {
         None => false,
         Some(value) if value == "1" => true,
         Some(_) => return Err("MCP_LAB_SPIKE_WRITABLE must be explicitly 1 or unset".into()),
     };
-    let tools: Vec<Entry> = DESCRIPTORS
+    let mut tools: Vec<Entry> = DESCRIPTORS
         .iter()
         .map(|(descriptor, read, unavailable)| {
             Ok(Entry {
@@ -2035,12 +2066,19 @@ async fn main() -> Result<(), Failure> {
             })
         })
         .collect::<Result<_, serde_json::Error>>()?;
+    if live {
+        tools.retain(|entry| observer::Observer::supports(&entry.tool.name));
+    }
     // Tools are immutable after construction; memoize the tools/list payload once.
     let tool_list: Vec<Tool> = tools.iter().map(|entry| entry.tool.clone()).collect();
     let server = Spike {
-        dir: env::var_os("MCP_LAB_SPIKE_DIR")
-            .ok_or("MCP_LAB_SPIKE_DIR is required")?
-            .into(),
+        dir: match &observer {
+            Some(o) => o.registry.clone(),
+            None => env::var_os("MCP_LAB_SPIKE_DIR")
+                .ok_or("MCP_LAB_SPIKE_DIR is required")?
+                .into(),
+        },
+        observer,
         writable,
         queue_fixture: env::var_os("MCP_LAB_SPIKE_QUEUE").is_some_and(|value| value == "1"),
         profile,

@@ -18,6 +18,10 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Add an opt-in [Rust observer](experiments/core-rs/README.md) to compare
+  the operational v10 registry and Broker health over private stdio. Keep the
+  full service on Python until all native release checks pass in PR #281.
+
 - [x] Add Beads 1.4.0 to the trusted Linux version catalog for opt-in staging.
   Keep 1.3.4 as the default until the operator qualifies the one-way store migration.
 - [x] Pin uv 0.13.16 for source installs, Docker, CI and releases without changing `uv.lock`.

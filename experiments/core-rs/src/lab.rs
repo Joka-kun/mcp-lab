@@ -1,8 +1,8 @@
 #![allow(unused_imports, clippy::unreachable)]
 //! Port of the lab and owner-update tools from src/mcp_lab/server.py.
 //!
-//! `lab_status` and `lab_backup` operate on the disposable fixture root
-//! (the spike never consults MCP_LAB_STATE_DIR); the update tools mirror
+//! The observer shares the status projection only. Backups remain fixture-only.
+//! The update tools mirror
 //! `update_call` over the MCP_LAB_UPDATE_SOCKET Unix socket. Error messages
 use std::fs::File;
 use std::{
@@ -92,7 +92,7 @@ pub(super) fn lab_status(fixture: &Fixture<'_>, access_profile: &str) -> Result<
     }
     // The spike carries no pinned component inventory: degrade exactly like
     // status.py does when the snapshot fails (empty list, not_checked).
-    let (state_status, workspace_count, queued, running) = match fixture.database() {
+    let counts = match fixture.database() {
         Ok(db) => {
             let count: i64 =
                 db.query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))?;
@@ -110,14 +110,28 @@ pub(super) fn lab_status(fixture: &Fixture<'_>, access_profile: &str) -> Result<
                     |row| row.get(0),
                 )
                 .unwrap_or(None);
-            (String::from("ready"), count as usize, queued, running)
+            Some((count as usize, queued, running))
         }
-        Err(_) => (String::from("unavailable"), 0, None, None),
+        Err(_) => None,
     };
-    // Broker capacity is advisory and lazy: the spike has no broker, so it
-    // stays None and worker capacity equals the host slots.
     let host = observe_validated_snapshot(fixture);
-    let slots = global_slots(Some(&host), None);
+    status_payload(access_profile, counts, Some(&host), None)
+}
+
+pub(super) fn status_payload(
+    access_profile: &str,
+    counts: Option<(usize, Option<i64>, Option<i64>)>,
+    host: Option<&crate::resource_report::ResourceReport>,
+    broker: Option<Value>,
+) -> Result<Payload, Failure> {
+    let state_status = if counts.is_some() {
+        "ready"
+    } else {
+        "unavailable"
+    }
+    .to_owned();
+    let (workspace_count, queued, running) = counts.unwrap_or_default();
+    let slots = global_slots(host, broker.as_ref());
     Payload::object(LabStatus {
         access_profile: access_profile.to_string(),
         product: "MCP Lab",
@@ -134,12 +148,12 @@ pub(super) fn lab_status(fixture: &Fixture<'_>, access_profile: &str) -> Result<
         registered_workspace_count: workspace_count,
         schema_version: SCHEMA_VERSION,
         mcp_interface_version: MCP_INTERFACE_VERSION,
-        build_git_sha: "unknown",
+        build_git_sha: option_env!("MCP_LAB_GIT_SHA").unwrap_or("unknown"),
         workflow_queued_runs: queued,
         workflow_running_runs: running,
         worker_capacity: slots.worker_capacity,
         host_resource_slots: slots.host_resource_slots,
-        broker_capacity: None,
+        broker_capacity: broker,
         effective_worker_capacity: slots.effective_worker_capacity,
     })
 }

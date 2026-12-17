@@ -193,11 +193,33 @@ fn connect_fixture(
     if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) {
         return Err(HealthError::UnsafeEndpoint);
     }
-    let identity = sockopt::socket_peercred(&fd).map_err(|_| HealthError::WrongPeer)?;
-    if identity.uid != getuid() || peer.is_some_and(|expected| identity.pid != expected) {
+    verify_peer(&fd, peer)?;
+    Ok(fd)
+}
+
+// SO_PEERCRED can report PID 0 across container PID namespaces. Tokio
+// represents it as a raw pid_t, so the UID check also works in that case.
+// The stand-alone fixture probes can run outside the stdio runtime.
+fn verify_peer(fd: &OwnedFd, peer: Option<Pid>) -> Result<(), HealthError> {
+    let runtime;
+    let _guard;
+    if tokio::runtime::Handle::try_current().is_err() {
+        runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+            .map_err(|_| HealthError::Unavailable)?;
+        _guard = runtime.enter();
+    }
+    let copy = fd.try_clone().map_err(|_| HealthError::Unavailable)?;
+    let socket =
+        tokio::net::UnixStream::from_std(copy.into()).map_err(|_| HealthError::Unavailable)?;
+    let identity = socket.peer_cred().map_err(|_| HealthError::WrongPeer)?;
+    if identity.uid() != getuid().as_raw()
+        || peer.is_some_and(|expected| identity.pid() != Some(expected.as_raw_pid()))
+    {
         return Err(HealthError::WrongPeer);
     }
-    Ok(fd)
+    Ok(())
 }
 
 fn send_health(fd: &OwnedFd, deadline: Instant) -> Result<(), HealthError> {
