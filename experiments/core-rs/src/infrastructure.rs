@@ -324,10 +324,10 @@ pub(super) fn host_sudo(request: &SudoRequest) -> Result<Payload, Failure> {
     // input_required approval round-trip. Never treat caller-supplied JSON as
     // proof that a person approved an exact privileged command.
     let _ = (&request.target, &request.program, &request.args);
-    Err(HostError(
-        "host sudo requires trusted interactive approval; unavailable in Rust Core",
+    Err(
+        HostError("host sudo requires trusted interactive approval; unavailable in Rust Core")
+            .into(),
     )
-    .into())
 }
 
 // ---------------------------------------------------------------------------
