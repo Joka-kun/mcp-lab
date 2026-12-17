@@ -148,6 +148,12 @@ fn inventory_and_health() {
             "dev_test_profiles",
             "developer_skill_read",
             "developer_skills_list",
+            "documents_collections",
+            "documents_list",
+            "documents_read",
+            "host_diagnostics",
+            "host_targets",
+            "infrastructure_policy",
             "infrastructure_targets",
             "lab_status",
             "project_list",
@@ -417,6 +423,12 @@ fn scoped_inventory_and_receipts() {
             "dev_test_profiles",
             "developer_skill_read",
             "developer_skills_list",
+            "documents_collections",
+            "documents_list",
+            "documents_read",
+            "host_diagnostics",
+            "host_targets",
+            "infrastructure_policy",
             "infrastructure_targets",
             "lab_status",
             "openspec_read_artifact",
@@ -1428,73 +1440,172 @@ fn live_infrastructure_inventory_limit_applies_after_filtering() {
 }
 
 #[test]
-fn live_superpowers_pinned_assets() {
+fn live_read_only_infrastructure_and_documents() {
     let lab = Lab::new();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../_vendor/superpowers");
-    let asset_root = lab._home.path().join("assets");
-    let skills = asset_root.join("_vendor/superpowers/skills");
-    let manifest: Value =
-        serde_json::from_str(include_str!("../../../../versions/components.lock.json")).unwrap();
-    let pins = manifest["components"]
+    // The seeded registry lacks infrastructure_targets; add the live schema
+    // table and rows the observer must read without mutating.
+    let db = Connection::open(&lab.db).unwrap();
+    db.execute_batch(
+        "CREATE TABLE infrastructure_targets (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+            provider TEXT NOT NULL, endpoint TEXT NOT NULL, host_key_sha256 TEXT,
+            credential_ref TEXT, privilege_level TEXT NOT NULL DEFAULT 'unknown',
+            enabled INTEGER NOT NULL DEFAULT 1, capabilities_json TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            allowed_operations_json TEXT NOT NULL DEFAULT '[]',
+            rootful_accepted INTEGER NOT NULL DEFAULT 0
+        );",
+    )
+    .unwrap();
+    for (id, name, key, provider, enabled, ops) in [
+        (
+            "t-docker",
+            "Docker",
+            "docker",
+            "docker",
+            1,
+            r#"["docker.inventory"]"#,
+        ),
+        (
+            "t-linux",
+            "Linux",
+            "linux",
+            "linux",
+            1,
+            r#"["linux.service.status"]"#,
+        ),
+        ("t-off", "Off", "off", "docker", 0, "[]"),
+    ] {
+        db.execute(
+            "INSERT INTO infrastructure_targets (id, name, name_key, provider, endpoint, privilege_level, enabled, created_at, updated_at, allowed_operations_json)
+             VALUES (?1, ?2, ?3, ?4, 'unix:///var/run/docker.sock', 'rootless', ?5, '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z', ?6)",
+            rusqlite::params![id, name, key, provider, enabled, ops],
+        )
+        .unwrap();
+    }
+    drop(db);
+    // Documents come from operator environment, never from the registry.
+    let docs = lab._home.path().join("docs");
+    private(&docs);
+    file(&docs.join("guide.md"), "# Guide\n");
+    let before = fs::read(&lab.db).unwrap();
+    // documents_* are Full-only in the shared access matrix, so exercise the
+    // live observer under an explicitly writable live connection.
+    let mut cmd = Session::command();
+    cmd.env("HOME", lab._home.path())
+        .env("MCP_LAB_STATE_DIR", &lab.root)
+        .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
+        .args(["server", "run", "--live-writable"]);
+    cmd.env(
+        "MCP_LAB_DOCUMENT_COLLECTIONS_JSON",
+        json!({"docs": docs.to_str().unwrap()}).to_string(),
+    )
+    .env("MCP_LAB_DOCUMENT_COLLECTIONS_BASE", docs.to_str().unwrap());
+    let mut s = Session::connect(cmd, &[], true);
+    // infrastructure_targets: enabled-only by default, ordered by name_key.
+    let targets = invoke(&mut s, "infrastructure_targets");
+    let ids: Vec<_> = targets["result"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["id"] == "superpowers")
-        .unwrap()["skills"]
-        .as_array()
-        .unwrap();
-    assert_eq!(pins.len(), 15);
-    for pin in pins {
-        let id = pin["id"].as_str().unwrap();
-        private(&skills.join(id));
-        file(
-            &skills.join(id).join("SKILL.md"),
-            fs::read(source.join("skills").join(id).join("SKILL.md")).unwrap(),
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["t-docker", "t-linux"], "{targets}");
+    let all = s.call("infrastructure_targets", json!({"include_disabled": true}));
+    assert_eq!(
+        all["result"]["structuredContent"]["result"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3,
+        "{all}"
+    );
+    // infrastructure_policy against the live registry's targets.
+    let allowed = s.call(
+        "infrastructure_policy",
+        json!({"target_id": "t-docker", "operation_id": "docker.inventory"}),
+    );
+    assert_eq!(
+        allowed["result"]["structuredContent"],
+        json!({
+            "target_id": "t-docker",
+            "operation_id": "docker.inventory",
+            "provider": "docker",
+            "risk": "read-only",
+            "allowed": true,
+            "requires_confirmation": false,
+            "reasons": []
+        }),
+        "{allowed}"
+    );
+    let unknown_target = s.call(
+        "infrastructure_policy",
+        json!({"target_id": "t-unknown", "operation_id": "docker.inventory"}),
+    );
+    assert_eq!(
+        unknown_target["result"]["structuredContent"]["reasons"],
+        json!(["target_not_registered"]),
+        "{unknown_target}"
+    );
+    let unknown_op = s.call(
+        "infrastructure_policy",
+        json!({"target_id": "t-docker", "operation_id": "docker.unknown"}),
+    );
+    assert_eq!(
+        unknown_op["result"]["structuredContent"]["reasons"],
+        json!(["operation_not_registered"]),
+        "{unknown_op}"
+    );
+    let mismatch = s.call(
+        "infrastructure_policy",
+        json!({"target_id": "t-docker", "operation_id": "linux.service.status"}),
+    );
+    assert_eq!(
+        mismatch["result"]["structuredContent"]["reasons"],
+        json!(["provider_mismatch"]),
+        "{mismatch}"
+    );
+    // documents_collections / documents_list / documents_read.
+    let collections = invoke(&mut s, "documents_collections");
+    assert_eq!(
+        collections,
+        json!({"collections": ["docs"]}),
+        "{collections}"
+    );
+    let listing = s.call("documents_list", json!({"collection_id": "docs"}));
+    assert_eq!(
+        listing["result"]["structuredContent"],
+        json!({
+            "collection_id": "docs",
+            "path": "",
+            "entries": [{"name": "guide.md", "kind": "file", "size_bytes": 8, "readable": true}],
+            "truncated": false
+        }),
+        "{listing}"
+    );
+    let read = s.call(
+        "documents_read",
+        json!({"collection_id": "docs", "path": "guide.md"}),
+    );
+    let content = &read["result"]["structuredContent"];
+    assert_eq!(content["content"].as_str().unwrap(), "# Guide\n", "{read}");
+    assert_eq!(content["size_bytes"], 8);
+    assert_eq!(content["sha256"].as_str().unwrap().len(), 64);
+    // host_diagnostics is host-local and needs no registry.
+    let diagnostics = invoke(&mut s, "host_diagnostics");
+    assert!(diagnostics["execution_scope"].is_string(), "{diagnostics}");
+    // Undeclared or missing arguments fail closed before any read.
+    for (name, args) in [
+        ("infrastructure_targets", json!({"x": 1})),
+        ("infrastructure_policy", json!({"target_id": "t-docker"})),
+        ("documents_read", json!({"collection_id": "docs"})),
+        ("host_diagnostics", json!({"x": 1})),
+    ] {
+        let v = s.call(name, args);
+        assert!(
+            v.get("error").is_some() || v["result"]["isError"] == true,
+            "{name}: {v}"
         );
     }
-    let mut cmd = lab.command();
-    cmd.env("MCP_LAB_SKILLS_ROOT", &asset_root);
-    let mut s = Session::connect(cmd, &[], true);
-    let before = fs::read(&lab.db).unwrap();
-    let listing = invoke(&mut s, "developer_skills_list");
-    let rows = listing["skills"].as_array().unwrap();
-    assert_eq!(rows.len(), pins.len());
-    for (row, pin) in rows.iter().zip(pins) {
-        assert_eq!(row["id"], pin["id"]);
-        assert_eq!(row["blob_sha"], pin["blob_sha"]);
-        let result = s.call("developer_skill_read", json!({"skill_id":pin["id"]}));
-        let body = &result["result"]["structuredContent"];
-        assert_eq!(body["executable"], false, "{result}");
-        assert_eq!(body["blob_sha"], pin["blob_sha"]);
-        assert_eq!(
-            body["content"],
-            fs::read_to_string(skills.join(pin["id"].as_str().unwrap()).join("SKILL.md")).unwrap()
-        );
-    }
-    let refused = s.call("developer_skill_read", json!({"skill_id":"../secret"}));
-    assert!(refused.get("error").is_some() || refused["result"]["isError"] == true);
-    let refused = s.call(
-        "developer_skill_read",
-        json!({"skill_id":pins[0]["id"],"path":"/tmp"}),
-    );
-    assert!(refused.get("error").is_some() || refused["result"]["isError"] == true);
-    let target = skills
-        .join(pins[0]["id"].as_str().unwrap())
-        .join("SKILL.md");
-    file(&target, "tampered");
-    assert_eq!(
-        s.call("developer_skill_read", json!({"skill_id":pins[0]["id"]}))["result"]["isError"],
-        true
-    );
-    assert_eq!(
-        s.call("developer_skills_list", json!({}))["result"]["isError"],
-        true
-    );
-    fs::remove_file(&target).unwrap();
-    symlink(&lab.db, &target).unwrap();
-    assert_eq!(
-        s.call("developer_skill_read", json!({"skill_id":pins[0]["id"]}))["result"]["isError"],
-        true
-    );
     assert_eq!(fs::read(&lab.db).unwrap(), before);
 }

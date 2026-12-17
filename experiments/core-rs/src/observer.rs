@@ -244,7 +244,13 @@ impl Observer {
                 | "dev_test_profiles"
                 | "developer_skill_read"
                 | "developer_skills_list"
+                | "host_targets"
                 | "infrastructure_targets"
+                | "infrastructure_policy"
+                | "documents_collections"
+                | "documents_list"
+                | "documents_read"
+                | "host_diagnostics"
         )
     }
 
@@ -323,11 +329,15 @@ impl Observer {
         })
     }
 
+    /// Live read-only dispatch. `id` is the workspace scope for workspace
+    /// tools; `args` holds the already-validated declared arguments that
+    /// main.rs extracted for each tool (empty for no-argument tools).
     pub(super) fn call(
         &self,
         name: &str,
         id: Option<&str>,
         access_profile: &str,
+        args: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<Payload, Failure> {
         if name == "developer_skill_read" {
             return crate::skills::live_read(id.ok_or("missing skill ID")?);
@@ -346,6 +356,80 @@ impl Observer {
                 Payload::rows(self.registry.read(|db, _| inventory::workspaces(db))?)
             }
             "project_list" => Payload::rows(self.registry.read(|db, _| inventory::projects(db))?),
+            "host_targets" => {
+                // Read-only registry observation: no mutation, no fixture.
+                let rows = self.registry.read(|db, _| {
+                    let mut stmt = db.prepare(
+                        "SELECT id, name, provider, endpoint, enabled, privilege_level \
+                         FROM infrastructure_targets ORDER BY name",
+                    )?;
+                    stmt.query_map([], |row| {
+                        Ok(serde_json::json!({
+                            "id": row.get::<_, String>(0)?,
+                            "name": row.get::<_, String>(1)?,
+                            "provider": row.get::<_, String>(2)?,
+                            "endpoint": row.get::<_, String>(3)?,
+                            "enabled": row.get::<_, i64>(4)? == 1,
+                            "privilege_level": row.get::<_, String>(5)?,
+                        }))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(Into::into)
+                })?;
+                Payload::rows(rows)
+            }
+            "infrastructure_targets" => {
+                let include_disabled = args
+                    .get("include_disabled")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                self.registry.read(|db, _| {
+                    crate::infrastructure::infrastructure_targets_live(db, include_disabled)
+                })
+            }
+            "infrastructure_policy" => {
+                let target_id = args
+                    .get("target_id")
+                    .and_then(|value| value.as_str())
+                    .ok_or("invalid infrastructure policy arguments")?;
+                let operation_id = args
+                    .get("operation_id")
+                    .and_then(|value| value.as_str())
+                    .ok_or("invalid infrastructure policy arguments")?;
+                let arguments = args.get("arguments").filter(|value| !value.is_null());
+                self.registry.read(|db, _| {
+                    crate::infrastructure::infrastructure_policy_live(
+                        db,
+                        target_id,
+                        operation_id,
+                        arguments,
+                    )
+                })
+            }
+            "documents_collections" => crate::codebase_docs::documents_collections(),
+            "documents_list" => {
+                let collection_id = args
+                    .get("collection_id")
+                    .and_then(|value| value.as_str())
+                    .ok_or("invalid documents list arguments")?;
+                let path = args
+                    .get("path")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                crate::codebase_docs::documents_list(collection_id, path)
+            }
+            "documents_read" => {
+                let collection_id = args
+                    .get("collection_id")
+                    .and_then(|value| value.as_str())
+                    .ok_or("invalid documents read arguments")?;
+                let path = args
+                    .get("path")
+                    .and_then(|value| value.as_str())
+                    .ok_or("invalid documents read arguments")?;
+                crate::codebase_docs::documents_read(collection_id, path)
+            }
+            "host_diagnostics" => crate::infrastructure::host_diagnostics(),
             "lab_status" => {
                 // Close the read transaction and release the barrier before IPC.
                 let snapshot = self

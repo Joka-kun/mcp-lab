@@ -2010,6 +2010,14 @@ pub(super) fn infrastructure_targets(include_disabled: bool) -> Result<Payload, 
     Payload::rows(list_targets(&db, include_disabled)?)
 }
 
+/// Live read-only variant: list targets from an already-open live registry.
+pub(super) fn infrastructure_targets_live(
+    db: &Connection,
+    include_disabled: bool,
+) -> Result<Payload, Failure> {
+    Payload::rows(list_targets(db, include_disabled)?)
+}
+
 // ---------------------------------------------------------------------------
 // Control plane (src/mcp_lab/infrastructure_control.py).
 // ---------------------------------------------------------------------------
@@ -2153,16 +2161,14 @@ fn plan_from_row(row: &Row<'_>, reused: bool, token: Option<String>) -> rusqlite
 
 const PLAN_SELECT: &str = "SELECT id, target_id, operation_id, risk, status, resource_key, expires_at FROM infrastructure_plans";
 
-pub(super) fn infrastructure_policy(
-    target_id: &str,
+fn policy_for(
+    target: Option<&TargetInfo>,
+    definition: Option<&OperationDefinition>,
     operation_id: &str,
     arguments: Option<&Value>,
-) -> Result<Payload, Failure> {
-    let mut db = fixture_db()?;
-    let target = get_target(&db, target_id).ok().flatten();
-    let definition = operation_definition(operation_id).ok();
+) -> PolicyInfo {
     let mut reasons = Vec::new();
-    let (target_id_out, provider, risk) = match (&target, definition) {
+    let (target_id_out, provider, risk) = match (target, definition) {
         (None, _) => {
             reasons.push("target_not_registered".into());
             (None, None, None)
@@ -2209,7 +2215,7 @@ pub(super) fn infrastructure_policy(
     if allowed && definition.is_some() && definition.unwrap().risk == "critical" {
         reasons.push("recovery_plan_required".into());
     }
-    Payload::object(PolicyInfo {
+    PolicyInfo {
         target_id: target_id_out,
         operation_id: operation_id.to_string(),
         provider,
@@ -2217,7 +2223,41 @@ pub(super) fn infrastructure_policy(
         allowed,
         requires_confirmation,
         reasons,
-    })
+    }
+}
+
+pub(super) fn infrastructure_policy(
+    target_id: &str,
+    operation_id: &str,
+    arguments: Option<&Value>,
+) -> Result<Payload, Failure> {
+    let db = fixture_db()?;
+    let target = get_target(&db, target_id).ok().flatten();
+    let definition = operation_definition(operation_id).ok();
+    Payload::object(policy_for(
+        target.as_ref(),
+        definition,
+        operation_id,
+        arguments,
+    ))
+}
+
+/// Live read-only variant: evaluate policy against an already-open live
+/// registry's infrastructure targets.
+pub(super) fn infrastructure_policy_live(
+    db: &Connection,
+    target_id: &str,
+    operation_id: &str,
+    arguments: Option<&Value>,
+) -> Result<Payload, Failure> {
+    let target = get_target(db, target_id).ok().flatten();
+    let definition = operation_definition(operation_id).ok();
+    Payload::object(policy_for(
+        target.as_ref(),
+        definition,
+        operation_id,
+        arguments,
+    ))
 }
 
 fn fixture_db() -> Result<Connection, Failure> {

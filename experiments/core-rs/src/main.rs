@@ -1538,6 +1538,79 @@ impl ServerHandler for Spike {
             } else {
                 None
             };
+            // Extract and validate the declared arguments of the live
+            // observation tools before dispatch; anything left over is
+            // rejected below.
+            let observed = match name.as_ref() {
+                "infrastructure_targets" => {
+                    reject_undeclared(
+                        &args,
+                        &["include_disabled"],
+                        "infrastructure_targets accepts only include_disabled",
+                    )?;
+                    let include_disabled = arg_bool(&args, "include_disabled", false)?;
+                    args.remove("include_disabled");
+                    serde_json::json!({ "include_disabled": include_disabled })
+                }
+                "infrastructure_policy" => {
+                    reject_undeclared(
+                        &args,
+                        &["target_id", "operation_id", "arguments"],
+                        "infrastructure_policy accepts only target_id, operation_id and arguments",
+                    )?;
+                    let target_id = arg_string(&args, "target_id")?;
+                    let operation_id = arg_string(&args, "operation_id")?;
+                    let arguments = args
+                        .get("arguments")
+                        .filter(|value| !value.is_null())
+                        .cloned();
+                    args.remove("target_id");
+                    args.remove("operation_id");
+                    args.remove("arguments");
+                    serde_json::json!({
+                        "target_id": target_id,
+                        "operation_id": operation_id,
+                        "arguments": arguments,
+                    })
+                }
+                "documents_collections" | "host_diagnostics" => {
+                    reject_undeclared(&args, &[], "observation tool takes no arguments")?;
+                    serde_json::json!({})
+                }
+                "documents_list" => {
+                    reject_undeclared(
+                        &args,
+                        &["collection_id", "path"],
+                        "documents_list accepts only collection_id and path",
+                    )?;
+                    let collection_id = arg_string(&args, "collection_id")?;
+                    let path = codebase_docs::defaulted(&args, codebase_docs::LIST_PATH)
+                        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?
+                        .to_string();
+                    args.remove("collection_id");
+                    args.remove("path");
+                    serde_json::json!({
+                        "collection_id": collection_id,
+                        "path": path,
+                    })
+                }
+                "documents_read" => {
+                    reject_undeclared(
+                        &args,
+                        &["collection_id", "path"],
+                        "documents_read accepts only collection_id and path",
+                    )?;
+                    let collection_id = arg_string(&args, "collection_id")?;
+                    let path = arg_string(&args, "path")?;
+                    args.remove("collection_id");
+                    args.remove("path");
+                    serde_json::json!({
+                        "collection_id": collection_id,
+                        "path": path,
+                    })
+                }
+                _ => serde_json::json!({}),
+            };
             if !args.is_empty() {
                 return Err(ErrorData::invalid_params(
                     "unexpected observation arguments",
@@ -1549,7 +1622,13 @@ impl ServerHandler for Spike {
             } else {
                 "read_only"
             };
-            let result = match blocking!(move || obs.call(&name, id.as_deref(), access_profile)) {
+            let observed_map = observed.as_object().cloned().unwrap_or_default();
+            let result = match blocking!(move || obs.call(
+                &name,
+                id.as_deref(),
+                access_profile,
+                &observed_map
+            )) {
                 Some(Ok(payload)) => payload.into_result(),
                 _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
             };
