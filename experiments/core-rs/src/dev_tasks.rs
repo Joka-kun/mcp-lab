@@ -1137,6 +1137,7 @@ mod tests {
         // Cycle: ml-b depends on ml-a, so adding ml-a -> ml-b is rejected.
         let mut cycled = Store {
             directory: None,
+            _lock: None,
             prefix: "ml".to_owned(),
             tasks: vec![
                 task("ml-a", "open", &[("ml-b", "blocks")]),
