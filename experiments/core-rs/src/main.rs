@@ -2203,6 +2203,10 @@ async fn main() -> Result<(), Failure> {
     let mut args = env::args_os().skip(1).peekable();
     // Both the canonical stdio argv and the short fixture form use the same guards.
     let flag = match args.next() {
+        Some(cmd) if cmd == "--version" && args.peek().is_none() => {
+            println!("mcp-lab-core-spike {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         Some(cmd) if cmd == "workspace" && args.peek().is_some_and(|s| s == "add") => {
             std::process::exit(workspace_cli::run(args))
         }

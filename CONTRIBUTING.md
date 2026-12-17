@@ -28,6 +28,10 @@ GitHub Issues is an optional channel for bug reports and feature requests. For a
 
 ## Local validation
 
+### Python runtime and packaging
+
+Run these checks when changing the Python runtime or package.
+
 ~~~bash
 uv sync --locked --no-dev
 . .venv/bin/activate
@@ -37,5 +41,17 @@ python -m compileall -q src tests scripts
 uv pip check
 git diff --check
 ~~~
+
+### Rust Core and Worker
+
+For Rust changes, run the checks for each affected crate from the checkout root on Linux. Use the toolchain pinned in the [Core parity workflow](.github/workflows/core-rs-parity.yml).
+
+~~~bash
+(cd experiments/core-rs && cargo fmt --all -- --check && cargo test --locked)
+(cd experiments/worker-rs && cargo fmt --all -- --check && cargo test --locked)
+git diff --check
+~~~
+
+Cargo checks do not replace Python validation for changes that affect both runtimes. For parity and native fixtures, follow the prerequisites in the [Rust Core guide](experiments/core-rs/README.md).
 
 Record the exact revision and successful checks before merge. When hosted jobs do not start, use an isolated runner and report the checks it actually executed. Production deployment is a separate, explicitly approved operation.

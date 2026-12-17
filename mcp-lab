@@ -1,6 +1,6 @@
 #!/bin/sh
-# MCP Lab launcher: guarantees the pinned runtime exists, then delegates to
-# the mcp-lab CLI. Usage: ./mcp-lab <command> [args...]
+# MCP Lab launcher. Use --experimental-rust for the checkout-only Rust CLI.
+# The legacy default is available only in checkouts with Python sources.
 #
 # The runtime lives in a machine-local directory (never inside the checkout),
 # so a shared or NFS-mounted checkout cannot leak one host's absolute paths
@@ -9,6 +9,60 @@
 set -eu
 
 CDPATH= cd -- "$(dirname -- "$0")"
+
+# This checkout-only launcher lane is deliberately narrower than the native
+# binary: never forward writes, transport modes, or unchecked extra arguments.
+if [ "${1-}" = --experimental-rust ]; then
+    shift
+    experimental_usage() {
+        printf '%s\n' 'Usage: ./mcp-lab --experimental-rust {--help|--version|workspace list}' \
+            'Experimental checkout CLI; workspace list requires an existing private MCP_LAB_STATE_DIR.'
+    }
+    case "$#" in
+        0) experimental_usage; exit 0 ;;
+        1)
+            case "$1" in
+                -h|--help) experimental_usage; exit 0 ;;
+                --version) ;;
+                *) experimental_usage >&2; exit 2 ;;
+            esac ;;
+        2)
+            if [ "$1" != workspace ] || [ "$2" != list ]; then
+                experimental_usage >&2
+                exit 2
+            fi ;;
+        *) experimental_usage >&2; exit 2 ;;
+    esac
+
+    # Match the Core qualification lane, with no toolchain installer or
+    # dependency fetch. The operator must provision the toolchain/cache first.
+    required_rust=1.99.1
+    export RUSTUP_AUTO_INSTALL=0
+    rustc_path=$(command -v rustc || :)
+    cargo_path=$(command -v cargo || :)
+    rustc_version=
+    cargo_version=
+    if [ -n "$rustc_path" ] && [ -n "$cargo_path" ]; then
+        rustc_version=$("$rustc_path" --version 2>/dev/null || :)
+        cargo_version=$("$cargo_path" --version 2>/dev/null || :)
+    fi
+    case "$rustc_version:$cargo_version" in
+        "rustc $required_rust "*":cargo $required_rust "*) ;;
+        *)
+            printf 'mcp-lab: experimental CLI requires rustc and cargo %s on PATH.\n' "$required_rust" >&2
+            exit 1 ;;
+    esac
+    export RUSTC="$rustc_path" RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= CARGO_INCREMENTAL=0
+    exec "$cargo_path" run --frozen --release --quiet --jobs 2 \
+        --manifest-path experiments/core-rs/Cargo.toml -- "$@"
+fi
+
+# Do not discover or run a stale Python installation from this Rust-only tree.
+if [ ! -f src/mcp_lab/cli.py ]; then
+    printf '%s\n' 'mcp-lab: this checkout has no legacy Python runtime.' \
+        'Use ./mcp-lab --experimental-rust --help for the limited read-only Rust CLI.' >&2
+    exit 1
+fi
 
 # Per-install runtime: key the venv by the checkout so independent MCP Lab
 # installations on one host never share a global venv. MCP_LAB_VENV overrides.
