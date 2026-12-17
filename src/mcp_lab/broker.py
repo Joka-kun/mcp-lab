@@ -1546,7 +1546,9 @@ class BrokerService:
             if operation == "worker.cancel":
                 return self._cancel_worker(worker)
             if operation == "worker.status":
-                return {"worker_id": worker.worker_id, "state": worker.state, "exit_code": worker.exit_code}
+                # State and exit code form one lifecycle receipt.
+                with worker.lock:
+                    return {"worker_id": worker.worker_id, "state": worker.state, "exit_code": worker.exit_code}
             return self._result_payload(worker)
         raise BrokerError("unknown operation")
 

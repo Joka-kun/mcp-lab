@@ -2406,6 +2406,43 @@ class BrokerRegistryTests(_BrokerTestCase):
         service._workers[worker.worker_id] = worker
         return worker
 
+    def test_worker_status_waits_for_atomic_terminal_receipt(self):
+        service = self._service()
+        worker = _Worker(
+            worker_id="live", idempotency_key="key", request_digest="d",
+            container="c", workspace_id=self.workspace_id, image="fixture:latest",
+        )
+        service._workers[worker.worker_id] = worker
+        entered = threading.Event()
+        lock = threading.Lock()
+
+        class ObservedLock:
+            def __enter__(self):
+                entered.set()
+                lock.acquire()
+
+            def __exit__(self, *_):
+                lock.release()
+
+        worker.lock = ObservedLock()
+        replies = []
+
+        def read_status():
+            replies.append(service._dispatch("worker.status", {"worker_id": worker.worker_id}))
+
+        thread = threading.Thread(target=read_status)
+        with lock:
+            # Simulate the completion path between its two writes.
+            worker.state = "done"
+            thread.start()
+            attempted = entered.wait(1)
+            worker.exit_code = 0
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(attempted, "worker.status did not take the worker lock")
+        self.assertEqual(replies, [{"worker_id": "live", "state": "done", "exit_code": 0}])
+        self.assertFalse(worker.result_retrieved)
+
     def test_prune_evicts_consumed_results_before_unretrieved(self):
         service = self._service()
         total = _MAX_RETAINED_TERMINAL_WORKERS + 4
