@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::{
     Failure, Payload,
     capacity::global_slots,
-    fixture::{Directory, Fixture, WRITABLE_DATABASE},
+    fixture::{Directory, Fixture, SCHEMA, WRITABLE_DATABASE},
     resource_report::observe_validated_snapshot,
 };
 
@@ -51,7 +51,6 @@ const MAX_MANIFEST: u64 = 1024 * 1024;
 const STATE_DATABASE: &str = "state.sqlite3";
 // The spike has no absolute state path; restore compares against this stamp.
 const STATE_DIR_STAMP: &str = "/fixture-state";
-const SCHEMA_VERSION: i32 = 10;
 const MCP_INTERFACE_VERSION: i32 = 16;
 
 // ---------------------------------------------------------------------------
@@ -146,7 +145,7 @@ pub(super) fn status_payload(
         agent_side_developer_component_count: 0,
         qualified_developer_component_count: 0,
         registered_workspace_count: workspace_count,
-        schema_version: SCHEMA_VERSION,
+        schema_version: SCHEMA,
         mcp_interface_version: MCP_INTERFACE_VERSION,
         build_git_sha: option_env!("MCP_LAB_GIT_SHA").unwrap_or("unknown"),
         workflow_queued_runs: queued,
@@ -741,8 +740,7 @@ mod backup_tests {
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
         let db_path = root.join(database_name);
         let db = rusqlite::Connection::open(&db_path).unwrap();
-        db.pragma_update(None, "user_version", SCHEMA_VERSION)
-            .unwrap();
+        db.pragma_update(None, "user_version", SCHEMA).unwrap();
         db.execute_batch("CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES (1);")
             .unwrap();
         drop(db);
