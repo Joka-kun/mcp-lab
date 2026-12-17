@@ -179,13 +179,17 @@ class CgroupParsingTests(unittest.TestCase):
 
 class ReportTests(unittest.TestCase):
     def _report(self, *, quota, cores, cpuset=None, limit, current, available, free):
+        files = {
+            path: str(value) for path, value in (
+                ("/sys/fs/cgroup/memory.max", limit),
+                ("/sys/fs/cgroup/memory.current", current),
+            ) if value is not None
+        }
         with (
+            _fake_path(files),
             patch.object(resources, "cpu_quota_cpus", return_value=quota),
             patch.object(resources, "cpuset_count", return_value=cpuset),
             patch.object(resources, "effective_cpu_count", return_value=cores),
-            patch.object(resources, "_cgroup_memory_headroom",
-                         return_value=limit - current if limit is not None and current is not None
-                         else 0 if limit is not None else None),
             patch.object(resources, "memory_available_bytes", return_value=available),
             patch.object(resources, "disk_free_bytes", return_value=free),
         ):
@@ -214,6 +218,35 @@ class ReportTests(unittest.TestCase):
             "/sys/fs/cgroup/memory/tenant/memory.usage_in_bytes": str(GIB // 2),
         }):
             self.assertEqual(report(Path("/tmp/state")).memory_bytes, 384 * 1024**2)
+
+    def test_memory_headroom_respects_root_and_never_pairs_across_controllers(self):
+        for membership, base, limit, usage, unlimited in (
+            ("0::/tenant/job", "/sys/fs/cgroup", "memory.max", "memory.current", "max"),
+            ("5:memory:/tenant/job", "/sys/fs/cgroup/memory", "memory.limit_in_bytes",
+             "memory.usage_in_bytes", str(1 << 60)),
+        ):
+            files = {
+                "/proc/self/cgroup": membership,
+                f"{base}/tenant/job/{limit}": unlimited,
+                f"{base}/tenant/job/{usage}": str(GIB),
+                f"{base}/tenant/{limit}": str(8 * GIB),
+                f"{base}/tenant/{usage}": str(2 * GIB),
+                f"{base}/{limit}": str(4 * GIB),
+                f"{base}/{usage}": str(3 * GIB),
+                "/proc/meminfo": "MemAvailable: 16777216 kB",
+            }
+            with self.subTest(membership=membership), _fake_path(files):
+                self.assertEqual(report(Path("/tmp/state")).memory_bytes, GIB - HOST_RESERVE_BYTES)
+                files[f"{base}/{usage}"] = str(4 * GIB)
+                self.assertEqual(report(Path("/tmp/state")).memory_bytes, 0)
+                del files[f"{base}/{usage}"]
+                # A finite limit without its own usage does not establish capacity.
+                other_base, other_usage = (
+                    ("/sys/fs/cgroup/memory", "memory.usage_in_bytes")
+                    if base == "/sys/fs/cgroup" else ("/sys/fs/cgroup", "memory.current")
+                )
+                files[f"{other_base}/{other_usage}"] = "0"
+                self.assertEqual(report(Path("/tmp/state")).memory_bytes, 0)
 
     def test_cgroup_limit_minus_current_minus_reserve(self):
         result = self._report(
