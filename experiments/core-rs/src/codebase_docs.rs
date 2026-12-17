@@ -1732,19 +1732,47 @@ pub(super) fn codebase_trace(
 mod tests {
     use super::*;
 
+    // Fixtures are private and removed even when an assertion panics.
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new(prefix: &str) -> std::io::Result<Self> {
+            use std::os::unix::fs::DirBuilderExt;
+
+            let root = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+            std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+            Ok(Self(root))
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn temporary_fixture_is_private_and_removed_during_unwind() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = TestDirectory::new("mcp-lab-cbm-cleanup").unwrap();
+        let path = fixture.0.clone();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let caught = std::panic::catch_unwind(move || {
+            let _fixture = fixture;
+            panic!("simulated test failure");
+        });
+        assert!(caught.is_err());
+        assert!(!path.exists());
+    }
+
     #[test]
     fn git_snapshot_matches_trimmed_porcelain() -> Result<(), Failure> {
-        let root =
-            std::env::temp_dir().join(format!("mcp-lab-cbm-status-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root)?;
-        struct Cleanup<'a>(&'a Path);
-        impl Drop for Cleanup<'_> {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(self.0);
-            }
-        }
-        let _cleanup = Cleanup(&root);
-        let root = root.canonicalize()?;
+        let fixture = TestDirectory::new("mcp-lab-cbm-status")?;
+        let root = fixture.0.canonicalize()?;
         let git = |args: &[&str]| {
             let output = Command::new("git")
                 .args(args)
@@ -1788,9 +1816,8 @@ mod tests {
 
     #[test]
     fn git_snapshot_rejects_failed_status() {
-        let root = std::env::temp_dir().join(format!("mcp-lab-cbm-git-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
-        let root = root.canonicalize().unwrap();
+        let fixture = TestDirectory::new("mcp-lab-cbm-git").unwrap();
+        let root = fixture.0.canonicalize().unwrap();
         let git = |args: &[&str]| {
             Command::new("git")
                 .args(args)
@@ -1822,21 +1849,13 @@ mod tests {
         std::fs::write(root.join(".git/index"), b"broken index").unwrap();
         assert!(!git(&["status", "--porcelain=v1"]).status.success());
         let result = git_snapshot(&root);
-        std::fs::remove_dir_all(&root).unwrap();
         assert!(result.is_err(), "failed Git status is not a clean snapshot");
     }
 
     #[test]
     fn component_hash_streams_regular_files_and_rejects_unsafe_sizes() -> Result<(), Failure> {
-        let root = std::env::temp_dir().join(format!("mcp-lab-cbm-hash-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root)?;
-        struct Cleanup<'a>(&'a Path);
-        impl Drop for Cleanup<'_> {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(self.0);
-            }
-        }
-        let _cleanup = Cleanup(&root);
+        let fixture = TestDirectory::new("mcp-lab-cbm-hash")?;
+        let root = &fixture.0;
         let binary = root.join("binary");
         let bytes = vec![42; 200_000];
         std::fs::write(&binary, &bytes)?;
@@ -1847,7 +1866,7 @@ mod tests {
         let link = root.join("link");
         std::os::unix::fs::symlink(&binary, &link)?;
         assert!(hash_component_binary(&link).is_err());
-        assert!(hash_component_binary(&root).is_err());
+        assert!(hash_component_binary(root).is_err());
         let file = std::fs::File::create(&binary)?;
         assert!(hash_component_binary(&binary).is_err());
         file.set_len(512 * 1024 * 1024 + 1)?;
@@ -1940,8 +1959,8 @@ mod tests {
 
     #[test]
     fn receipt_is_atomically_published_at_its_canonical_path() {
-        let root = std::env::temp_dir().join(format!("mcp-lab-cbm-{}", uuid::Uuid::new_v4()));
-        let receipts = root.join("codebase-memory").join("receipts");
+        let fixture = TestDirectory::new("mcp-lab-cbm").unwrap();
+        let receipts = fixture.0.join("codebase-memory").join("receipts");
         std::fs::create_dir_all(&receipts).unwrap();
         let path = receipts.join("mcp-lab-0123456789abcdef.json");
 
@@ -1959,13 +1978,12 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect::<Vec<_>>();
         assert_eq!(entries, vec![path.file_name().unwrap().to_os_string()]);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn invalid_receipt_does_not_replace_the_last_valid_receipt() {
-        let root = std::env::temp_dir().join(format!("mcp-lab-cbm-{}", uuid::Uuid::new_v4()));
-        let receipts = root.join("codebase-memory").join("receipts");
+        let fixture = TestDirectory::new("mcp-lab-cbm").unwrap();
+        let receipts = fixture.0.join("codebase-memory").join("receipts");
         std::fs::create_dir_all(&receipts).unwrap();
         let path = receipts.join("mcp-lab-0123456789abcdef.json");
 
@@ -1974,7 +1992,6 @@ mod tests {
         let invalid = json!({"schema_version": 999});
         assert!(write_receipt(&path, &invalid).is_err());
         assert_eq!(read_receipt(&path).unwrap(), Some(valid));
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
