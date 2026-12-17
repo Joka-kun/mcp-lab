@@ -435,6 +435,9 @@ class ProjectCatalogParity(unittest.TestCase):
 
             with server("rust", rust) as (session, _):
                 before = result_rows(database)
+                stale_staging = catalog / "Group" / (".mcp-import-" + "a" * 32)
+                stale_staging.mkdir()
+                (stale_staging / "partial").write_text("incomplete clone", encoding="utf-8")
                 for destination in ("../../escaped-import/Imported", "escape"):
                     reply = call(session, "project_import", {
                         "name": "Escaped import",
@@ -445,6 +448,34 @@ class ProjectCatalogParity(unittest.TestCase):
                     self.assertTrue(reply["isError"], (destination, reply))
                     self.assertEqual(result_rows(database), before)
                 self.assertFalse(escaped_import.exists())
+
+                failed_import = call(session, "project_import", {
+                    "name": "Injected fail",
+                    "source": str(paths["outside"]),
+                    "destination": "Group/ImportFailure",
+                    "confirmed": True,
+                })
+                self.assertTrue(failed_import["isError"])
+                self.assertEqual(result_rows(database), before)
+                self.assertFalse((catalog / "Group" / "ImportFailure").exists())
+                self.assertFalse(stale_staging.exists())
+                self.assertFalse(any(
+                    entry.name.startswith(".mcp-import-")
+                    for entry in (catalog / "Group").iterdir()
+                ))
+
+                # Simulate a crash after publish but before registry commit:
+                # a retry must recognize the same repository and finish attachment.
+                recovered_path = catalog / "Group" / "RecoveredAfterCrash"
+                shutil.copytree(paths["outside"], recovered_path)
+                recovered = call(session, "project_import", {
+                    "name": "Recovered after crash",
+                    "source": str(paths["outside"]),
+                    "destination": "Group/RecoveredAfterCrash",
+                    "confirmed": True,
+                })
+                self.assertFalse(recovered["isError"], recovered)
+                self.assertEqual(recovered["structuredContent"]["status"], "existing")
 
                 imported = call(session, "project_import", {
                     "name": "Safe imported project",

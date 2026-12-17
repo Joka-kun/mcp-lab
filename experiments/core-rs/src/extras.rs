@@ -1511,6 +1511,116 @@ struct CatalogTarget {
     leaf: String,
 }
 
+fn catalog_import_lock(parent: &Directory) -> Result<std::fs::File, Failure> {
+    let fd = openat(
+        parent.fd(),
+        ".mcp-import.lock",
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let file = std::fs::File::from(fd);
+    let info = fstat(&file)?;
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_uid != rustix::process::getuid().as_raw()
+        || info.st_nlink != 1
+        || info.st_mode & 0o077 != 0
+    {
+        return Err("project import lock is unsafe".into());
+    }
+    file.try_lock()
+        .map_err(|_| "another project import is in progress")?;
+    Ok(file)
+}
+
+fn cleanup_stale_imports(parent: &Directory, parent_path: &Path) -> Result<(), Failure> {
+    for entry in parent.entries()? {
+        let entry = entry?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let Some(suffix) = name.strip_prefix(".mcp-import-") else {
+            continue;
+        };
+        if suffix.len() != 32
+            || !suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            continue;
+        }
+        let path = parent_path.join(name);
+        match fs::remove_dir_all(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
+                fs::remove_file(path)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+struct ImportStaging<'a> {
+    parent: &'a Directory,
+    final_leaf: String,
+    staging_leaf: String,
+    staging_path: PathBuf,
+    published: bool,
+    committed: bool,
+}
+
+impl<'a> ImportStaging<'a> {
+    fn new(
+        parent: &'a Directory,
+        final_leaf: &str,
+        staging_leaf: String,
+        staging_path: PathBuf,
+    ) -> Self {
+        Self {
+            parent,
+            final_leaf: final_leaf.to_owned(),
+            staging_leaf,
+            staging_path,
+            published: false,
+            committed: false,
+        }
+    }
+
+    fn rollback(&mut self) -> Result<(), Failure> {
+        if self.committed {
+            return Ok(());
+        }
+        if self.published {
+            renameat(
+                self.parent.fd(),
+                self.final_leaf.as_str(),
+                self.parent.fd(),
+                self.staging_leaf.as_str(),
+            )?;
+            self.published = false;
+        }
+        match fs::remove_dir_all(&self.staging_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.committed = true;
+        Ok(())
+    }
+
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for ImportStaging<'_> {
+    fn drop(&mut self) {
+        let _ = self.rollback();
+    }
+}
+
 // Catalog paths are deliberately shallow and descriptor-relative. A lexical
 // prefix check alone accepts ".." components and follows symlinked parents.
 fn catalog_target(
@@ -1629,6 +1739,10 @@ pub(super) fn project_import(
     let (display, name_key) = name(&request.name).map_err(|error| error.0)?;
     let requested_destination = request.destination.as_deref().unwrap_or(&display);
     let target = catalog_target(fixture, requested_destination, true)?;
+    let parent_path = target.path.parent().ok_or("import destination has no parent")?;
+    let _catalog_lock = catalog_import_lock(&target.parent)?;
+    cleanup_stale_imports(&target.parent, parent_path)?;
+    let mut staging_guard = None;
     let (result, imported_gitdir) = if target.parent.lexists(&target.leaf)? {
         let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
         let gitdir = optional_closed_subdir(&target_dir, ".git")?
@@ -1669,12 +1783,20 @@ pub(super) fn project_import(
         }
         (serde_json::json!({"status": "existing"}), gitdir)
     } else {
+        let staging_leaf = format!(".mcp-import-{}", Uuid::new_v4().simple());
+        let staging_path = parent_path.join(&staging_leaf);
+        let mut guard = ImportStaging::new(
+            &target.parent,
+            &target.leaf,
+            staging_leaf.clone(),
+            staging_path.clone(),
+        );
         let mut arguments: Vec<&str> = vec!["clone", "--no-single-branch"];
         if let Some(branch) = &request.branch {
             branch_name(branch, "branch")?;
             arguments.extend(["--branch", branch]);
         }
-        arguments.extend(["--", &request.source, &target.leaf]);
+        arguments.extend(["--", &request.source, staging_leaf.as_str()]);
         let parent_fd = target.parent.fd().as_raw_fd().to_string();
         let mut command = Command::new("/usr/bin/bwrap");
         let (loader, libs) = git_libraries()?;
@@ -1740,17 +1862,30 @@ pub(super) fn project_import(
         if output.returncode != 0 {
             return Err(format!("Git clone failed: {}", output.stderr.trim()).into());
         }
-        let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
-        let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
+        let staging_dir = target.parent.closed_subdir(Path::new(&staging_leaf))?;
+        let staging_gitdir = staging_dir.closed_subdir(Path::new(".git"))?;
         let root_commit = sha(git_checked_worktree(
-            &target.path,
-            &gitdir,
-            &target_dir,
+            &staging_path,
+            &staging_gitdir,
+            &staging_dir,
             &["rev-list", "--max-parents=0", "HEAD"],
         )?
         .split_whitespace()
         .next()
         .ok_or("imported repository lost its history")?)?;
+        renameat(
+            target.parent.fd(),
+            staging_leaf.as_str(),
+            target.parent.fd(),
+            target.leaf.as_str(),
+        )?;
+        guard.published = true;
+        let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+        let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
+        if !gitdir.same_directory(&staging_gitdir)? {
+            return Err("published import changed identity".into());
+        }
+        staging_guard = Some(guard);
         (
             serde_json::json!({
                 "status": "imported",
@@ -1769,9 +1904,25 @@ pub(super) fn project_import(
     if !verified_gitdir.same_directory(&imported_gitdir)? {
         return Err("import destination changed during operation".into());
     }
-    let workspace = fixture.write(|tx| {
+    let workspace = match fixture.write(|tx| {
         workspace_for_attachment(tx, &target.path.display().to_string(), &display, &name_key)
-    })?;
+    }) {
+        Ok(workspace) => workspace,
+        Err(error) => {
+            if let Some(guard) = staging_guard.as_mut() {
+                if let Err(rollback_error) = guard.rollback() {
+                    return Err(format!(
+                        "project import registration failed ({error}); filesystem rollback failed ({rollback_error})"
+                    )
+                    .into());
+                }
+            }
+            return Err(error);
+        }
+    };
+    if let Some(guard) = staging_guard.as_mut() {
+        guard.commit();
+    }
     let mut result = result.as_object().cloned().unwrap_or_default();
     result.insert("workspace_id".into(), serde_json::json!(workspace.id));
     result.insert(
