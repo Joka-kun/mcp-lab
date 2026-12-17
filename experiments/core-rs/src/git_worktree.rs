@@ -149,10 +149,18 @@ fn parse_status<'a>(
     raw: &'a str,
     detail: &str,
 ) -> Result<(Vec<StatusChange<'a>>, bool), ReadError> {
-    let mut entries = raw.split('\0');
     let mut changes = Vec::new();
     let mut truncated = detail != "all";
-    while let Some(entry) = entries.next().filter(|entry| !entry.is_empty()) {
+    if raw.is_empty() {
+        return Ok((changes, truncated));
+    }
+    // Porcelain -z terminates every record with NUL. Strip exactly the
+    // final delimiter; an empty record inside the stream is not end-of-data.
+    let records = raw
+        .strip_suffix('\0')
+        .ok_or(ReadError("Git returned an invalid porcelain status entry"))?;
+    let mut entries = records.split('\0');
+    while let Some(entry) = entries.next() {
         let bytes = entry.as_bytes();
         if bytes.len() < 4 || !bytes[..2].is_ascii() || bytes[2] != b' ' {
             return Err(ReadError("Git returned an invalid porcelain status entry"));
@@ -176,7 +184,7 @@ fn parse_status<'a>(
             untracked: xy == "??",
         });
         if changes.len() >= MAX_STATUS {
-            truncated = truncated || entries.any(|entry| !entry.is_empty());
+            truncated = truncated || entries.next().is_some();
             break;
         }
     }
@@ -304,6 +312,12 @@ mod tests {
             "??xfile\0",
             "R  renamed\0",
             "?? bad\npath\0",
+            "?? unterminated",
+            "\0",
+            "?? visible\0\0",
+            "\0?? hidden\0",
+            "?? visible\0\0?? hidden\0",
+            "R  renamed\0old",
         ] {
             assert!(parse_status(raw, "all").is_err(), "{raw:?}");
         }
