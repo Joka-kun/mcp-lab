@@ -202,6 +202,10 @@ impl Store {
     }
 
     fn save(&self) -> Result<(), Failure> {
+        self.save_with_limit(MAX_STORE_BYTES)
+    }
+
+    fn save_with_limit(&self, limit: usize) -> Result<(), Failure> {
         use rustix::fs::{AtFlags, Mode, OFlags, openat, renameat, unlinkat};
         use std::{
             fs::File,
@@ -221,7 +225,7 @@ impl Store {
             // byte ceiling as load. No full-size serialized copy in RAM.
             {
                 let mut buffered = BufWriter::with_capacity(64 * 1024, &mut output);
-                write_tasks(&mut buffered, &self.tasks)?;
+                write_tasks(&mut buffered, &self.tasks, limit.min(MAX_STORE_BYTES))?;
                 buffered.flush()?;
             }
             output.sync_all()?;
@@ -254,9 +258,13 @@ impl Store {
 
 const MAX_STORE_BYTES: usize = 8 * 1024 * 1024;
 
-fn write_tasks(output: &mut impl std::io::Write, tasks: &[Task]) -> Result<(), Failure> {
+fn write_tasks(
+    output: &mut impl std::io::Write,
+    tasks: &[Task],
+    limit: usize,
+) -> Result<(), Failure> {
     use std::io;
-    crate::write_json_bounded(output, tasks, MAX_STORE_BYTES).map_err(|error| {
+    crate::write_json_bounded(output, tasks, limit).map_err(|error| {
         if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
             err("task fixture exceeds limit")
         } else {
@@ -1337,6 +1345,32 @@ mod tests {
     }
 
     #[test]
+    fn production_store_ceiling_counts_encoded_bytes_without_disk() -> Result<(), Failure> {
+        let mut item = task("ml-a", "open", &[]);
+        let overhead = serde_json::to_vec(std::slice::from_ref(&item))?.len();
+        item.notes = "x".repeat(MAX_STORE_BYTES - overhead);
+        write_tasks(
+            &mut std::io::sink(),
+            std::slice::from_ref(&item),
+            MAX_STORE_BYTES,
+        )?;
+        item.notes.push('x');
+        assert_eq!(
+            write_tasks(
+                &mut std::io::sink(),
+                std::slice::from_ref(&item),
+                MAX_STORE_BYTES
+            )
+            .unwrap_err()
+            .to_string(),
+            "task fixture exceeds limit"
+        );
+        item.notes = "\n".repeat(MAX_STORE_BYTES / 2);
+        assert!(write_tasks(&mut std::io::sink(), &[item], MAX_STORE_BYTES).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn oversized_store_save_keeps_previous_file_and_cleans_temp() -> Result<(), Failure> {
         use std::os::unix::fs::DirBuilderExt;
         let path = std::env::temp_dir().join(format!(
@@ -1361,8 +1395,10 @@ mod tests {
         let saved = std::fs::read(path.join("store/issues.json"))?;
         assert_eq!(saved, serde_json::to_vec(&store.tasks)?);
         // Escaping expands the actual serialized size, not merely source length.
-        store.tasks[0].notes = "\n".repeat(MAX_STORE_BYTES / 2);
-        let refused = store.save();
+        // Exercise atomic rollback with only 4 KiB on disk.
+        let limit = 4096;
+        store.tasks[0].notes = "\n".repeat(limit / 2);
+        let refused = store.save_with_limit(limit);
         assert_eq!(
             refused.err().unwrap().to_string(),
             "task fixture exceeds limit"
