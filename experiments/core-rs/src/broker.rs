@@ -14,7 +14,7 @@ use std::{
     process::Command,
     sync::{Arc, Mutex, mpsc},
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 use crate::Failure;
 
 const MAX_LINE: usize = 4 << 20;
+const IPC_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+const CONTROL_CONNECTION_RESERVE: u64 = 16;
 // Worst-case JSON escaping of two retained streams fits the response frame.
 const MAX_WORKER_STREAM: usize = 256 << 10;
 const MAX_ARGV: usize = 64;
@@ -767,11 +769,13 @@ struct Totals {
     pids: u64,
 }
 
-fn read_frame(stream: &mut impl Read) -> Result<Vec<u8>, Failure> {
+fn read_frame(
+    mut read_chunk: impl FnMut(&mut [u8]) -> std::io::Result<usize>,
+) -> Result<Vec<u8>, Failure> {
     let mut frame = Vec::with_capacity(256);
     let mut chunk = [0_u8; 8192];
     loop {
-        let read = stream.read(&mut chunk)?;
+        let read = read_chunk(&mut chunk)?;
         if read == 0 {
             return Err(broker_error(
                 "protocol",
@@ -788,6 +792,38 @@ fn read_frame(stream: &mut impl Read) -> Result<Vec<u8>, Failure> {
             return Ok(frame);
         }
     }
+}
+
+fn read_socket_frame(stream: &mut UnixStream, timeout: Duration) -> Result<Vec<u8>, Failure> {
+    let deadline = Instant::now() + timeout;
+    read_frame(|chunk| {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "frame deadline exceeded",
+            ));
+        }
+        stream.set_read_timeout(Some(remaining))?;
+        stream.read(chunk)
+    })
+}
+
+fn connection_capacity(config: &BrokerConfig) -> usize {
+    let worker_slots = (config.max_total_pids / RUN_PIDS_LIMIT).max(1);
+    // Keep the existing soft fd limit; reserve descriptors for subprocesses.
+    let fd_slots = rustix::process::getrlimit(rustix::process::Resource::Nofile)
+        .current
+        .map_or(worker_slots, |soft| soft.saturating_sub(128) / 32);
+    let automatic = worker_slots
+        .min(fd_slots)
+        .saturating_add(CONTROL_CONNECTION_RESERVE);
+    let capacity = if config.max_connections == 0 {
+        automatic
+    } else {
+        (config.max_connections as u64).min(fd_slots.saturating_add(CONTROL_CONNECTION_RESERVE))
+    };
+    usize::try_from(capacity).unwrap_or(usize::MAX)
 }
 
 #[cfg(target_os = "linux")]
@@ -986,6 +1022,7 @@ fn run_inner(args: &[std::ffi::OsString], ready: Option<mpsc::Sender<()>>, herme
             config.max_total_pids = n;
         }
     }
+    config.max_connections = connection_capacity(&config);
     if let Err(error) = std::fs::create_dir_all(&config.data_dir) {
         eprintln!("mcp-lab: could not create broker data dir: {error}");
         return 1;
@@ -1065,27 +1102,17 @@ fn run_inner(args: &[std::ffi::OsString], ready: Option<mpsc::Sender<()>>, herme
                 let _ = thread::Builder::new().spawn(move || {
                     let broker = &permit.0;
                     let peer = peer_uid(&stream);
-                    match read_frame(&mut stream) {
+                    let response = match read_socket_frame(&mut stream, IPC_FRAME_TIMEOUT) {
                         Ok(frame) => match crate::parse_unique_json(&frame) {
-                            Ok(request) => {
-                                let response = broker.handle(&request, peer);
-                                let mut out = serde_json::to_vec(&response).unwrap_or_default();
-                                out.push(b'\n');
-                                let _ = stream.write_all(&out);
-                            }
-                            Err(_) => {
-                                let response = json!({ "ok": false, "error": { "code": "protocol", "message": "invalid JSON request" } });
-                                let mut out = serde_json::to_vec(&response).unwrap_or_default();
-                                out.push(b'\n');
-                                let _ = stream.write_all(&out);
-                            }
+                            Ok(request) => broker.handle(&request, peer),
+                            Err(_) => json!({ "ok": false, "error": { "code": "protocol", "message": "invalid JSON request" } }),
                         },
-                        Err(error) => {
-                            let response = json!({ "ok": false, "error": { "code": "protocol", "message": error.to_string() } });
-                            let mut out = serde_json::to_vec(&response).unwrap_or_default();
-                            out.push(b'\n');
-                            let _ = stream.write_all(&out);
-                        }
+                        Err(error) => json!({ "ok": false, "error": { "code": "protocol", "message": error.to_string() } }),
+                    };
+                    let mut out = serde_json::to_vec(&response).unwrap_or_default();
+                    out.push(b'\n');
+                    if stream.set_write_timeout(Some(IPC_FRAME_TIMEOUT)).is_ok() {
+                        let _ = stream.write_all(&out);
                     }
                     drop(permit);
                     let _ = stream.shutdown(Shutdown::Both);
@@ -1271,13 +1298,46 @@ mod tests {
             let mut data = vec![b'x'; len];
             data.push(b'\n');
             let mut input = std::io::Cursor::new(data);
-            let result = read_frame(&mut input);
+            let result = read_frame(|chunk| input.read(chunk));
             if accepted {
                 assert_eq!(result.unwrap().len(), len);
             } else {
                 assert!(result.unwrap_err().to_string().contains("size limit"));
             }
         }
+    }
+
+    #[test]
+    fn automatic_connection_capacity_reserves_management_slots() {
+        let mut broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, 8 << 30, 256, 0);
+        let capacity = connection_capacity(&broker.config);
+        assert!((16..=20).contains(&capacity));
+        broker.config.max_connections = capacity;
+        let broker = Arc::new(broker);
+        let permits: Vec<_> = (0..capacity)
+            .map(|_| broker.reserve_connection().unwrap())
+            .collect();
+        assert!(broker.reserve_connection().is_none());
+        drop(permits);
+        assert!(broker.reserve_connection().is_some());
+    }
+
+    #[test]
+    fn incomplete_frame_has_an_absolute_deadline() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let writer = thread::spawn(move || {
+            for _ in 0..100 {
+                if client.write_all(b"x").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let started = Instant::now();
+        assert!(read_socket_frame(&mut server, Duration::from_millis(50)).is_err());
+        assert!(started.elapsed() < Duration::from_millis(400));
+        drop(server);
+        writer.join().unwrap();
     }
 
     #[test]
