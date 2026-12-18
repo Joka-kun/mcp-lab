@@ -2954,8 +2954,7 @@ async fn main() -> Result<(), Failure> {
             // Sources are available whenever the operator supplied
             // MCP_LAB_PROJECTS_ROOT (any live mode), or for the workspace
             // read-only scope which always requires it.
-            let sources = workspace_reads
-                || env::var_os("MCP_LAB_PROJECTS_ROOT").is_some();
+            let sources = workspace_reads || env::var_os("MCP_LAB_PROJECTS_ROOT").is_some();
             observer::Observer::configured(sources)
         })
         .transpose()?
