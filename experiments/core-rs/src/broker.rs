@@ -1020,11 +1020,11 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
                 )
             }
             "--rootless-worker-user" => rootless_worker_user = Some(next()?),
-            "--rootless-worker-group-add" => rootless_worker_groups.push(
-                next()?
-                    .parse()
-                    .map_err(|_| broker_error("invalid", "rootless worker group must be numeric"))?,
-            ),
+            "--rootless-worker-group-add" => {
+                rootless_worker_groups.push(next()?.parse().map_err(|_| {
+                    broker_error("invalid", "rootless worker group must be numeric")
+                })?)
+            }
             _ => {
                 return Err(broker_error(
                     "invalid",
