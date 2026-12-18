@@ -55,6 +55,8 @@ services:
       # Optional absolute executable path inside the selected worker image; no default is supplied.
       # The registered-project catalog path, identical to the bind source, so
       # catalog Git ownership exceptions resolve inside Core.
+      MCP_LAB_PROJECTS_UID: ${MCP_LAB_PROJECTS_UID:-}
+      MCP_LAB_EXECUTION_ROOT: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
       MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
       # Optional targeted Git safe.directory exceptions for deployments whose
       # workspace repositories are owned by a different user than Core/Broker.

@@ -46,6 +46,23 @@ struct ReaderState {
 // never a shared writer. The registry and Broker directories are private.
 // NO_SYMLINKS applies to the whole walk, not just the final component.
 pub(super) fn operator_directory(path: &Path, private: bool) -> Result<Directory, Failure> {
+    trusted_directory(path, private, None)
+}
+
+fn projects_directory(path: &Path) -> Result<Directory, Failure> {
+    let owner = match env::var("MCP_LAB_PROJECTS_UID") {
+        Ok(v) if !v.is_empty() => Some(v.parse::<u32>()?),
+        Err(env::VarError::NotUnicode(_)) => return Err("invalid projects UID".into()),
+        _ => None,
+    };
+    trusted_directory(path, false, owner)
+}
+
+fn trusted_directory(
+    path: &Path,
+    private: bool,
+    projects_uid: Option<u32>,
+) -> Result<Directory, Failure> {
     let fd = openat2(
         CWD,
         path,
@@ -55,7 +72,14 @@ pub(super) fn operator_directory(path: &Path, private: bool) -> Result<Directory
     )?;
     let stat = fstat(&fd)?;
     let forbidden = if private { 0o077 } else { 0o022 };
-    if stat.st_uid != getuid().as_raw() || stat.st_mode & forbidden != 0 {
+    // Only the explicitly selected, read-only source mount may have a different owner.
+    let permitted = stat.st_uid == getuid().as_raw()
+        || (!private
+            && projects_uid == Some(stat.st_uid)
+            && rustix::fs::fstatvfs(&fd)?
+                .f_flag
+                .contains(rustix::fs::StatVfsMountFlags::RDONLY));
+    if !permitted || stat.st_mode & forbidden != 0 {
         return Err("untrusted operator directory".into());
     }
     Ok(Directory::from_fd(fd))
@@ -84,7 +108,7 @@ fn live_resolve(
     id: &str,
 ) -> Result<(String, PathBuf, Directory), Failure> {
     let resolve = |path: &Path| -> Result<Option<Directory>, Failure> {
-        let current = operator_directory(base, false)?;
+        let current = projects_directory(base)?;
         if !sources.same_directory(&current)? {
             return Err("workspace root changed".into());
         }
@@ -314,7 +338,7 @@ impl Observer {
             if path.starts_with(&registry.path) || registry.path.starts_with(&path) {
                 return Err("workspace root and registry must be separate".into());
             }
-            let dir = operator_directory(&path, false)?;
+            let dir = projects_directory(&path)?;
             Some((path, dir))
         } else {
             None
@@ -486,7 +510,7 @@ impl Observer {
         }
         self.registry.read(|db, root| {
             let resolve = |path: &Path| -> Result<Option<Directory>, Failure> {
-                let current = operator_directory(base, false)?;
+                let current = projects_directory(base)?;
                 if !sources.same_directory(&current)? {
                     return Err("workspace root changed".into());
                 }
@@ -538,7 +562,7 @@ impl Observer {
     ) -> Result<Option<crate::openspec::Selected>, Failure> {
         let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
         let resolve = |path: &Path| -> Result<Option<Directory>, Failure> {
-            let current = operator_directory(base, false)?;
+            let current = projects_directory(base)?;
             if !sources.same_directory(&current)? {
                 return Err("workspace root changed".into());
             }

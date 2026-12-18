@@ -41,6 +41,7 @@ mod sessions;
 mod skills;
 mod store_migration;
 mod test_profiles;
+mod verify_worker;
 mod workflow_results;
 mod workflow_runs;
 mod workspace_cli;
@@ -2884,6 +2885,13 @@ impl ServerHandler for Spike {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
     let argv: Vec<std::ffi::OsString> = env::args_os().skip(1).collect();
+    if argv.first().is_some_and(|a| a == "verify-worker") {
+        return verify_worker::run(
+            argv.last()
+                .and_then(|a| a.to_str())
+                .ok_or("missing run id")?,
+        );
+    }
     if argv == ["registry", "stage-v10"] {
         return registry_init::stage_v10(std::path::Path::new("/state"));
     }

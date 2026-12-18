@@ -195,7 +195,11 @@ impl<'a> Fixture<'a> {
     /// otherwise None. Workspace-relative resolution in live mode must use the
     /// source scope, never the registry directory.
     pub(super) fn live_source_base(&self) -> Option<(&Path, &Directory)> {
-        self.live.as_ref().and_then(|live| live.sources.as_ref().map(|(base, dir)| (base.as_path(), dir)))
+        self.live.as_ref().and_then(|live| {
+            live.sources
+                .as_ref()
+                .map(|(base, dir)| (base.as_path(), dir))
+        })
     }
 
     pub(super) fn workspace_is_dir(&self, path: &Path) -> Result<bool, Failure> {

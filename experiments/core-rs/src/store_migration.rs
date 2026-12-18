@@ -520,7 +520,9 @@ pub(super) fn rename_path(
     source: &Path,
     target: &Path,
 ) -> Result<(), Failure> {
-    let base_path = fixture.live_source_base().map_or(fixture.path(), |(b, _)| b);
+    let base_path = fixture
+        .live_source_base()
+        .map_or(fixture.path(), |(b, _)| b);
     let source_relative = source
         .strip_prefix(base_path)
         .or_else(|_| source.strip_prefix(fixture.path()))
@@ -623,7 +625,9 @@ fn remove_tree_contents(directory: &Directory, depth: usize) -> Result<(), Failu
 }
 
 pub(super) fn remove_tree_path(fixture: &Fixture<'_>, path: &Path) -> Result<(), Failure> {
-    let base_path = fixture.live_source_base().map_or(fixture.path(), |(b, _)| b);
+    let base_path = fixture
+        .live_source_base()
+        .map_or(fixture.path(), |(b, _)| b);
     let relative = path
         .strip_prefix(base_path)
         .or_else(|_| path.strip_prefix(fixture.path()))

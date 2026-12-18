@@ -233,7 +233,7 @@ pub(super) fn dev_claim(
     let run_id = uuid::Uuid::new_v4().simple().to_string();
     let attempt_id = uuid::Uuid::new_v4().simple().to_string();
     let receipt = json!({
-        "id": run_id, "status": "running", "beads_task": task_id,
+        "id": run_id, "status": "running", "beads_task": task_id,"profile_id":args.get("profile_id"),
         "workspace_id": workspace_id, "beads_principal": agent_id,
         "attempts": [{
             "id": attempt_id, "revision": 1, "patch": null, "status": "running",
@@ -496,7 +496,15 @@ pub(super) fn dev_publish_local(
         .as_str()
         .ok_or("run has no verified tree to publish")?
         .to_owned();
-    let (commit, tree, base) = publish_local_commit(&root, &patch, &branch, &verified_tree)?;
+    let (commit, tree, base) = publish_local_commit(
+        &root,
+        &patch,
+        &branch,
+        &verified_tree,
+        receipt["base_commit"]
+            .as_str()
+            .ok_or("missing verified base")?,
+    )?;
     update_run(fixture, run_id, "published", |value| {
         value["local_publication"] = json!({
             "branch": branch,
@@ -522,6 +530,7 @@ fn publish_local_commit(
     patch: &str,
     branch: &str,
     expected_tree: &str,
+    expected_base: &str,
 ) -> Result<(String, String, String), Failure> {
     use std::{
         io::Write,
@@ -584,6 +593,9 @@ fn publish_local_commit(
         .into());
     }
     let base = run(&["-C", root, "rev-parse", "HEAD"], &[])?;
+    if base != expected_base {
+        return Err("workspace HEAD moved".into());
+    }
     let commit = run(
         &[
             "-C",
@@ -615,10 +627,7 @@ fn publish_local_commit(
     } else {
         previous
     };
-    run(
-        &["-C", root, "update-ref", &ref_name, &commit, &old],
-        &[],
-    )?;
+    run(&["-C", root, "update-ref", &ref_name, &commit, &old], &[])?;
     let _ = std::fs::remove_file(&index);
     Ok((commit, tree, base))
 }

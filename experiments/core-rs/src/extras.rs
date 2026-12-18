@@ -2343,13 +2343,18 @@ pub(super) fn project_import(
     fixture.require_writable()?;
     let (display, name_key) = name(&request.name).map_err(|error| error.0)?;
     let source_path = PathBuf::from(checked_path(request.source.clone())?);
-    let source_scope = fixture
-        .path()
-        .parent()
-        .ok_or("import fixture has no parent")?;
-    let source_fixture = Fixture::open_disposable(source_scope, false)?;
-    let source_relative = source_path.strip_prefix(source_scope)?;
-    let source_root = source_fixture.root().closed_subdir(source_relative)?;
+    let source_root = if let Some((base, dir)) = fixture.live_source_base() {
+        dir.closed_subdir(source_path.strip_prefix(base)?)?
+    } else {
+        let source_scope = fixture
+            .path()
+            .parent()
+            .ok_or("import fixture has no parent")?;
+        let source_fixture = Fixture::open_disposable(source_scope, false)?;
+        source_fixture
+            .root()
+            .closed_subdir(source_path.strip_prefix(source_scope)?)?
+    };
     let source_git = source_root.closed_subdir(Path::new(".git"))?;
     let source_commit = sha(git_checked(
         &source_path,
@@ -2655,11 +2660,14 @@ pub(super) fn project_move(
     let source_relative = source_parent_path
         .strip_prefix(&catalog_path)
         .map_err(|_| "registered repository is outside the project catalog")?;
-    let source_parent = if source_relative.as_os_str().is_empty() || source_relative == Path::new(".") {
-        fixture.catalog_directory()?
-    } else {
-        fixture.catalog_directory()?.closed_subdir(source_relative)?
-    };
+    let source_parent =
+        if source_relative.as_os_str().is_empty() || source_relative == Path::new(".") {
+            fixture.catalog_directory()?
+        } else {
+            fixture
+                .catalog_directory()?
+                .closed_subdir(source_relative)?
+        };
     let source_leaf = repo
         .root
         .file_name()

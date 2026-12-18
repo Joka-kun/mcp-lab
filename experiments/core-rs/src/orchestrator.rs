@@ -174,7 +174,7 @@ fn effective_capacity(
 /// `dispatch_wait.retry_after` in the future marks a stuck/backing-off run and
 /// is excluded until it elapses.
 const RECOVERABLE: &str = "SELECT id, json_extract(payload, '$.dispatch_wait.retry_after') \
-     FROM workflow_runs WHERE status IN ('queued','running','submitted') ORDER BY id LIMIT ?1 OFFSET ?2";
+     FROM workflow_runs WHERE status IN ('queued','running','submitted') AND (status!='running' OR json_extract(payload,'$.attempts[#-1].patch') IS NOT NULL OR json_extract(payload,'$.beads_task') IS NULL) ORDER BY id LIMIT ?1 OFFSET ?2";
 
 fn scan_recoverable(registry: &Registry, page: usize) -> Result<Vec<String>, Failure> {
     let offset = (page * MAX_RUNS_PER_SCAN) as i64;
@@ -212,10 +212,7 @@ fn chrono_now_secs() -> i64 {
 /// the run payload, never the run id.
 fn worker_start_request(run_id: &str, workspace_id: &str, opts: &Options) -> Value {
     let image = opts.worker_image.as_deref().unwrap_or("mcp-lab:local");
-    let executor = opts
-        .executor
-        .as_deref()
-        .unwrap_or("/usr/bin/mcp-lab-worker");
+    let executor = opts.executor.as_deref().unwrap_or("verify-worker");
     let mut argv = vec![executor.to_string()];
     if opts.check {
         argv.push("--check".to_string());
@@ -252,7 +249,19 @@ fn execution_root(registry: &Registry) -> PathBuf {
 
 /// Stage the run's latest patch as the worker input file the broker copies
 /// into the attempt directory. Missing patches stage an empty input.
-fn stage_run_input(registry: &Registry, run_id: &str) -> Result<(), Failure> {
+fn stage_run_input(
+    registry: &Registry,
+    run_id: &str,
+    request: &mut Value,
+    custom: bool,
+) -> Result<Option<String>, Failure> {
+    if run_id.is_empty()
+        || !run_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("invalid run path".into());
+    }
     let input = execution_root(registry)
         .join("runs")
         .join(run_id)
@@ -278,7 +287,24 @@ fn stage_run_input(registry: &Registry, run_id: &str) -> Result<(), Failure> {
         })
         .unwrap_or_default();
     std::fs::write(&input, patch)?;
-    Ok(())
+    if custom {
+        return Ok(None);
+    }
+    let (expected, base) = crate::verify_worker::prepare(
+        registry,
+        &serde_json::from_str(&payload)?,
+        input.parent().ok_or("invalid stage")?,
+        request["image"].as_str().ok_or("missing image")?,
+    )?;
+    registry.write(|db, _| {
+        db.execute(
+            "UPDATE workflow_runs SET payload=json_set(payload,'$.base_commit',?1) WHERE id=?2",
+            rusqlite::params![base, run_id],
+        )?;
+        Ok(())
+    })?;
+    request["inputs"] = json!(["input", "job", "pack"].map(|name| format!("runs/{run_id}/{name}")));
+    Ok(Some(expected))
 }
 
 /// One reliable broker round-trip over the operator Unix socket: newline-
@@ -347,8 +373,8 @@ fn broker_request_deadline(
 
 /// Validate the broker's ok/result/error envelope and return the result object.
 fn decode_broker_envelope(frame: &[u8]) -> Result<Value, Failure> {
-    let reply: Value = serde_json::from_slice(frame)
-        .map_err(|_| "broker reply is not valid JSON".to_string())?;
+    let reply: Value =
+        serde_json::from_slice(frame).map_err(|_| "broker reply is not valid JSON".to_string())?;
     match reply.get("ok").and_then(Value::as_bool) {
         Some(true) => reply
             .get("result")
@@ -361,8 +387,10 @@ fn decode_broker_envelope(frame: &[u8]) -> Result<Value, Failure> {
                 .filter(|error| error.is_object())
                 .ok_or_else(|| "broker error reply is missing an error object".to_string())?;
             let code = error.get("code").and_then(Value::as_str).unwrap_or("error");
-            let message =
-                error.get("message").and_then(Value::as_str).unwrap_or("broker error");
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("broker error");
             Err(format!("{code}: {message}").into())
         }
         None => Err("broker reply is not an ok/result envelope".into()),
@@ -554,20 +582,23 @@ fn process_run(
         Ok(())
     })?;
     // Stage the run's patch as the broker worker input before dispatch.
-    stage_run_input(registry, run_id)?;
+
     // The broker audit and idempotency are keyed by the real registered
     // workspace from the run payload, never the run id.
-    let workspace_id: String = registry
-        .read(|db, _| {
-            db.query_row(
-                "SELECT json_extract(payload, '$.workspace_id') FROM workflow_runs WHERE id=?1",
-                [run_id],
-                |r| r.get::<_, String>(0),
-            )
-            .map_err(|_| "run payload lacks a workspace_id".into())
-        })?;
+    let workspace_id: String = registry.read(|db, _| {
+        db.query_row(
+            "SELECT json_extract(payload, '$.workspace_id') FROM workflow_runs WHERE id=?1",
+            [run_id],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(|_| "run payload lacks a workspace_id".into())
+    })?;
     let socket = broker_socket_path(registry);
-    let request = worker_start_request(run_id, &workspace_id, opts);
+    let mut request = worker_start_request(run_id, &workspace_id, opts);
+    let expected = match stage_run_input(registry, run_id, &mut request, opts.executor.is_some()) {
+        Ok(v) => v,
+        Err(e) => return persist_result(registry, run_id, "failed", &e.to_string(), None),
+    };
     let reply = match broker_request(&socket, &request) {
         Ok(reply) => reply,
         // A transport failure is an explicit attempt failure: the broker is the
@@ -625,19 +656,21 @@ fn process_run(
         }
         thread::sleep(STATUS_POLL);
         match broker_request(&socket, &status_request(&worker_id)) {
-            Ok(reply) => state = match reply.get("state").and_then(Value::as_str) {
-                Some(state) => state.to_string(),
-                None => {
-                    persist_result(
-                        registry,
-                        run_id,
-                        "failed",
-                        "broker status reply lacks state",
-                        None,
-                    )?;
-                    return Ok(());
+            Ok(reply) => {
+                state = match reply.get("state").and_then(Value::as_str) {
+                    Some(state) => state.to_string(),
+                    None => {
+                        persist_result(
+                            registry,
+                            run_id,
+                            "failed",
+                            "broker status reply lacks state",
+                            None,
+                        )?;
+                        return Ok(());
+                    }
                 }
-            },
+            }
             Err(error) => {
                 persist_result(registry, run_id, "failed", &error.to_string(), None)?;
                 return Ok(());
@@ -651,7 +684,17 @@ fn process_run(
         .and_then(|r| r["exit_code"].as_i64())
         .unwrap_or(1);
     let final_status = match state.as_str() {
-        "done" if exit_code == 0 => "verified",
+        "done"
+            if exit_code == 0
+                && expected.is_some_and(|tree| {
+                    result
+                        .as_ref()
+                        .and_then(|r| r["stdout"].as_str())
+                        .is_some_and(|v| v.trim() == format!("tree={tree}"))
+                }) =>
+        {
+            "verified"
+        }
         "done" => "failed",
         "cancelled" => "cancelled",
         _ => "failed",
@@ -659,6 +702,7 @@ fn process_run(
     let detail = match final_status {
         "verified" => String::new(),
         "cancelled" => "worker cancelled".to_string(),
+        _ if exit_code == 0 => "missing or mismatched verified tree".into(),
         _ => format!("worker exited with status {exit_code}"),
     };
     persist_result(registry, run_id, final_status, &detail, result.as_ref())
@@ -696,7 +740,7 @@ fn persist_result(
         .and_then(|s| {
             s.lines().rev().find_map(|line| {
                 line.strip_prefix("tree=")
-                    .filter(|t| t.len() == 40 && t.chars().all(|c| c.is_ascii_hexdigit()))
+                    .filter(|t| crate::project_catalog::git_oid(t))
             })
         })
         .map(str::to_owned);
@@ -722,7 +766,9 @@ fn persist_result(
         if let Some(last) = value["attempts"].as_array_mut().and_then(|a| a.last_mut()) {
             last["status"] = json!(attempt_state);
             last["check_exit_code"] = json!(exit_code);
-            if let Some(tree) = &verified_tree {
+            if state == "verified"
+                && let Some(tree) = &verified_tree
+            {
                 last["verified_tree"] = json!(tree);
             }
         }

@@ -188,7 +188,12 @@ fn validate_inputs(inputs: &Value, root: &Path) -> Result<Vec<PathBuf>, Failure>
             ));
         };
         let path = root.join(text);
-        if !path.starts_with(root) {
+        if !Path::new(text)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+            || !path.starts_with(root)
+            || path.canonicalize().is_ok_and(|p| p != path)
+        {
             return Err(broker_error(
                 "denied",
                 "worker input escapes the execution root",
@@ -412,10 +417,7 @@ impl Broker {
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
         ]);
-        command.arg(format!(
-            "--env=MCP_LAB_ATTEMPT_DIR={}",
-            attempt_dir.display()
-        ));
+        command.arg("--env=MCP_LAB_ATTEMPT_DIR=/attempt");
         command
             .arg(format!("--cpus={RUN_CPUS}"))
             .arg(format!("--memory={RUN_MEMORY_BYTES}"))
@@ -427,12 +429,17 @@ impl Broker {
                     .as_deref()
                     .unwrap_or("65532:65532")
             ))
-            .arg(format!("--name=mcp-lab-worker-{worker_id}"))
-            .arg(image)
-            .args(argv);
+            .arg(format!("--name=mcp-lab-worker-{worker_id}"));
+        if attempt_dir.is_dir() {
+            command.arg(format!(
+                "--mount=type=bind,src={},dst=/attempt,readonly",
+                attempt_dir.display()
+            ));
+        }
         for gid in &self.config.rootless_worker_groups {
             command.arg(format!("--group-add={gid}"));
         }
+        command.arg(image).args(argv);
         command
     }
 

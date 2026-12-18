@@ -6,6 +6,7 @@ services:
     environment:
       # Projects root and repo directory come from local configuration (.env),
       # never hardcoded, so the same override works on any deployment host.
+      MCP_LAB_PROJECTS_UID: ${MCP_LAB_PROJECTS_UID:-1000}
       MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:?set MCP_LAB_PROJECTS_ROOT in .env}
       MCP_LAB_BROKER_SOCKET: /var/lib/mcp-lab/.state/run/broker.sock
       # Worker images are independently constrained by the Broker's --image allowlist.

@@ -436,6 +436,21 @@ pub(super) fn discover(
 }
 
 pub(super) fn discover_live(workspace_id: Option<&str>) -> Result<Payload, Failure> {
+    discovery(&live_config()?, workspace_id)
+}
+pub(super) fn worker_profile(ws: &str, id: Option<&str>) -> Result<serde_json::Value, Failure> {
+    let config = live_config()?;
+    let approved = load(&config, Some(ws)).map_err(|e| e.to_string())?;
+    let id = id
+        .or(approved.default_id.as_deref())
+        .ok_or("missing test profile")?;
+    if !approved.profiles.contains_key(id) {
+        return Err("unapproved profile".into());
+    }
+    let profiles: serde_json::Value = serde_json::from_str(&config[PROFILES])?;
+    Ok(profiles[id].clone())
+}
+fn live_config() -> Result<Config, Failure> {
     // Read only the operator's approved profile settings, never request data
     // or a fixture file. Do not copy unrelated environment variables.
     let mut config = Config::new();
@@ -453,7 +468,7 @@ pub(super) fn discover_live(workspace_id: Option<&str>) -> Result<Payload, Failu
             }
         }
     }
-    discovery(&config, workspace_id)
+    Ok(config)
 }
 
 fn discovery(config: &Config, workspace_id: Option<&str>) -> Result<Payload, Failure> {

@@ -74,10 +74,14 @@ impl Drop for Inherit<'_> {
     }
 }
 
-fn spawn(command: &mut Command, pass: &[BorrowedFd<'_>]) -> Result<Child, ProcessError> {
+fn spawn(
+    stdin: Stdio,
+    command: &mut Command,
+    pass: &[BorrowedFd<'_>],
+) -> Result<Child, ProcessError> {
     command
         .process_group(0)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let _launch = SPAWN.lock().map_err(|_| ProcessError::Start)?;
@@ -209,7 +213,16 @@ pub(super) fn bounded_bytes(
     timeout: Duration,
     max_bytes: usize,
 ) -> Result<RawOutput, ProcessError> {
-    let child = spawn(command, pass)?;
+    bounded_input(command, pass, timeout, max_bytes, Stdio::null())
+}
+pub(super) fn bounded_input(
+    command: &mut Command,
+    pass: &[BorrowedFd<'_>],
+    timeout: Duration,
+    max_bytes: usize,
+    stdin: Stdio,
+) -> Result<RawOutput, ProcessError> {
+    let child = spawn(stdin, command, pass)?;
     let id = i32::try_from(child.id())
         .ok()
         .and_then(Pid::from_raw)
