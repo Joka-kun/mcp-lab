@@ -274,6 +274,21 @@ fn contract(
         );
         return "jsonrpc error";
     }
+    // A case whose vectors.json entry omits "args" is invoked with an empty
+    // object; on an ALLOWED profile the uniform required-arg gate legitimately
+    // rejects it with -32602 "{key}: Field required". Assert that schema.
+    if case.get("args").is_none()
+        && let Some(err) = reply.get("error")
+    {
+        assert_eq!(err["code"], -32602, "{reply}");
+        assert!(
+            err["message"]
+                .as_str()
+                .is_some_and(|m| m.ends_with(": Field required")),
+            "{reply}"
+        );
+        return "jsonrpc error";
+    }
     assert!(r.is_object(), "{reply}");
     let denied = case["allowed"]
         .as_array()

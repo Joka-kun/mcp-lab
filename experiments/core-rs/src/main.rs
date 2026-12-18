@@ -2951,10 +2951,11 @@ async fn main() -> Result<(), Failure> {
     }
     let observer = live
         .then(|| {
-            // --live-writable exposes sources only when the operator supplied
-            // MCP_LAB_PROJECTS_ROOT; --live-workspace-read-only always requires it.
+            // Sources are available whenever the operator supplied
+            // MCP_LAB_PROJECTS_ROOT (any live mode), or for the workspace
+            // read-only scope which always requires it.
             let sources = workspace_reads
-                || (live_writable && env::var_os("MCP_LAB_PROJECTS_ROOT").is_some());
+                || env::var_os("MCP_LAB_PROJECTS_ROOT").is_some();
             observer::Observer::configured(sources)
         })
         .transpose()?
