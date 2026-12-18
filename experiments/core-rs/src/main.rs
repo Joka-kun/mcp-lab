@@ -2151,7 +2151,7 @@ impl ServerHandler for Spike {
                 let reference = arg_opt_string(&args, "reference")?;
                 let confirmed = arg_bool(&args, "confirmed", false)?;
                 lab::lab_backup(
-                    &Fixture::open(&dir, writable)?.root(),
+                    Fixture::open(&dir, writable)?.root(),
                     writable,
                     &action,
                     reference.as_deref(),

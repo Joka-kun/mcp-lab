@@ -1031,31 +1031,31 @@ impl Observer {
             let resolve = |id: &str| live_resolve(db, base, sources, id);
             match name {
                 "project_git_inspect" => crate::extras::project_git_inspect_from(
-                    crate::project_catalog::registered_git_from(&resolve, id)?,
+                    crate::project_catalog::registered_git_from(resolve, id)?,
                 ),
                 "project_git_branches" => {
                     let (_, path, gitdir) =
-                        crate::project_catalog::registered_repository_from(&resolve, id)?;
+                        crate::project_catalog::registered_repository_from(resolve, id)?;
                     crate::project_catalog::branches_from(&path, &gitdir)
                 }
                 "project_git_history" => {
                     let query = crate::project_catalog::HistoryQuery::parse(args)?;
                     let (_, path, gitdir) =
-                        crate::project_catalog::registered_repository_from(&resolve, id)?;
+                        crate::project_catalog::registered_repository_from(resolve, id)?;
                     crate::project_catalog::history_from(&path, &gitdir, query)
                 }
                 "project_git_remotes" => {
                     let (_, path, gitdir) =
-                        crate::project_catalog::registered_repository_from(&resolve, id)?;
+                        crate::project_catalog::registered_repository_from(resolve, id)?;
                     crate::project_catalog::remotes_from(&path, &gitdir)
                 }
                 "project_git_validate" => {
                     let (_, path, gitdir) =
-                        crate::project_catalog::registered_repository_from(&resolve, id)?;
+                        crate::project_catalog::registered_repository_from(resolve, id)?;
                     crate::project_catalog::validate_from(&path, &gitdir, id.to_string())
                 }
                 "dev_git_status" => crate::git_worktree::git_status_from(
-                    crate::project_catalog::registered_git_from(&resolve, id)?,
+                    crate::project_catalog::registered_git_from(resolve, id)?,
                 ),
                 _ => Err("unsupported observation".into()),
             }
@@ -1072,8 +1072,8 @@ impl Observer {
         let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
         self.registry.read(|db, _| {
             let resolve = |id: &str| live_resolve(db, base, sources, id);
-            let target = crate::extras::resolve_repo_from(&resolve, &request.target_workspace_id)?;
-            let source = crate::extras::resolve_repo_from(&resolve, &request.source_workspace_id)?;
+            let target = crate::extras::resolve_repo_from(resolve, &request.target_workspace_id)?;
+            let source = crate::extras::resolve_repo_from(resolve, &request.source_workspace_id)?;
             crate::extras::compare_repos(&target, &source, &std::env::temp_dir(), &request)
         })
     }

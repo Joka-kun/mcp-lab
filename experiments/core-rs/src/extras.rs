@@ -1336,9 +1336,9 @@ pub fn compare_repos(
     let scratch = Scratch::new_at(scratch_base, &object_format(target, source)?)?;
     fetch_pair(
         &scratch,
-        &target,
+        target,
         &request.target_branch,
-        &source,
+        source,
         &request.source_branch,
     )?;
     let target_ref = format!("refs/remotes/target/{}", request.target_branch);
