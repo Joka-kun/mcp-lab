@@ -1089,7 +1089,7 @@ pub(super) fn openspec_write_artifact(
     let selected = select(fixture, &request.workspace_id)
         .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
         .ok_or("OpenSpec is not initialized")?;
-    let mut parts: Vec<String> = vec!["openspec".into(), "changes".into(), request.change.clone()];
+    let mut parts: Vec<String> = vec!["changes".into(), request.change.clone()];
     parts.extend(tail.clone());
     let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
     let parent = open_chain(
@@ -1100,7 +1100,7 @@ pub(super) fn openspec_write_artifact(
     // Native change marker must exist on the same descriptor chain.
     let change_dir = open_chain(
         &selected.openspec,
-        &["openspec", "changes", request.change.as_str()],
+        &["changes", request.change.as_str()],
         false,
     )?;
     change_dir.read_file(".openspec.yaml", MAX_ARTIFACT)?;

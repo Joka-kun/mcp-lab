@@ -77,6 +77,17 @@ jobs:
         working-directory: experiments/core-rs
         run: cargo +1.99.1 test --locked
 
+      - name: Check all four live access profiles on disposable registries
+        working-directory: experiments/core-rs
+        run: |
+          umask 077
+          export PARITY_RAW="$RUNNER_TEMP/parity-raw.json"
+          export PARITY_MATRIX="$RUNNER_TEMP/parity-matrix.json"
+          python3 tests/qualification/parity_harness.py
+          python3 tests/qualification/parity_classify.py
+          jq -e 'length == 89 and all(.[]; length == 4 and all(.[][]; . != "FAIL" and . != "UNIMPLEMENTED"))' "$PARITY_MATRIX"
+          diff -u tests/qualification/parity_matrix.json "$PARITY_MATRIX"
+
   rust-stdio-smoke:
     name: Rust release MCP stdio smoke (no Python)
     runs-on: ubuntu-latest
@@ -107,5 +118,14 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Check native Beads isolation
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
+          bwrap --help | grep -- --tmp-overlay
+          unshare --user --map-current-user --net -- bwrap --unshare-user --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true
       - name: Run Compose-up Docker E2E
         run: bash scripts/ci/docker_e2e.sh

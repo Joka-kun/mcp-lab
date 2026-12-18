@@ -432,6 +432,11 @@ fn e2e_true_docker_workflow() {
     );
     let run_id = claimed["run_id"].as_str().unwrap().to_owned();
     assert_eq!(claimed["task"]["status"], "in_progress", "{claimed}");
+    stack.call(
+        &mut s,
+        "dev_heartbeat",
+        json!({"run_id":run_id,"attempt_id":claimed["attempt_id"]}),
+    );
     // Step 8: read a source file.
     let read = stack.call(
         &mut s,

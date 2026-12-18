@@ -5,31 +5,31 @@
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "PASS",
@@ -41,37 +41,37 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -105,7 +105,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -117,37 +117,37 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -158,8 +158,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -167,8 +167,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -176,16 +176,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -196,8 +196,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -205,8 +205,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -214,16 +214,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -257,7 +257,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -295,7 +295,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -310,8 +310,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -319,8 +319,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -328,12 +328,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -348,8 +348,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -357,8 +357,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -366,16 +366,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "BLOCKED",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "BLOCKED",
    "schema": "PASS"
   }
  },
@@ -383,11 +383,11 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -395,8 +395,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -404,16 +404,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -424,8 +424,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -433,8 +433,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -442,16 +442,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -471,8 +471,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -480,12 +480,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -523,7 +523,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -547,8 +547,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -556,12 +556,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -576,8 +576,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -585,8 +585,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -594,16 +594,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -614,8 +614,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -623,8 +623,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -632,16 +632,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -675,7 +675,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -690,8 +690,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -699,8 +699,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -708,16 +708,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -728,8 +728,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -737,8 +737,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -746,12 +746,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -775,8 +775,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -784,8 +784,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
@@ -804,8 +804,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -813,8 +813,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -822,16 +822,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -842,8 +842,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -851,8 +851,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -860,16 +860,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -879,27 +879,27 @@
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
@@ -918,8 +918,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -927,8 +927,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -936,12 +936,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -993,35 +993,35 @@
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
+   "persistence": "PASS",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1055,7 +1055,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1093,7 +1093,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1131,7 +1131,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1169,7 +1169,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1207,7 +1207,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1245,7 +1245,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1260,7 +1260,7 @@
    "functional": "BLOCKED",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "PASS",
+   "recovery": "BLOCKED",
    "schema": "PASS"
   },
   "read_only": {
@@ -1269,7 +1269,7 @@
    "functional": "BLOCKED",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "PASS",
+   "recovery": "BLOCKED",
    "schema": "PASS"
   },
   "workspace_read_only": {
@@ -1278,16 +1278,16 @@
    "functional": "BLOCKED",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "PASS",
+   "recovery": "BLOCKED",
    "schema": "PASS"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "BLOCKED",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "PASS",
+   "recovery": "BLOCKED",
    "schema": "PASS"
   }
  },
@@ -1307,8 +1307,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1316,12 +1316,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1345,8 +1345,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1354,12 +1354,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1383,8 +1383,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1392,12 +1392,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1409,11 +1409,11 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "PASS",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "PASS",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -1421,8 +1421,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1430,12 +1430,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1473,7 +1473,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1485,11 +1485,11 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "PASS",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "PASS",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -1497,8 +1497,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1506,12 +1506,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1523,11 +1523,11 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -1535,8 +1535,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1544,16 +1544,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "BLOCKED",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "BLOCKED",
    "schema": "PASS"
   }
  },
@@ -1573,8 +1573,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1582,12 +1582,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1611,8 +1611,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1620,12 +1620,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1640,8 +1640,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -1649,8 +1649,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1658,16 +1658,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1678,8 +1678,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -1687,8 +1687,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1696,16 +1696,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1716,8 +1716,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -1725,8 +1725,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1734,16 +1734,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1777,7 +1777,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1789,11 +1789,11 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -1801,8 +1801,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1810,16 +1810,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1830,8 +1830,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -1839,8 +1839,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -1848,16 +1848,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1891,7 +1891,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1929,7 +1929,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1967,7 +1967,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -1979,11 +1979,11 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "PASS",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "PASS",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -1991,8 +1991,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2000,12 +2000,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2029,8 +2029,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2038,12 +2038,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2067,8 +2067,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2076,12 +2076,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2093,11 +2093,11 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "FAIL"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -2105,8 +2105,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2114,17 +2114,17 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "FAIL"
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "lab_update_status": {
@@ -2143,8 +2143,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2152,12 +2152,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2172,8 +2172,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "FAIL"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -2181,8 +2181,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2190,16 +2190,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "BLOCKED",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "BLOCKED",
    "schema": "PASS"
   }
  },
@@ -2209,35 +2209,35 @@
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "PASS",
-   "recovery": "FAIL",
-   "schema": "FAIL"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "BLOCKED",
    "permission": "PASS",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
+   "persistence": "BLOCKED",
+   "recovery": "BLOCKED",
    "schema": "PASS"
   }
  },
@@ -2271,7 +2271,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2309,7 +2309,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2347,7 +2347,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2385,7 +2385,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2423,7 +2423,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2438,8 +2438,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "FAIL"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -2447,8 +2447,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2456,16 +2456,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -2476,8 +2476,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -2485,8 +2485,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2494,12 +2494,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2537,7 +2537,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2575,7 +2575,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2613,7 +2613,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2651,7 +2651,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2689,7 +2689,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2704,8 +2704,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -2713,8 +2713,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2722,12 +2722,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2742,8 +2742,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -2751,8 +2751,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2760,12 +2760,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2803,7 +2803,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2841,7 +2841,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2856,8 +2856,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -2865,8 +2865,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2874,16 +2874,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
-   "functional": "FAIL",
+   "end_to_end": "N/A",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -2917,7 +2917,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -2932,8 +2932,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -2941,8 +2941,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -2950,16 +2950,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -2993,7 +2993,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -3031,7 +3031,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -3046,8 +3046,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -3055,8 +3055,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -3064,16 +3064,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -3107,7 +3107,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -3121,31 +3121,31 @@
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "PASS",
@@ -3160,8 +3160,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -3169,8 +3169,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -3178,16 +3178,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -3207,8 +3207,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -3216,12 +3216,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -3236,8 +3236,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -3245,8 +3245,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -3254,16 +3254,16 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -3274,8 +3274,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
@@ -3283,8 +3283,8 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
@@ -3292,12 +3292,12 @@
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
@@ -3311,35 +3311,35 @@
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
    "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
-   "schema": "PASS"
+   "persistence": "N/A",
+   "recovery": "EXPECTED_DENIAL",
+   "schema": "N/A"
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
+   "persistence": "PASS",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -3373,7 +3373,7 @@
   },
   "writable": {
    "catalog": "PASS",
-   "end_to_end": "PASS",
+   "end_to_end": "N/A",
    "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",

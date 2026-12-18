@@ -11,7 +11,7 @@ from pathlib import Path
 
 RAW = Path(os.environ.get("PARITY_RAW", "/tmp/parity_raw.json"))
 CATALOG = json.load(open(Path(__file__).parent / "parity_catalog.json"))
-MATRIX = Path(__file__).parent / "parity_matrix.json"
+MATRIX = Path(os.environ.get("PARITY_MATRIX", Path(__file__).parent / "parity_matrix.json"))
 MODES = ["read_only", "full_read_only", "workspace_read_only", "writable"]
 
 # Mode -> (profile, writable), mirroring src/main.rs live flag handling.
@@ -43,23 +43,9 @@ for n in ["lab_update_status", "lab_update_preview", "lab_update_apply", "lab_up
     ACCESS[n] = "Full"
 ACCESS["lab_backup"] = "Backup"
 
-# Tools whose external dependency is genuinely unavailable on this host:
-# - openspec_archive/create_change/write_artifact: the pinned openspec binary
-#   (93,706,208 bytes, sha dbab26c2...) is not present; cached copies are a
-#   different build (93,599,712 / 4293cebe...).
-# - dev_heartbeat: the pinned Beads bd 1.4.0 binary (162,892,656 / f4c1bb23...)
-#   is not present (only beads 1.3.4 is cached).
-# - dev_publish_export: requires the GitHub integration, absent from the host.
-# - docker_inventory: queries docker only via ssh:// contexts; the local daemon
-#   is unix-socket only and local SSH auth resets (kex_exchange_identification).
-# - infrastructure_plan/confirm/execute/reconcile/recovery: fixture_db() requires
-#   MCP_LAB_SPIKE_DIR, but the live-mode observer rejects any MCP_LAB_SPIKE_* env
-#   ("live and fixture settings are mutually exclusive"), so they cannot run live.
-BLOCKED_TOOLS = {"openspec_archive", "openspec_create_change", "openspec_write_artifact",
-                 "dev_heartbeat", "dev_publish_export", "docker_inventory", "host_sudo",
-                 "codebase_search", "codebase_trace",
-                 "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
-                 "infrastructure_recovery", "infrastructure_reconcile", "lab_update_rollback"}
+# The isolated harness does not install native stores, OpenSpec or interactive sudo.
+DEPENDENCIES = {"dev_heartbeat": "bd", "openspec_archive": "openspec",
+                "openspec_create_change": "openspec", "host_sudo": "interactive_sudo"}
 # Tools whose valid call mutates state, mirroring WRITE_TOOLS in parity_harness.py.
 WRITE_TOOLS = {
     "workspace_rename", "workspace_store_migrate", "workspace_migration_rollback",
@@ -69,9 +55,9 @@ WRITE_TOOLS = {
     "dev_task_dependency", "dev_submit_patch", "dev_claim", "dev_complete", "dev_handoff",
     "dev_heartbeat", "dev_publish_local", "dev_rebase", "dev_review", "dev_record_publication",
     "dev_resume", "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
-    "dev_resume", "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
     "infrastructure_recovery",
-    "lab_backup",
+    "host_add", "host_remove", "host_sudo", "infrastructure_reconcile",
+    "dev_publish_export", "lab_update_apply", "lab_update_rollback", "lab_backup",
 }
 
 
@@ -99,9 +85,6 @@ def permitted(name, mode):
 
 DENIAL = "does not authorize"
 UNIMPL = "unavailable in Rust Core"
-BLOCK_HINTS = ("docker", "broker", "ssh", "github", "unavailable", "no broker", "network")
-
-
 def _text(msg):
     if msg is None or "error" in msg:
         return ""
@@ -121,15 +104,38 @@ def is_unimpl(msg):
     return UNIMPL in txt or "unsupported" in txt
 
 
-def is_blocked(msg):
-    if msg is None or "error" in msg:
-        return False
-    txt = _text(msg).lower()
-    if any(h in txt for h in BLOCK_HINTS):
+def denied(msg, name, invalid):
+    if is_denial(msg):
         return True
-    r = msg.get("result", {})
-    s = json.dumps(r.get("structured", r)).lower()
-    return '"available": false' in s or '"status": "unavailable"' in s
+    if msg and msg.get("error", {}).get("message") == "this connection does not authorize the requested write operation":
+        return True
+    # Some roles redact denial details. Require an identical response even
+    # when a required field is missing, proving the gate preceded validation.
+    return (_text(msg) == f"Error executing tool {name}" and invalid is not None
+            and (msg.get("result") == invalid.get("result") or
+                 (not CATALOG[name].get("required") and
+                  invalid.get("error", {}).get("message") == "invalid parameters for tools/call")))
+
+
+def structured(msg):
+    return (msg or {}).get("result", {}).get("structuredContent", {})
+
+
+def persisted(name, pc):
+    if errored(pc["write"]) or errored(pc["readback"]):
+        return False
+    write, read = structured(pc["write"]), structured(pc["readback"])
+    rows = read.get("result", [])
+    if name.startswith("dev_task_"):
+        task = write["task"]
+        return any(all(row[k] == task[k] for k in ("id", "status", "title")) for row in rows)
+    if name == "workspace_rename":
+        return any(r["id"] == write["id"] and r["name"] == write["name"] for r in rows)
+    if name == "workspace_unregister":
+        return "result" in read and all(r["id"] != write["id"] for r in rows)
+    if name == "codebase_index":
+        return read.get("fresh") is True and read.get("receipt") == write
+    return name == "openspec_create_change" and "parity-change" in read.get("changes", [])
 
 
 def schema_ok(msg):
@@ -144,21 +150,19 @@ def invalid_ok(msg):
     return msg.get("result", {}).get("isError", False)
 
 
-def functional_ok(msg, name, perm):
-    if msg is None:
-        return "FAIL"
-    # A tool the connection role does not authorize in this mode is correctly
-    # DENIED; any non-success payload is the expected denial, not a defect.
+def functional_ok(msg, name, perm, invalid, missing):
     if not perm:
-        return "EXPECTED_DENIAL" if errored(msg) else "FAIL"
-    if is_denial(msg):
+        return "EXPECTED_DENIAL" if denied(msg, name, invalid) else "FAIL"
+    if not msg or "error" in msg or is_denial(msg):
         return "FAIL"
     if is_unimpl(msg):
         return "UNIMPLEMENTED"
-    errored_msg = errored(msg)
-    if is_blocked(msg) or (name in BLOCKED_TOOLS and errored_msg):
+    if structured(msg).get("status") == "unavailable":
         return "BLOCKED"
-    if errored_msg:
+    if errored(msg):
+        dependency = DEPENDENCIES.get(name)
+        return "BLOCKED" if dependency in missing and _text(msg) == f"Error executing tool {name}" else "FAIL"
+    if name == "infrastructure_execute" and structured(msg).get("run_id") != "previous-run":
         return "FAIL"
     return "PASS"
 
@@ -176,33 +180,30 @@ def classify_mode(mode, entry):
     cells, counts = {}, collections.Counter()
     cat = catalog_ok(entry["catalog"])
     e2e = entry["e2e"]
-    e2e_ok = all(v is not None and not v.get("result", {}).get("isError") and "error" not in v
-                 for v in e2e.values())
+    e2e_tools = {"dev_session_open", "dev_task_create", "dev_task_search"}
+    task_id = structured(e2e.get("create")).get("task", {}).get("id")
+    e2e_ok = (bool(structured(e2e.get("session")).get("session_id")) and task_id
+              and any(row["id"] == task_id for row in structured(e2e.get("search")).get("result", [])))
+    missing = entry.get("missing", [])
     for name in sorted(CATALOG):
         t = entry["tools"][name]
         valid, invalid, recovery = t["valid"], t["invalid"], t["recovery"]
         perm = permitted(name, mode)
-        if perm:
-            permission = "FAIL" if is_denial(valid) else "PASS"
-        else:
-            permission = "EXPECTED_DENIAL" if errored(valid) else "FAIL"
+        functional = functional_ok(valid, name, perm, invalid, missing)
+        restored = functional_ok(recovery, name, perm, invalid, missing)
         cell = {
             "catalog": cat,
-            "schema": "PASS" if schema_ok(valid) and invalid_ok(invalid) else "FAIL",
-            "permission": permission,
-            "functional": functional_ok(valid, name, perm),
-            "recovery": "PASS" if (recovery is not None and not is_denial(recovery)
-                                   and not recovery.get("result", {}).get("isError")
-                                   and "error" not in recovery) else "FAIL",
-            "end_to_end": ("PASS" if e2e_ok else "FAIL") if mode == "writable" else "N/A",
+            "schema": ("N/A" if not perm and functional == "EXPECTED_DENIAL" else
+                       ("PASS" if schema_ok(valid) and invalid_ok(invalid) else "FAIL")),
+            "permission": ("FAIL" if not valid or is_denial(valid) else "PASS") if perm else functional,
+            "functional": functional,
+            "recovery": restored if invalid_ok(invalid) else "FAIL",
+            "end_to_end": ("PASS" if e2e_ok else "FAIL") if mode == "writable" and name in e2e_tools else "N/A",
+            "persistence": "N/A",
         }
         pc = entry["persistence"].get(name)
-        if pc is None:
-            cell["persistence"] = "N/A"
-        else:
-            w, rb = pc["write"], pc["readback"]
-            cell["persistence"] = "PASS" if (w is not None and not w.get("result", {}).get("isError")
-                                             and rb is not None and not rb.get("result", {}).get("isError")) else "FAIL"
+        if pc is not None:
+            cell["persistence"] = "BLOCKED" if restored == "BLOCKED" else ("PASS" if persisted(name, pc) else "FAIL")
         cells[name] = cell
         for k, v in cell.items():
             counts[f"{k}_{v}"] += 1

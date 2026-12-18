@@ -452,6 +452,12 @@ impl<'a> Fixture<'a> {
         }
     }
 
+    // Infrastructure operations manage multiple immediate transactions.
+    pub(super) fn infrastructure_database(&self) -> Result<Connection, Failure> {
+        self.require_writable()?;
+        self.open_writable_database(true, BUSY_WAIT)
+    }
+
     pub(super) fn write<T>(
         &self,
         operation: impl FnOnce(&Transaction<'_>) -> Result<T, Failure>,

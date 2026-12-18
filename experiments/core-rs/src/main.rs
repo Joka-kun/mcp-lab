@@ -1678,7 +1678,10 @@ impl ServerHandler for Spike {
                             CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
-                    blocking!(move || infrastructure::infrastructure_plan(&request))
+                    blocking!(move || infrastructure::infrastructure_plan_in(
+                        fixture.infrastructure_database()?,
+                        &request
+                    ))
                 }
                 FixtureTool::InfrastructureConfirm => {
                     let Ok(request) = serde_json::from_value::<infrastructure::ConfirmRequest>(
@@ -1688,7 +1691,10 @@ impl ServerHandler for Spike {
                             CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
-                    blocking!(move || infrastructure::infrastructure_confirm(&request))
+                    blocking!(move || infrastructure::infrastructure_confirm_in(
+                        fixture.infrastructure_database()?,
+                        &request
+                    ))
                 }
                 FixtureTool::InfrastructureRecovery => {
                     let Ok(request) = serde_json::from_value::<infrastructure::RecoveryRequest>(
@@ -1698,14 +1704,22 @@ impl ServerHandler for Spike {
                             CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
-                    blocking!(move || infrastructure::infrastructure_recovery(&request))
+                    blocking!(move || infrastructure::infrastructure_recovery_in(
+                        fixture.infrastructure_database()?,
+                        &request
+                    ))
                 }
                 FixtureTool::InfrastructureExecute => {
                     let plan_id = arg_string(&args, "plan_id")?;
-                    blocking!(move || infrastructure::infrastructure_execute(&plan_id))
+                    blocking!(move || infrastructure::infrastructure_execute_in(
+                        fixture.infrastructure_database()?,
+                        &plan_id
+                    ))
                 }
                 FixtureTool::InfrastructureReconcile => {
-                    blocking!(infrastructure::infrastructure_reconcile)
+                    blocking!(move || infrastructure::infrastructure_reconcile_in(
+                        fixture.infrastructure_database()?
+                    ))
                 }
                 FixtureTool::OpenspecArchive => {
                     let Ok(request) = serde_json::from_value::<extras::ArchiveRequest>(
@@ -1894,7 +1908,6 @@ impl ServerHandler for Spike {
                         } else {
                             // Match the fixture path: handler failures surface the
                             // bare tool error, never the validator detail suffix.
-                            eprintln!("mcp-lab debug: {} failed: {error}", params.name);
                             CallToolResult::error(vec![ContentBlock::text(unavailable)])
                         }
                     }

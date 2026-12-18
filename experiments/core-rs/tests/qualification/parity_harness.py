@@ -197,6 +197,7 @@ def seed(root: Path) -> dict:
     ch.mkdir(parents=True, mode=0o700)
     (ch / ".openspec.yaml").write_text("seed: true\n")
     (ch / "proposal.md").write_text("# proposal\n")
+    os.chmod(ch / "proposal.md", 0o600)
     (ch / "design.md").write_text("# design\n")
     (ch / "tasks.md").write_text("- [ ] do\n")
     spec = ch / "specs/seed-cap"
@@ -242,6 +243,19 @@ def seed(root: Path) -> dict:
         (ORPHAN_RUN, ORPHAN_PLAN, 1, "running", now, None, None, None))
     con.execute("INSERT INTO infrastructure_leases(target_id,resource_key,run_id,expires_at) VALUES(?,?,?,?)",
         (TARGET_ID, "docker/*", ORPHAN_RUN, "2020-01-01T00:00:00Z"))
+
+    # Exercise confirmation and recovery independently of execution. A retry of
+    # a completed read must return its durable result without contacting Docker.
+    for key, op, risk, status in [
+        ("approval", "docker.container.remove", "destructive", "planned"),
+        ("recovery", "docker.inventory", "read-only", "confirmed"),
+        ("completed", "docker.inventory", "read-only", "completed"),
+    ]:
+        token = hashlib.sha256(("a" * 64).encode()).hexdigest() if key == "approval" else None
+        con.execute("INSERT INTO infrastructure_plans(id,target_id,operation_id,arguments_json,arguments_sha256,risk,status,confirmation_sha256,idempotency_key,recovery_json,expires_at,created_at,updated_at,resource_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (key, TARGET_ID, op, "{}", hashlib.sha256(b"{}").hexdigest(), risk, status, token, "parity-" + key, None, "2099-01-01T00:00:00Z", now, now, "docker/*"))
+    con.execute("INSERT INTO infrastructure_runs(id,plan_id,attempt,status,started_at,completed_at,result_json,error_code) VALUES(?,?,?, ?,?,?,?,NULL)",
+                ("previous-run", "completed", 1, "completed", now, now, '{"items":[]}'))
 
     # Codebase Memory native dependency: manifest + stub binary + receipt.
     cbm_dir = reg / ".state" / "components" / "codebase-memory" / CBM_VERSION / CBM_ARCH.replace("/", "_")
@@ -383,7 +397,7 @@ def valid_args(ids: dict) -> dict:
         "codebase_search": {"workspace_id": UID, "query": "main", "coverage_paths": ["README.md"]},
         "codebase_status": {"workspace_id": UID},
         "codebase_trace": {"workspace_id": UID, "function_name": "main", "coverage_paths": ["README.md"]},
-        "dev_claim": {"workspace_id": UID, "task_id": "mcp-1"},
+        "dev_claim": {"workspace_id": UID, "task_id": "mcp-1", "agent_id": "owner"},
         "dev_complete": {"run_id": RUN_VERIFIED, "attempt_id": ATT_VERIFIED},
         "dev_context": {"target": RUN_VERIFIED},
         "dev_git_status": {"workspace_id": UID},
@@ -431,12 +445,12 @@ def valid_args(ids: dict) -> dict:
         "host_sudo": {"target": "h1", "program": "id", "args": []},
         "host_targets": {},
         "host_terminal": {"target": "h1", "program": "id", "args": []},
-        "infrastructure_confirm": {"plan_id": "p1", "confirmation_token": "t"},
-        "infrastructure_execute": {"plan_id": "p1"},
-        "infrastructure_plan": {"target_id": TARGET_ID, "operation_id": "docker.inventory", "idempotency_key": "plank1"},
+        "infrastructure_confirm": {"plan_id": "approval", "confirmation_token": "a" * 64},
+        "infrastructure_execute": {"plan_id": "completed"},
+        "infrastructure_plan": {"target_id": TARGET_ID, "operation_id": "docker.inventory", "idempotency_key": "parity-plan1"},
         "infrastructure_policy": {"target_id": TARGET_ID, "operation_id": "op"},
         "infrastructure_reconcile": {},
-        "infrastructure_recovery": {"plan_id": "p1", "recovery": {"rollback": True}},
+        "infrastructure_recovery": {"plan_id": "recovery", "recovery": {"rollback": True}},
         "infrastructure_targets": {},
         "lab_backup": {"action": "list"},
         "lab_status": {},
@@ -453,7 +467,7 @@ def valid_args(ids: dict) -> dict:
         "openspec_show": {"workspace_id": UID, "item_name": "seed-change", "item_type": "change"},
         "openspec_validate": {"workspace_id": UID, "change": "seed-change"},
         "openspec_write_artifact": {"workspace_id": UID, "change": "seed-change", "artifact": "proposal",
-                                    "content": "# proposal\n"},
+                                    "content": "# revised proposal\n", "expected_sha256": hashlib.sha256(b"# proposal\n").hexdigest()},
         "project_attach": {"name": "parity", "path": str(Path(src) / "repair-dest")},
         "project_discover": {},
         "project_git_branches": {"workspace_id": UID},
@@ -492,9 +506,9 @@ WRITE_TOOLS = {
     "workspace_repair", "workspace_unregister", "project_import", "project_move",
     "project_git_merge_apply", "dev_task_create", "dev_task_update", "dev_task_complete",
     "dev_task_dependency", "dev_submit_patch", "dev_claim", "dev_complete", "dev_handoff",
-    "dev_heartbeat", "dev_publish_local", "dev_rebase", "dev_review", "dev_record_publication",
+    "dev_publish_export", "dev_heartbeat", "dev_publish_local", "dev_rebase", "dev_review", "dev_record_publication",
     "dev_resume", "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
-    "infrastructure_recovery", "host_add", "host_remove", "lab_update_apply", "lab_update_rollback",
+    "infrastructure_reconcile", "infrastructure_recovery", "host_add", "host_remove", "lab_update_apply", "lab_update_rollback",
     "lab_backup",
 }
 
@@ -546,7 +560,18 @@ def catalog_check(flags, env):
     return rows.get(10)
 
 
+def refresh_preview(name, valid, flags, env):
+    args = valid[name]
+    preview = "workspace_repair_preview" if name == "workspace_repair" else "workspace_store_migration_preview"
+    query = {key: args[key] for key in ("workspace_id", "destination") if key in args}
+    rows, _ = call([{"jsonrpc": "2.0", "id": 80, "method": "tools/call",
+                     "params": {"name": preview, "arguments": query}}], flags, env)
+    args["preview_sha256"] = rows[80]["result"]["structuredContent"]["preview_sha256"]
+
+
 def tool_check(name, kind, flags, env, catalog, valid, prereq=None, extra_env=None):
+    if kind == "writable" and name in ("workspace_repair", "workspace_store_migrate"):
+        refresh_preview(name, valid, flags, env)
     # Isolated server per tool: prereqs+valid first, then invalid+recovery.
     # Splitting avoids concurrent advisory locks (e.g. Beads) between valid calls.
     pre = [
@@ -556,7 +581,19 @@ def tool_check(name, kind, flags, env, catalog, valid, prereq=None, extra_env=No
     ]
     pre.append({"jsonrpc": "2.0", "id": 100, "method": "tools/call",
                 "params": {"name": name, "arguments": valid[name]}})
-    rows1, _ = call(pre, flags, env, extra_env=extra_env)
+    # Restore the pre-call state before replaying a non-idempotent write.
+    root = Path(env["HOME"])
+    replay = kind == "writable" and name in WRITE_TOOLS
+    with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
+        snapshot = Path(tmp) / "snapshot"
+        if replay:
+            shutil.copytree(root, snapshot, symlinks=True)
+        rows1, _ = call(pre, flags, env, extra_env=extra_env)
+        if replay:
+            shutil.rmtree(root)
+            snapshot.rename(root)
+    if replay and name in ("workspace_repair", "workspace_store_migrate"):
+        refresh_preview(name, valid, flags, env)
     rows2, _ = call([
         {"jsonrpc": "2.0", "id": 101, "method": "tools/call",
          "params": {"name": name, "arguments": invalid_args(catalog, name)}},
@@ -566,11 +603,11 @@ def tool_check(name, kind, flags, env, catalog, valid, prereq=None, extra_env=No
     return {"valid": rows1.get(100), "invalid": rows2.get(101), "recovery": rows2.get(102)}
 
 
-def persistence_check(name, flags, env, valid):
+def persistence_check(name, flags, env, write):
     """Run a write tool then a read-back to confirm the side effect landed."""
     readbacks = {
         "dev_task_create": ("dev_tasks", {"workspace_id": UID}),
-        "dev_task_update": ("dev_tasks", {"workspace_id": UID}),
+        "dev_task_update": ("dev_task_search", {"workspace_id": UID, "query": "mcp-3"}),
         "openspec_create_change": ("openspec_list", {"workspace_id": UID}),
         "workspace_rename": ("workspace_list", {}),
         "workspace_unregister": ("workspace_list", {}),
@@ -580,18 +617,15 @@ def persistence_check(name, flags, env, valid):
         return None
     rb_name, rb_args = readbacks[name]
     msgs = [
-        {"jsonrpc": "2.0", "id": 200, "method": "tools/call",
-         "params": {"name": name, "arguments": valid[name]}},
         {"jsonrpc": "2.0", "id": 201, "method": "tools/call",
          "params": {"name": rb_name, "arguments": rb_args}},
     ]
     rows, _ = call(msgs, flags, env)
-    return {"write": rows.get(200), "readback": rows.get(201)}
+    return {"write": write, "readback": rows.get(201)}
 
 
 def e2e_chain(flags, env, ids):
-    """Dependent chain: session_open -> task_create -> claim -> submit -> review -> publish_local -> complete."""
-    head = ids["head"]
+    """Exercise session creation, task creation and lookup across process restarts."""
     msgs = [
         {"jsonrpc": "2.0", "id": 300, "method": "tools/call", "params": {"name": "dev_session_open", "arguments": {}}},
         {"jsonrpc": "2.0", "id": 301, "method": "tools/call",
@@ -600,7 +634,10 @@ def e2e_chain(flags, env, ids):
         {"jsonrpc": "2.0", "id": 302, "method": "tools/call",
          "params": {"name": "dev_task_search", "arguments": {"workspace_id": UID, "query": "e2e"}}},
     ]
-    rows, _ = call(msgs, flags, env)
+    rows = {}
+    for msg in msgs:
+        reply, _ = call([msg], flags, env)
+        rows.update(reply)
     return {"session": rows.get(300), "create": rows.get(301), "search": rows.get(302)}
 
 
@@ -654,8 +691,8 @@ def main():
     for mode, flags in MODES.items():
         root = Path(tempfile.mkdtemp(prefix=f"parity-{mode}-", dir=base_tmp))
         gw = up = None
-        gw_sock = Path("/tmp") / f"parity-{mode}-gw.sock"
-        up_sock = Path("/tmp") / f"parity-{mode}-up.sock"
+        gw_sock = root.parent / f"{root.name}-gw.sock"
+        up_sock = root.parent / f"{root.name}-up.sock"
         try:
             ids = seed(root)
             env = env_for(root, gw_sock, up_sock)
@@ -665,11 +702,13 @@ def main():
             if mode == "writable":
                 prereq_injections(flags, env, valid)
             entry = {"catalog": catalog_check(flags, env), "tools": {}, "persistence": {}, "e2e": e2e_chain(flags, env, ids)}
+            entry["missing"] = [n for n in ("bd", "openspec") if not (root / "registry/native" / n).exists()]
+            entry["missing"].append("interactive_sudo")
             for name in sorted(catalog):
                 prereq = ([("codebase_index", valid["codebase_index"])]
                           if mode == "writable" and name in ("codebase_search", "codebase_trace") else None)
                 entry["tools"][name] = tool_check(name, mode, flags, env, catalog, valid, prereq)
-                pc = persistence_check(name, flags, env, valid)
+                pc = persistence_check(name, flags, env, entry["tools"][name]["recovery"]) if mode == "writable" else None
                 if pc is not None:
                     entry["persistence"][name] = pc
             raw[mode] = entry

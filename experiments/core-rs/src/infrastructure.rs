@@ -19,7 +19,7 @@ use std::{
 };
 
 use regex_lite::Regex;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -2155,13 +2155,13 @@ fn write_canonical_json(value: &Value, out: &mut String) {
 }
 
 fn event(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     plan_id: &str,
     run_id: Option<&str>,
     channel: &str,
     event_type: &str,
     details: &Value,
-) {
+) -> Result<(), Failure> {
     let actor = if channel == "cli" {
         "local-operator"
     } else {
@@ -2170,7 +2170,8 @@ fn event(
     tx.execute(
         "INSERT INTO infrastructure_events (plan_id, run_id, actor, channel, event_type, details_json, recorded_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![plan_id, run_id, actor, channel, event_type, canonical_json(details), now_utc()],
-    ).unwrap();
+    )?;
+    Ok(())
 }
 
 fn plan_from_row(row: &Row<'_>, reused: bool, token: Option<String>) -> rusqlite::Result<PlanInfo> {
@@ -2312,6 +2313,12 @@ fn default_ttl() -> i64 {
 }
 
 pub(super) fn infrastructure_plan(request: &PlanRequest) -> Result<Payload, Failure> {
+    infrastructure_plan_in(fixture_db()?, request)
+}
+pub(super) fn infrastructure_plan_in(
+    db: Connection,
+    request: &PlanRequest,
+) -> Result<Payload, Failure> {
     if !IDEMPOTENCY_KEY_RE.is_match(&request.idempotency_key) {
         return Err(OperationError("idempotency_key must contain 8-128 safe characters").into());
     }
@@ -2320,7 +2327,6 @@ pub(super) fn infrastructure_plan(request: &PlanRequest) -> Result<Payload, Fail
             OperationError("plan lifetime must be an integer from 30 through 900 seconds").into(),
         );
     }
-    let mut db = fixture_db()?;
     let target = get_target(&db, &request.target_id)?
         .ok_or(TargetError("infrastructure target is unknown or disabled"))?;
     if !target.enabled {
@@ -2417,22 +2423,22 @@ pub(super) fn infrastructure_plan(request: &PlanRequest) -> Result<Payload, Fail
         params![&plan_id, &target.id, definition.id, encoded, arguments_sha256, definition.risk, status, confirmation_sha256, &request.idempotency_key, expires, now, resource_key],
     )?;
     event(
-        &db.transaction()?,
+        &db,
         &plan_id,
         None,
         "mcp",
         "planned",
         &json!({"arguments_sha256": arguments_sha256, "operation_id": definition.id, "resource_key": resource_key, "risk": definition.risk}),
-    );
+    )?;
     if status == "confirmed" {
         event(
-            &db.transaction()?,
+            &db,
             &plan_id,
             None,
             "mcp",
             "intent_confirmed",
             &json!({"operation_id": definition.id, "risk": definition.risk}),
-        );
+        )?;
     }
     let row = db.query_row(&format!("{PLAN_SELECT} WHERE id = ?1"), [&plan_id], |r| {
         plan_from_row(r, false, token.clone())
@@ -2448,6 +2454,12 @@ pub(super) struct ConfirmRequest {
 }
 
 pub(super) fn infrastructure_confirm(request: &ConfirmRequest) -> Result<Payload, Failure> {
+    infrastructure_confirm_in(fixture_db()?, request)
+}
+pub(super) fn infrastructure_confirm_in(
+    db: Connection,
+    request: &ConfirmRequest,
+) -> Result<Payload, Failure> {
     if request.plan_id.trim().is_empty() {
         return Err(OperationError("plan_id is required").into());
     }
@@ -2455,8 +2467,6 @@ pub(super) fn infrastructure_confirm(request: &ConfirmRequest) -> Result<Payload
         return Err(OperationError("confirmation token is invalid").into());
     }
     let digest = sha256_hex(&request.confirmation_token);
-    let db = fixture_db();
-    let mut db = db?;
     db.execute("BEGIN IMMEDIATE", [])?;
     let row: Option<Value> = db.query_row("SELECT id, target_id, operation_id, risk, status, resource_key, expires_at, confirmation_sha256 FROM infrastructure_plans WHERE id = ?1", [&request.plan_id], |r| -> rusqlite::Result<Value> { Ok(json!({"id": r.get::<_,String>(0)?, "target_id": r.get::<_,String>(1)?, "operation_id": r.get::<_,String>(2)?, "risk": r.get::<_,String>(3)?, "status": r.get::<_,String>(4)?, "expires_at": r.get::<_,String>(6)?, "confirmation_sha256": r.get::<_,Option<String>>(7)?})) }).optional()?;
     let Some(row) = row else {
@@ -2499,13 +2509,13 @@ pub(super) fn infrastructure_confirm(request: &ConfirmRequest) -> Result<Payload
             params![now, &request.plan_id],
         )?;
         event(
-            &db.transaction()?,
+            &db,
             &request.plan_id,
             None,
             "mcp",
             "expired",
             &json!({"reason": "confirmation_expired"}),
-        );
+        )?;
         db.execute("COMMIT", [])?;
         return Err(OperationError("operation plan has expired").into());
     }
@@ -2519,13 +2529,13 @@ pub(super) fn infrastructure_confirm(request: &ConfirmRequest) -> Result<Payload
         params![now, &request.plan_id],
     )?;
     event(
-        &db.transaction()?,
+        &db,
         &request.plan_id,
         None,
         "mcp",
         "confirmation_consumed",
         &json!({"operation_id": row["operation_id"], "risk": row["risk"]}),
-    );
+    )?;
     let confirmed = db.query_row(
         &format!("{PLAN_SELECT} WHERE id = ?1"),
         [&request.plan_id],
@@ -2551,6 +2561,12 @@ pub(super) struct RecoveryRequest {
 }
 
 pub(super) fn infrastructure_recovery(request: &RecoveryRequest) -> Result<Payload, Failure> {
+    infrastructure_recovery_in(fixture_db()?, request)
+}
+pub(super) fn infrastructure_recovery_in(
+    db: Connection,
+    request: &RecoveryRequest,
+) -> Result<Payload, Failure> {
     if request.plan_id.trim().is_empty() {
         return Err(OperationError("plan_id is required").into());
     }
@@ -2561,7 +2577,6 @@ pub(super) fn infrastructure_recovery(request: &RecoveryRequest) -> Result<Paylo
     if encoded.len() > RECOVERY_LIMIT {
         return Err(OperationError("recovery plan exceeds the 8 KiB budget").into());
     }
-    let mut db = fixture_db()?;
     db.execute("BEGIN IMMEDIATE", [])?;
     let row: Option<String> = db
         .query_row(
@@ -2594,13 +2609,13 @@ pub(super) fn infrastructure_recovery(request: &RecoveryRequest) -> Result<Paylo
         |r| r.get(0),
     )?;
     event(
-        &db.transaction()?,
+        &db,
         &request.plan_id,
         None,
         "mcp",
         "recovery_recorded",
         &json!({"operation_id": op, "risk": risk}),
-    );
+    )?;
     let updated = db.query_row(
         &format!("{PLAN_SELECT} WHERE id = ?1"),
         [&request.plan_id],
@@ -2611,10 +2626,12 @@ pub(super) fn infrastructure_recovery(request: &RecoveryRequest) -> Result<Paylo
 }
 
 pub(super) fn infrastructure_execute(plan_id: &str) -> Result<Payload, Failure> {
+    infrastructure_execute_in(fixture_db()?, plan_id)
+}
+pub(super) fn infrastructure_execute_in(db: Connection, plan_id: &str) -> Result<Payload, Failure> {
     if plan_id.trim().is_empty() {
         return Err(OperationError("plan_id is required").into());
     }
-    let mut db = fixture_db()?;
     db.execute("BEGIN IMMEDIATE", [])?;
     let row: Option<Value> = db.query_row("SELECT id, target_id, operation_id, risk, status, resource_key, expires_at, arguments_json, arguments_sha256, recovery_json FROM infrastructure_plans WHERE id = ?1", [plan_id], |r| -> rusqlite::Result<Value> { Ok(json!({"id": r.get::<_,String>(0)?, "target_id": r.get::<_,String>(1)?, "operation_id": r.get::<_,String>(2)?, "risk": r.get::<_,String>(3)?, "status": r.get::<_,String>(4)?, "resource_key": r.get::<_,String>(5)?, "expires_at": r.get::<_,String>(6)?, "arguments_json": r.get::<_,String>(7)?, "arguments_sha256": r.get::<_,String>(8)?, "recovery_json": r.get::<_,Option<String>>(9)?})) }).optional()?;
     let Some(row) = row else {
@@ -2695,13 +2712,13 @@ pub(super) fn infrastructure_execute(plan_id: &str) -> Result<Payload, Failure> 
             params![now, plan_id],
         )?;
         event(
-            &db.transaction()?,
+            &db,
             plan_id,
             None,
             "mcp",
             "expired",
             &json!({"reason": "execution_expired"}),
-        );
+        )?;
         db.execute("COMMIT", [])?;
         return Err(OperationError("operation plan has expired").into());
     }
@@ -2740,13 +2757,13 @@ pub(super) fn infrastructure_execute(plan_id: &str) -> Result<Payload, Failure> 
         params![now, plan_id],
     )?;
     event(
-        &db.transaction()?,
+        &db,
         plan_id,
         Some(&run_id),
         "mcp",
         "execution_started",
         &json!({"operation_id": row["operation_id"], "resource_key": row["resource_key"], "risk": row["risk"], "attempt": attempt, "arguments_sha256": row["arguments_sha256"]}),
-    );
+    )?;
     db.execute("COMMIT", [])?;
     let outcome = adapter_execute(&target, def.id, &arguments);
     let (result_json, error_code) = match outcome {
@@ -2767,6 +2784,7 @@ pub(super) fn infrastructure_execute(plan_id: &str) -> Result<Payload, Failure> 
         "failed"
     };
     let plan_status = run_status;
+    db.execute("BEGIN IMMEDIATE", [])?;
     db.execute("UPDATE infrastructure_runs SET status = ?1, completed_at = ?2, result_json = ?3, error_code = ?4 WHERE id = ?5", params![run_status, finished, result_json, error_code, &run_id])?;
     db.execute(
         "UPDATE infrastructure_plans SET status = ?1, updated_at = ?2 WHERE id = ?3",
@@ -2781,7 +2799,7 @@ pub(super) fn infrastructure_execute(plan_id: &str) -> Result<Payload, Failure> 
         details["error"] = json!(null);
     }
     event(
-        &db.transaction()?,
+        &db,
         plan_id,
         Some(&run_id),
         "mcp",
@@ -2791,7 +2809,7 @@ pub(super) fn infrastructure_execute(plan_id: &str) -> Result<Payload, Failure> 
             "execution_failed"
         },
         &details,
-    );
+    )?;
     db.execute("COMMIT", [])?;
     Payload::object(ExecutionInfo {
         plan_id: plan_id.to_string(),
@@ -2805,7 +2823,9 @@ pub(super) fn infrastructure_execute(plan_id: &str) -> Result<Payload, Failure> 
 }
 
 pub(super) fn infrastructure_reconcile() -> Result<Payload, Failure> {
-    let mut db = fixture_db()?;
+    infrastructure_reconcile_in(fixture_db()?)
+}
+pub(super) fn infrastructure_reconcile_in(db: Connection) -> Result<Payload, Failure> {
     let now = now_utc();
     db.execute("BEGIN IMMEDIATE", [])?;
     let orphans: Vec<Value> = {
@@ -2853,13 +2873,13 @@ pub(super) fn infrastructure_reconcile() -> Result<Payload, Failure> {
             params![orphan["run_id"].as_str().unwrap(), now],
         )?;
         event(
-            &db.transaction()?,
+            &db,
             orphan["plan_id"].as_str().unwrap(),
             Some(orphan["run_id"].as_str().unwrap()),
             "mcp",
             "reconciled",
             &json!({"operation_id": orphan["operation_id"], "risk": orphan["risk"], "attempt": orphan["attempt"], "effect_observed": effect_observed}),
-        );
+        )?;
         records.push(ReconciliationInfo {
             plan_id: orphan["plan_id"].as_str().unwrap().to_string(),
             run_id: orphan["run_id"].as_str().unwrap().to_string(),

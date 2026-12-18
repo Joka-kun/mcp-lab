@@ -771,12 +771,8 @@ impl Observer {
         args: &serde_json::Map<String, serde_json::Value>,
         operation: &str,
     ) -> Result<Payload, Failure> {
-        let product = self
-            .registry
-            .path
-            .parent()
-            .ok_or("missing registry parent")?
-            .to_path_buf();
+        // Match codebase_index's fixture.path() for both binaries and receipts.
+        let product = self.registry.path.clone();
         self.registry.read(|db, _root| {
             let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
             let (_, workspace, _source) = live_resolve(db, base, sources, id)?;
