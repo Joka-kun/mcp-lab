@@ -1,5 +1,42 @@
-[... output truncated ...]
-oot: &Fixture<'_>, id: &str) -> Result<(), Failure> {
+#![allow(dead_code)]
+//! Pinned Beads in an isolated sandbox. Snapshots never receive writable binds.
+use super::{PREVIEW_CHARS, digest, task_id_valid};
+use crate::{
+    Failure, Payload,
+    fixture::{Directory, Fixture},
+    inventory,
+    native_binary::{Pinned, Sealed, system_library},
+    native_process::{Output, bounded_utf8},
+};
+use serde_json::{Map, Value, json};
+use std::{
+    os::fd::{AsFd, AsRawFd},
+    process::Command,
+    sync::Mutex,
+    time::Duration,
+};
+use uuid::Uuid;
+
+// Linux/amd64 executable from the 1.4.0 archive in versions/components.lock.json.
+const BD: Pinned = Pinned {
+    name: "bd",
+    size: 162892656,
+    sha: "f4c1bb234927f58cb591fe581f27187999fad378a7dca11f114cb27ded5c6d06",
+};
+static CACHE: Mutex<Option<Sealed>> = Mutex::new(None);
+const FIELDS: &[&str] = &[
+    "id",
+    "title",
+    "status",
+    "priority",
+    "issue_type",
+    "assignee",
+    "dependency_count",
+    "dependent_count",
+];
+const READY: &[&str] = &["id", "title", "status", "priority", "assignee"];
+
+pub(super) fn registered(root: &Fixture<'_>, id: &str) -> Result<(), Failure> {
     if Uuid::parse_str(id)?.to_string() != id
         || inventory::workspace_by_id_or_name(&root.database()?, id)?.is_none_or(|ws| ws.id != id)
     {
