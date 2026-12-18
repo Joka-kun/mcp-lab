@@ -260,19 +260,35 @@ fn catalog_and_read_error_boundaries_are_stable_across_stdio_profiles() -> Resul
                                        "error":{"code":-32602,"message":"Unknown tool"}})
             );
 
-            // Full validates the request. Restricted roles refuse before
-            // exposing argument diagnostics or opening any workspace files.
-            let expected = if profile.is_empty() {
-                "Error executing tool dev_read_file: workspace_id: Field required"
+            // Full validates the request with the MCP SDK's -32602. Restricted
+            // roles refuse before exposing argument diagnostics or opening any
+            // workspace files.
+            if profile.is_empty() {
+                let protected = server.request_frame(
+                    4,
+                    "tools/call",
+                    json!({"name":"dev_read_file","arguments":{}}),
+                )?;
+                assert_eq!(
+                    protected,
+                    json!({"jsonrpc":"2.0","id":4,
+                           "error":{"code":-32602,"message":"workspace_id: Field required"}}),
+                    "{profile:?}"
+                );
             } else {
-                "Error executing tool dev_read_file: this connection does not authorize the requested operation"
-            };
-            let protected = server.request(
-                4,
-                "tools/call",
-                json!({"name":"dev_read_file","arguments":{}}),
-            )?;
-            assert_eq!(protected, tool_error(expected), "{profile:?}");
+                let protected = server.request(
+                    4,
+                    "tools/call",
+                    json!({"name":"dev_read_file","arguments":{}}),
+                )?;
+                assert_eq!(
+                    protected,
+                    tool_error(
+                        "Error executing tool dev_read_file: this connection does not authorize the requested operation"
+                    ),
+                    "{profile:?}"
+                );
+            }
 
             // This read-only tool validates arguments and permits a registry
             // lookup in every role, but never provisions missing metadata.
