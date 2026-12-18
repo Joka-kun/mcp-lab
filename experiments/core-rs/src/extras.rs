@@ -421,30 +421,39 @@ fn redact_url(url: &str) -> String {
     REDACTED.into()
 }
 
-struct Repo {
+pub(super) struct Repo {
     id: String,
     root: PathBuf,
     gitdir: Directory,
 }
 
-fn resolve_repo(fixture: &Fixture<'_>, value: &str) -> Result<Repo, Failure> {
-    let db = fixture.database()?;
-    let lookup = workspace_by_id_or_name(&db, value)?
-        .ok_or("unknown or unavailable registered workspace")?;
-    let root = PathBuf::from(checked_path(lookup.path.clone())?);
-    let worktree = fixture
-        .workspace_directory(&root)?
-        .ok_or("unknown or unavailable registered workspace")?;
+pub fn resolve_repo_from(
+    resolve: impl FnOnce(&str) -> Result<(String, PathBuf, Directory), Failure>,
+    value: &str,
+) -> Result<Repo, Failure> {
+    let (id, root, worktree) = resolve(value)?;
     let gitdir = Directory::from_fd(worktree.entry_fd(".git")?);
     let top = git_checked(&root, &gitdir, &["rev-parse", "--show-toplevel"])?;
     if top.trim() != root.display().to_string() {
         return Err("registered workspace is not the Git repository root".into());
     }
-    Ok(Repo {
-        id: lookup.id,
-        root,
-        gitdir,
-    })
+    Ok(Repo { id, root, gitdir })
+}
+
+fn resolve_repo(fixture: &Fixture<'_>, value: &str) -> Result<Repo, Failure> {
+    resolve_repo_from(
+        |id| {
+            let db = fixture.database()?;
+            let lookup = workspace_by_id_or_name(&db, id)?
+                .ok_or("unknown or unavailable registered workspace")?;
+            let root = PathBuf::from(checked_path(lookup.path.clone())?);
+            let worktree = fixture
+                .workspace_directory(&root)?
+                .ok_or("unknown or unavailable registered workspace")?;
+            Ok((lookup.id, root, worktree))
+        },
+        value,
+    )
 }
 
 const REMOTE_CONFIG: &str = r"^(remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$";
@@ -676,10 +685,8 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn new(fixture: &Fixture<'_>, object_format: &str) -> Result<Self, Failure> {
-        let path = fixture
-            .path()
-            .join(format!("git-lifecycle-{}", Uuid::new_v4().simple()));
+    fn new_at(base: &Path, object_format: &str) -> Result<Self, Failure> {
+        let path = base.join(format!("git-lifecycle-{}", Uuid::new_v4().simple()));
         fs::create_dir(&path)?;
         let gitdir = match (|| -> Result<Directory, Failure> {
             fs::create_dir(path.join(".git"))?;
@@ -709,6 +716,10 @@ impl Scratch {
             ],
         )?;
         Ok(scratch)
+    }
+
+    fn new(fixture: &Fixture<'_>, object_format: &str) -> Result<Self, Failure> {
+        Self::new_at(fixture.path(), object_format)
     }
 }
 
@@ -1147,11 +1158,9 @@ pub(super) fn openspec_write_artifact(
 // Project Git lifecycle tools
 // ---------------------------------------------------------------------------
 
-pub(super) fn project_git_inspect(
-    fixture: &Fixture<'_>,
-    workspace_id: &str,
+pub(super) fn project_git_inspect_from(
+    scope: crate::project_catalog::RegisteredGit,
 ) -> Result<Payload, Failure> {
-    let scope = crate::project_catalog::registered_git(fixture, workspace_id)?;
     if nested_repository(&scope.worktree) {
         return Err("registered workspace is not the sole Git repository root".into());
     }
@@ -1240,10 +1249,20 @@ pub(super) fn project_git_inspect(
     }))
 }
 
+pub(super) fn project_git_inspect(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<Payload, Failure> {
+    project_git_inspect_from(crate::project_catalog::registered_git(
+        fixture,
+        workspace_id,
+    )?)
+}
+
 #[derive(Deserialize)]
 pub(super) struct CompareRequest {
-    target_workspace_id: String,
-    source_workspace_id: String,
+    pub(super) target_workspace_id: String,
+    pub(super) source_workspace_id: String,
     #[serde(default = "head")]
     target_branch: String,
     #[serde(default = "head")]
@@ -1302,19 +1321,19 @@ fn comparison_trees(output: &str) -> Result<(&str, &str), Failure> {
     Ok((target, source))
 }
 
-pub(super) fn project_git_compare(
-    fixture: &Fixture<'_>,
+pub fn compare_repos(
+    target: &Repo,
+    source: &Repo,
+    scratch_base: &Path,
     request: &CompareRequest,
 ) -> Result<Payload, Failure> {
-    let target = resolve_repo(fixture, &request.target_workspace_id)?;
-    let source = resolve_repo(fixture, &request.source_workspace_id)?;
     if request.target_branch != "HEAD" {
         branch_name(&request.target_branch, "target branch")?;
     }
     if request.source_branch != "HEAD" {
         branch_name(&request.source_branch, "source branch")?;
     }
-    let scratch = Scratch::new(fixture, &object_format(&target, &source)?)?;
+    let scratch = Scratch::new_at(scratch_base, &object_format(target, source)?)?;
     fetch_pair(
         &scratch,
         &target,
@@ -1377,6 +1396,15 @@ pub(super) fn project_git_compare(
         "shared_root_commits": shared,
         "duplicate_clone": !shared.is_empty() || target_tree == source_tree,
     }))
+}
+
+pub(super) fn project_git_compare(
+    fixture: &Fixture<'_>,
+    request: &CompareRequest,
+) -> Result<Payload, Failure> {
+    let target = resolve_repo(fixture, &request.target_workspace_id)?;
+    let source = resolve_repo(fixture, &request.source_workspace_id)?;
+    compare_repos(&target, &source, fixture.path(), request)
 }
 
 #[derive(Deserialize)]

@@ -500,12 +500,14 @@ pub(super) fn registered_path(
     Ok((selected.id, PathBuf::from(checked_path(selected.path)?)))
 }
 
-pub(super) fn registered_git(
-    fixture: &Fixture<'_>,
+/// Resolve a workspace id to its canonical id, absolute path and worktree
+/// directory. The disposable fixture and the live observer each supply their
+/// own resolver; the Git core below is shared by both.
+pub(super) fn registered_git_from(
+    resolve: impl FnOnce(&str) -> Result<(String, PathBuf, Directory), Failure>,
     workspace_id: &str,
 ) -> Result<RegisteredGit, Failure> {
-    let (workspace_id, path) = registered_path(fixture, workspace_id)?;
-    let worktree = fixture_worktree(fixture, &path)?;
+    let (workspace_id, path, worktree) = resolve(workspace_id)?;
     let gitdir = ordinary_git_directory(&worktree)?;
     // History and tracking counts traverse commits: no shared object store,
     // even one named in an otherwise valid fixture's alternates file.
@@ -522,11 +524,25 @@ pub(super) fn registered_git(
     })
 }
 
-fn registered_repository(
+pub(super) fn registered_git(
     fixture: &Fixture<'_>,
     workspace_id: &str,
+) -> Result<RegisteredGit, Failure> {
+    registered_git_from(
+        |id| {
+            let (id, path) = registered_path(fixture, id)?;
+            let worktree = fixture_worktree(fixture, &path)?;
+            Ok((id, path, worktree))
+        },
+        workspace_id,
+    )
+}
+
+pub(super) fn registered_repository_from(
+    resolve: impl FnOnce(&str) -> Result<(String, PathBuf, Directory), Failure>,
+    workspace_id: &str,
 ) -> Result<(String, PathBuf, Directory), Failure> {
-    let repository = registered_git(fixture, workspace_id)?;
+    let repository = registered_git_from(resolve, workspace_id)?;
     // An unborn repository can still be a registered repository root.
     git_root(
         &repository.path,
@@ -537,22 +553,44 @@ fn registered_repository(
     Ok((repository.workspace_id, repository.path, repository.gitdir))
 }
 
-pub(super) fn branches(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
-    let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
-    let [local_text, remote_text] = RefKind::read_all(&path, &gitdir)?;
+fn registered_repository(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<(String, PathBuf, Directory), Failure> {
+    registered_repository_from(
+        |id| {
+            let (id, path) = registered_path(fixture, id)?;
+            let worktree = fixture_worktree(fixture, &path)?;
+            Ok((id, path, worktree))
+        },
+        workspace_id,
+    )
+}
+
+pub(super) fn branches_from(path: &Path, gitdir: &Directory) -> Result<Payload, Failure> {
+    let [local_text, remote_text] = RefKind::read_all(path, gitdir)?;
     let local = RefKind::Local.parse(&local_text)?;
     let remote = RefKind::Remote.parse(&remote_text)?;
     Payload::object(Branches { local, remote })
 }
 
-pub(super) fn remotes(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+pub(super) fn branches(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
     let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
+    branches_from(&path, &gitdir)
+}
+
+pub(super) fn remotes_from(path: &Path, gitdir: &Directory) -> Result<Payload, Failure> {
     crate::project_remotes::read(|words, timeout| {
-        let mut command = git_command(&path, &gitdir)?;
+        let mut command = git_command(path, gitdir)?;
         command.args(words);
         bounded(&mut command, &[gitdir.fd()], timeout, PROJECT_READ_OUTPUT)
             .map_err(|_| "bounded fixture Git remote projection failed".into())
     })
+}
+
+pub(super) fn remotes(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+    let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
+    remotes_from(&path, &gitdir)
 }
 
 #[derive(Serialize)]
@@ -565,10 +603,13 @@ struct Validation<'a> {
     rollback_available: bool,
 }
 
-pub(super) fn validate(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
-    let (workspace_id, path, gitdir) = registered_repository(fixture, workspace_id)?;
+pub(super) fn validate_from(
+    path: &Path,
+    gitdir: &Directory,
+    workspace_id: String,
+) -> Result<Payload, Failure> {
     let run = |arguments: &[&str], timeout| -> Result<_, Failure> {
-        let mut command = git_command(&path, &gitdir)?;
+        let mut command = git_command(path, gitdir)?;
         command.args(arguments);
         bounded(&mut command, &[gitdir.fd()], timeout, PROJECT_READ_OUTPUT)
             .map_err(|_| "bounded fixture Git validation failed".into())
@@ -631,6 +672,11 @@ pub(super) fn validate(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payl
         integrity_detail: (!healthy).then(|| python_git_strip(detail).chars().take(1000).collect()),
         rollback_available: reflog.returncode == 0 && git_oid(previous) && previous != head_sha,
     })
+}
+
+pub(super) fn validate(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+    let (workspace_id, path, gitdir) = registered_repository(fixture, workspace_id)?;
+    validate_from(&path, &gitdir, workspace_id)
 }
 
 const HISTORY_FORMAT: &str = "--format=%H%x1f%an%x1f%aI%x1f%s";
@@ -735,13 +781,12 @@ impl<'a> HistoryQuery<'a> {
     }
 }
 
-pub(super) fn history(
-    fixture: &Fixture<'_>,
-    workspace_id: &str,
+pub(super) fn history_from(
+    path: &Path,
+    gitdir: &Directory,
     query: HistoryQuery<'_>,
 ) -> Result<Payload, Failure> {
-    let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
-    let mut command = git_command(&path, &gitdir)?;
+    let mut command = git_command(path, gitdir)?;
     command
         .args(["log", HISTORY_FORMAT, "--no-merges"])
         .arg(format!("--max-count={}", query.limit))
@@ -790,6 +835,15 @@ pub(super) fn history(
     })
 }
 
+pub(super) fn history(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    query: HistoryQuery<'_>,
+) -> Result<Payload, Failure> {
+    let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
+    history_from(&path, &gitdir, query)
+}
+
 // An empty normalized query matches every name. Avoid normalizing paths
 // twice for unregistered repositories, where the display name is the path.
 fn matches_discovery_query(
@@ -812,16 +866,19 @@ fn matches_discovery_query(
     scratch.contains(query)
 }
 
-pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payload, Failure> {
-    let (catalog, directory) = catalog(fixture)?;
+pub(super) fn discover_from(
+    catalog: &Path,
+    directory: &Directory,
+    known: &HashMap<String, ProjectInfo>,
+    request: &Discover,
+) -> Result<Payload, Failure> {
     let query = query(&request.query)?;
     let deadline = Instant::now() + DISCOVERY_TIMEOUT;
-    // Do not keep a SQLite connection open while probing repositories.
-    let known: HashMap<_, _> = projects(&fixture.database()?)?
-        .into_iter()
-        .filter_map(|project| Some((project.path.clone()?, project)))
-        .collect();
-    let mut pending = vec![(catalog.clone(), directory, 0)];
+    let mut pending = vec![(
+        catalog.to_path_buf(),
+        Directory::from_fd(directory.fd().try_clone_to_owned()?),
+        0,
+    )];
     let mut result = Vec::new();
     let mut visited = 0;
     let mut scratch = String::new();
@@ -853,7 +910,7 @@ pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payl
             match candidate.optional_subdir(".git") {
                 Ok(Some(gitdir)) => {
                     let relative = path
-                        .strip_prefix(&catalog)?
+                        .strip_prefix(catalog)?
                         .to_str()
                         .ok_or("invalid fixture path")?;
                     let absolute = path.to_str().ok_or("invalid fixture path")?;
@@ -884,6 +941,16 @@ pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payl
     }
     result.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     Payload::rows(result)
+}
+
+pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payload, Failure> {
+    let (catalog, directory) = catalog(fixture)?;
+    // Do not keep a SQLite connection open while probing repositories.
+    let known: HashMap<_, _> = projects(&fixture.database()?)?
+        .into_iter()
+        .filter_map(|project| Some((project.path.clone()?, project)))
+        .collect();
+    discover_from(&catalog, &directory, &known, request)
 }
 
 pub(super) fn attach(fixture: &Fixture<'_>, request: &Attach) -> Result<Payload, Failure> {

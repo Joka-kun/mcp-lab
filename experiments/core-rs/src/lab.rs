@@ -167,21 +167,21 @@ struct BackupRef {
 }
 
 pub(super) fn lab_backup(
-    fixture: &Fixture<'_>,
+    root: &Directory,
     writable: bool,
     action: &str,
     reference: Option<&str>,
     confirmed: bool,
 ) -> Result<Payload, Failure> {
     match action {
-        "list" => Payload::object(json!({ "backups": list_backups(fixture)? })),
+        "list" => Payload::object(json!({ "backups": list_backups(root)? })),
         "verify" => {
             let manifest = match reference {
-                Some(reference) => verify_backup(fixture, reference)?,
+                Some(reference) => verify_backup(root, reference)?,
                 None => {
                     let id =
-                        latest_backup_id(fixture)?.ok_or(LabError("no backups found to verify"))?;
-                    verify_backup(fixture, &id)?
+                        latest_backup_id(root)?.ok_or(LabError("no backups found to verify"))?;
+                    verify_backup(root, &id)?
                 }
             };
             Payload::object(manifest)
@@ -192,7 +192,7 @@ pub(super) fn lab_backup(
             }
             match action {
                 "create" => {
-                    let backup = create_backup(fixture)?;
+                    let backup = create_backup(root)?;
                     Payload::object(backup)
                 }
                 "restore" => {
@@ -207,7 +207,7 @@ pub(super) fn lab_backup(
                         )
                         .into());
                     }
-                    let backup = restore_backup(fixture, reference)?;
+                    let backup = restore_backup(root, reference)?;
                     Payload::object(backup)
                 }
                 _ => unreachable!(),
@@ -225,8 +225,7 @@ fn new_backup_id() -> Result<String, Failure> {
     ))
 }
 
-fn backups_dir(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
-    let root = fixture.root();
+fn backups_dir(root: &Directory) -> Result<Directory, Failure> {
     match mkdirat(root.fd(), BACKUP_DIR, Mode::from_raw_mode(0o700)) {
         Ok(()) | Err(rustix::io::Errno::EXIST) => {}
         Err(error) => return Err(error.into()),
@@ -235,9 +234,9 @@ fn backups_dir(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
         .ok_or_else(|| LabError("backup directory is unavailable").into())
 }
 
-fn resolve_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Directory, Failure> {
+fn resolve_backup(root: &Directory, reference: &str) -> Result<Directory, Failure> {
     if !std::path::Path::new(reference).is_absolute() {
-        return fixture.root().subdir(BACKUP_DIR)?.subdir(reference);
+        return root.subdir(BACKUP_DIR)?.subdir(reference);
     }
     // An explicit absolute bundle does not require creating the default directory.
     match rustix::fs::open(
@@ -488,8 +487,8 @@ fn copy_tree(
 }
 /// Match the first row of the descending backup inventory, without decoding
 /// older manifests after we find the newest structurally valid one.
-fn latest_backup_id(fixture: &Fixture<'_>) -> Result<Option<String>, Failure> {
-    let Some(dir) = fixture.root().optional_subdir(BACKUP_DIR)? else {
+fn latest_backup_id(root: &Directory) -> Result<Option<String>, Failure> {
+    let Some(dir) = root.optional_subdir(BACKUP_DIR)? else {
         return Ok(None);
     };
     let mut ids = Vec::new();
@@ -506,8 +505,8 @@ fn latest_backup_id(fixture: &Fixture<'_>) -> Result<Option<String>, Failure> {
     }))
 }
 
-fn list_backups(fixture: &Fixture<'_>) -> Result<Vec<Value>, Failure> {
-    let Some(dir) = fixture.root().optional_subdir(BACKUP_DIR)? else {
+fn list_backups(root: &Directory) -> Result<Vec<Value>, Failure> {
+    let Some(dir) = root.optional_subdir(BACKUP_DIR)? else {
         return Ok(Vec::new());
     };
     let mut items = Vec::new();
@@ -554,8 +553,8 @@ fn verified_content(
     Ok(content)
 }
 
-fn verify_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Map<String, Value>, Failure> {
-    let bundle = resolve_backup(fixture, reference)?;
+fn verify_backup(root: &Directory, reference: &str) -> Result<Map<String, Value>, Failure> {
+    let bundle = resolve_backup(root, reference)?;
     let (manifest, database) = read_verified_manifest(&bundle)?;
     verified_content(&bundle, &manifest, database)?;
     Ok(manifest)
@@ -567,8 +566,8 @@ fn write_backup_manifest(dest: &impl rustix::fd::AsFd, manifest: &Value) -> Resu
     crate::extras::publish_new_file(dest, MANIFEST, &raw)
 }
 
-fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
-    let dir = backups_dir(fixture)?;
+fn create_backup(root: &Directory) -> Result<BackupRef, Failure> {
+    let dir = backups_dir(root)?;
     let id = new_backup_id()?;
     match mkdirat(dir.fd(), &id, Mode::from_raw_mode(0o700)) {
         Ok(()) => {}
@@ -586,7 +585,7 @@ fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    if let Err(error) = populate_backup(fixture, &dest) {
+    if let Err(error) = populate_backup(root, &dest) {
         // Remove only the directory created for this attempt, never an alias
         // or a pre-existing backup. Preserve the original failure on success.
         crate::store_migration::remove_pinned_tree(&dir, &id, &dest)
@@ -599,7 +598,7 @@ fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
     })
 }
 
-fn populate_backup(fixture: &Fixture<'_>, dest: &OwnedFd) -> Result<(), Failure> {
+fn populate_backup(root: &Directory, dest: &OwnedFd) -> Result<(), Failure> {
     mkdirat(dest, "state", Mode::from_raw_mode(0o700))?;
     let content = rustix::fs::openat(
         dest,
@@ -607,7 +606,7 @@ fn populate_backup(fixture: &Fixture<'_>, dest: &OwnedFd) -> Result<(), Failure>
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    copy_tree(&fixture.root().fd(), &content, BACKUP_DIR)?;
+    copy_tree(&root.fd(), &content, BACKUP_DIR)?;
     let content = Directory::from_fd(content);
     let files = inventory(&content)?;
     // Reject an unverifiable registry before publishing the manifest.
@@ -625,8 +624,8 @@ fn populate_backup(fixture: &Fixture<'_>, dest: &OwnedFd) -> Result<(), Failure>
     write_backup_manifest(dest, &manifest)
 }
 
-fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, Failure> {
-    let bundle = resolve_backup(fixture, reference)?;
+fn restore_backup(root: &Directory, reference: &str) -> Result<BackupRef, Failure> {
+    let bundle = resolve_backup(root, reference)?;
     let (manifest, database) = read_verified_manifest(&bundle)?;
     if manifest.get("state_dir") != Some(&json!(STATE_DIR_STAMP)) {
         return Err(LabError("restore requires the original absolute MCP Lab state path").into());
@@ -636,11 +635,11 @@ fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, F
         return Err(LabError("injected restore failure before live mutation").into());
     }
     // This fixture merges the whole bundled tree, including its synthetic Beads store.
-    let root = fixture.root().fd();
+    let root_fd = root.fd();
     for name in [STATE_DATABASE, "runs"] {
-        let _ = unlinkat(root, name, rustix::fs::AtFlags::empty());
+        let _ = unlinkat(root_fd, name, rustix::fs::AtFlags::empty());
     }
-    copy_tree(&content.fd(), &root, "")?;
+    copy_tree(&content.fd(), &root_fd, "")?;
     Ok(BackupRef {
         id: reference.to_string(),
         path: format!("{BACKUP_DIR}/{reference}"),
@@ -823,6 +822,21 @@ pub(super) async fn lab_update_history(args: Map<String, Value>) -> Result<Paylo
         )
         .await?,
     )
+}
+
+/// Live-mode owner-update dispatch. The observer route calls this for the
+/// Full-access update tools; it reuses the same bounded owner-socket exchange.
+pub(super) async fn lab_update_live(
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Payload, Failure> {
+    match name {
+        "lab_update_status" => lab_update_status().await,
+        "lab_update_preview" => lab_update_preview(args.clone()).await,
+        "lab_update_apply" => lab_update_apply(args.clone()).await,
+        "lab_update_history" => lab_update_history(args.clone()).await,
+        _ => Err(LabError("unsupported update action").into()),
+    }
 }
 
 #[cfg(test)]
@@ -1328,10 +1342,10 @@ mod backup_tests {
         std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
 
         let fixture = Fixture::open(&root, false)?;
-        let backup = create_backup(&fixture)?;
+        let backup = create_backup(fixture.root())?;
         let bundle = root.join(BACKUP_DIR).join(&backup.id);
         let receipt = bundle.join(MANIFEST);
-        verify_backup(&fixture, &backup.id)?;
+        verify_backup(fixture.root(), &backup.id)?;
         let db = rusqlite::Connection::open(&db_path)?;
         db.execute_batch("UPDATE sample SET value=2;")?;
         drop(db);
@@ -1339,14 +1353,14 @@ mod backup_tests {
         for (path, unsafe_mode, private_mode) in [(&receipt, 0o644, 0o600), (&bundle, 0o755, 0o700)]
         {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(unsafe_mode))?;
-            assert!(verify_backup(&fixture, &backup.id).is_err());
-            assert!(verify_backup(&fixture, bundle.to_str().unwrap()).is_err());
-            assert!(restore_backup(&fixture, &backup.id).is_err());
+            assert!(verify_backup(fixture.root(), &backup.id).is_err());
+            assert!(verify_backup(fixture.root(), bundle.to_str().unwrap()).is_err());
+            assert!(restore_backup(fixture.root(), &backup.id).is_err());
             assert_eq!(std::fs::read(&db_path)?, live);
-            assert_eq!(list_backups(&fixture)?[0]["id"], backup.id);
+            assert_eq!(list_backups(fixture.root())?[0]["id"], backup.id);
             assert_eq!(std::fs::metadata(path)?.mode() & 0o777, unsafe_mode);
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(private_mode))?;
-            verify_backup(&fixture, &backup.id)?;
+            verify_backup(fixture.root(), &backup.id)?;
         }
         Ok(())
     }
@@ -1375,12 +1389,12 @@ mod backup_tests {
         std::fs::create_dir(&backup_root)?;
         std::fs::set_permissions(&backup_root, std::fs::Permissions::from_mode(0o755))?;
         let fixture = Fixture::open(&root, false)?;
-        assert!(create_backup(&fixture).is_err());
+        assert!(create_backup(fixture.root()).is_err());
         assert_eq!(std::fs::read_dir(&backup_root)?.count(), 0);
         assert_eq!(std::fs::metadata(&backup_root)?.mode() & 0o777, 0o755);
         std::fs::set_permissions(&backup_root, std::fs::Permissions::from_mode(0o700))?;
-        let backup = create_backup(&fixture)?;
-        verify_backup(&fixture, &backup.id)?;
+        let backup = create_backup(fixture.root())?;
+        verify_backup(fixture.root(), &backup.id)?;
         Ok(())
     }
 
@@ -1413,8 +1427,8 @@ mod backup_tests {
                 .mode(0o700)
                 .create(&previous)?;
             std::fs::write(previous.join("sentinel"), b"keep")?;
-            assert!(create_backup(&fixture).is_err(), "{scenario}");
-            assert!(list_backups(&fixture)?.is_empty(), "{scenario}");
+            assert!(create_backup(fixture.root()).is_err(), "{scenario}");
+            assert!(list_backups(fixture.root())?.is_empty(), "{scenario}");
             assert_eq!(std::fs::read(previous.join("sentinel"))?, b"keep");
             assert_eq!(std::fs::read_dir(root.join(BACKUP_DIR))?.count(), 1);
             assert_eq!(std::fs::read_dir(&previous)?.count(), 1);
@@ -1434,7 +1448,8 @@ mod backup_tests {
         drop(db);
         std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let fixture = Fixture::open(&root, writable).unwrap();
-        let result = create_backup(&fixture).and_then(|backup| verify_backup(&fixture, &backup.id));
+        let result = create_backup(fixture.root())
+            .and_then(|backup| verify_backup(fixture.root(), &backup.id));
         drop(fixture);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(result.is_ok(), "{result:?}");
@@ -1460,17 +1475,17 @@ mod backup_tests {
         std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
 
         let fixture = Fixture::open(&root, false)?;
-        assert_eq!(latest_backup_id(&fixture)?, None);
-        let created = create_backup(&fixture)?;
+        assert_eq!(latest_backup_id(fixture.root())?, None);
+        let created = create_backup(fixture.root())?;
         let backup_root = root.join(BACKUP_DIR);
         std::fs::create_dir(backup_root.join("zzz-malformed"))?;
         std::fs::write(backup_root.join("zzz-malformed").join(MANIFEST), b"{")?;
         std::fs::write(backup_root.join("zzz-not-directory"), b"")?;
         assert_eq!(
-            latest_backup_id(&fixture)?.as_deref(),
+            latest_backup_id(fixture.root())?.as_deref(),
             Some(created.id.as_str())
         );
-        assert!(lab_backup(&fixture, false, "verify", None, false).is_ok());
+        assert!(lab_backup(fixture.root(), false, "verify", None, false).is_ok());
 
         // A structurally valid newer manifest with bad checksums is selected
         // and fails verification; do not silently fall back to an older backup.
@@ -1480,9 +1495,12 @@ mod backup_tests {
             backup_root.join(&created.id).join(MANIFEST),
             bad.join(MANIFEST),
         )?;
-        assert_eq!(list_backups(&fixture)?[0]["id"], "zzz-corrupt");
-        assert_eq!(latest_backup_id(&fixture)?.as_deref(), Some("zzz-corrupt"));
-        assert!(lab_backup(&fixture, false, "verify", None, false).is_err());
+        assert_eq!(list_backups(fixture.root())?[0]["id"], "zzz-corrupt");
+        assert_eq!(
+            latest_backup_id(fixture.root())?.as_deref(),
+            Some("zzz-corrupt")
+        );
+        assert!(lab_backup(fixture.root(), false, "verify", None, false).is_err());
         Ok(())
     }
 
@@ -1513,7 +1531,7 @@ pub(super) fn lab_restore_beads(
                 .into(),
         );
     }
-    let manifest = verify_backup(fixture, bundle)?;
+    let manifest = verify_backup(fixture.root(), bundle)?;
     let workspace_root: String = {
         let db = fixture.database()?;
         db.query_row(

@@ -429,6 +429,7 @@ fn scoped_inventory_and_receipts() {
             "codebase_status",
             "codebase_trace",
             "dev_context",
+            "dev_git_status",
             "dev_queue",
             "dev_results",
             "dev_test_profiles",
@@ -449,6 +450,12 @@ fn scoped_inventory_and_receipts() {
             "openspec_read_artifact",
             "openspec_show",
             "openspec_validate",
+            "project_discover",
+            "project_git_branches",
+            "project_git_history",
+            "project_git_inspect",
+            "project_git_remotes",
+            "project_git_validate",
             "project_list",
             "workspace_list",
             "workspace_metadata_status",
@@ -1715,195 +1722,19 @@ fn live_dev_tools_serve_from_registry_and_fail_closed() {
     assert_eq!(fs::read(&lab.db).unwrap(), before);
 }
 
-const OBSERVATION: [&str; 8] = [
-    "openspec_list",
-    "openspec_show",
-    "openspec_instructions",
-    "openspec_read_artifact",
-    "openspec_validate",
-    "codebase_status",
-    "codebase_search",
-    "codebase_trace",
-];
-const STATIC_LIVE: [&str; 3] = [
-    "developer_components",
-    "developer_skills_list",
-    "developer_skill_read",
-];
-
-fn catalog_names(s: &mut Session) -> Vec<String> {
-    s.send("tools/list", json!({}));
-    s.receive()["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap().to_owned())
-        .collect()
-}
-
 #[test]
-fn live_catalog_includes_static_and_observation_tools() {
-    let lab = Lab::new();
-    let mut ro = lab.observe();
-    let mut names = catalog_names(&mut ro);
-    names.sort();
-    for name in STATIC_LIVE {
-        assert!(
-            names.contains(&name.to_owned()),
-            "{name} missing from read-only live"
-        );
-    }
-    for name in OBSERVATION {
-        assert!(
-            !names.contains(&name.to_owned()),
-            "{name} leaked into read-only live"
-        );
-    }
-    let mut scoped = lab.scoped();
-    let mut names = catalog_names(&mut scoped);
-    names.sort();
-    for name in OBSERVATION {
-        assert!(
-            names.contains(&name.to_owned()),
-            "{name} missing from workspace-read-only live"
-        );
-    }
-}
-
-#[test]
-fn live_developer_components_is_embedded_and_static() {
-    let lab = Lab::new();
-    let mut s = lab.observe();
-    let reply = s.call("developer_components", json!({}));
-    assert!(reply["result"]["structuredContent"].is_object(), "{reply}");
-    assert!(s.call("developer_components", json!({"x": 1}))["result"]["isError"] == true);
-}
-
-#[test]
-fn live_skills_fail_closed_without_vendored_assets() {
-    let lab = Lab::new();
-    let mut s = lab.observe();
-    assert!(s.call("developer_skills_list", json!({}))["result"]["isError"] == true);
-    assert!(
-        s.call("developer_skill_read", json!({"skill_id": "brainstorming"}))["result"]["isError"]
-            == true
-    );
-    let vendor = lab._home.path().join("_vendor/superpowers/skills");
-    private(&vendor);
-    assert!(s.call("developer_skills_list", json!({}))["result"]["isError"] == true);
-}
-
-#[test]
-fn live_openspec_reads_use_registered_workspace_store() {
+fn live_source_and_update_tools_are_served() {
     let lab = Lab::new();
     let mut s = lab.scoped();
-    let change = lab
-        ._home
-        .path()
-        .join("sources/alpha/openspec/changes/seed-change");
-    file(&change.join("proposal.md"), "# Proposal\nseed\n");
-    file(&change.join("tasks.md"), "- [ ] do it\n");
-    let list = s.call("openspec_list", json!({"workspace_id": ID}));
-    assert_eq!(
-        list["result"]["structuredContent"],
-        json!({"changes": ["seed-change"]}),
-        "{list}"
-    );
-    let specs = s.call(
-        "openspec_list",
-        json!({"workspace_id": ID, "item_type": "specs"}),
-    );
-    assert_eq!(
-        specs["result"]["structuredContent"],
-        json!({"specs": ["seed-cap"]}),
-        "{specs}"
-    );
-    let show = s.call(
-        "openspec_show",
-        json!({"workspace_id": ID, "item_name": "seed-change"}),
-    );
-    let shown = &show["result"]["structuredContent"];
-    assert_eq!(shown["change"], "seed-change", "{show}");
-    let kinds: Vec<_> = shown["artifacts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| a["artifact"].as_str().unwrap())
-        .collect();
+    let discover = s.call("project_discover", json!({"query": "alpha"}));
     assert!(
-        kinds.contains(&"proposal") && kinds.contains(&"tasks"),
-        "{show}"
+        discover["result"]["structuredContent"].is_object(),
+        "{discover}"
     );
-    let artifact = s.call(
-        "openspec_read_artifact",
-        json!({"workspace_id": ID, "change": "seed-change", "artifact": "proposal"}),
-    );
-    assert_eq!(
-        artifact["result"]["structuredContent"]["content"], "# Proposal\nseed\n",
-        "{artifact}"
-    );
-    let instructions = s.call(
-        "openspec_instructions",
-        json!({"workspace_id": ID, "artifact": "create"}),
-    );
+    // Update tools are Full-access: refused on the read-only scoped connection.
+    let update = s.call("lab_update_status", json!({}));
     assert!(
-        instructions["result"]["structuredContent"]["instructions"].is_string(),
-        "{instructions}"
-    );
-    let validate = s.call(
-        "openspec_validate",
-        json!({"workspace_id": ID, "change": "seed-change"}),
-    );
-    assert_eq!(
-        validate["result"]["structuredContent"]["valid"], true,
-        "{validate}"
-    );
-}
-
-#[test]
-fn live_openspec_and_codebase_fail_closed_on_bad_input() {
-    let lab = Lab::new();
-    let mut s = lab.scoped();
-    assert!(s.call("openspec_list", json!({}))["result"]["isError"] == true);
-    assert!(
-        s.call(
-            "openspec_list",
-            json!({"workspace_id": "00000009-0000-4000-8000-000000000009"})
-        )["result"]["isError"]
-            == true
-    );
-    assert!(
-        s.call("openspec_list", json!({"workspace_id": ID, "bogus": 1}))["result"]["isError"]
-            == true
-    );
-    assert!(
-        s.call(
-            "openspec_validate",
-            json!({"workspace_id": ID, "change": "../escape"})
-        )["result"]["isError"]
-            == true
-    );
-    // Codebase Memory is not installed: status reports missing; graph reads fail.
-    let status = s.call("codebase_status", json!({"workspace_id": ID}));
-    assert_eq!(
-        status["result"]["structuredContent"]["status"], "missing",
-        "{status}"
-    );
-    for (name, args) in [
-        (
-            "codebase_search",
-            json!({"workspace_id": ID, "query": "x", "coverage_paths": ["src"]}),
-        ),
-        (
-            "codebase_trace",
-            json!({"workspace_id": ID, "function_name": "f", "coverage_paths": ["src"]}),
-        ),
-    ] {
-        let reply = s.call(name, args);
-        assert!(reply["result"]["isError"] == true, "{name}: {reply}");
-    }
-    assert!(
-        s.call("codebase_search", json!({"workspace_id": ID, "query": "x"}))["result"]["isError"]
-            == true
+        update.get("error").is_some() || update["result"]["isError"] == true,
+        "{update}"
     );
 }

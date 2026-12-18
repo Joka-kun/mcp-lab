@@ -414,14 +414,17 @@ fn infra(out: &mut impl Write, parsed: &Parsed) -> i32 {
 
 fn backup(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed, writable: bool) -> i32 {
     match parsed.pos_at(0) {
-        Some("list") => emit_list_obj(out, lab::lab_backup(fixture, false, "list", None, false)),
+        Some("list") => emit_list_obj(
+            out,
+            lab::lab_backup(fixture.root(), false, "list", None, false),
+        ),
         Some("verify") => emit_obj(
             out,
-            lab::lab_backup(fixture, false, "verify", parsed.pos_at(1), false),
+            lab::lab_backup(fixture.root(), false, "verify", parsed.pos_at(1), false),
         ),
         Some("create") => emit_obj(
             out,
-            lab::lab_backup(fixture, writable, "create", None, false),
+            lab::lab_backup(fixture.root(), writable, "create", None, false),
         ),
         Some("restore") => {
             let Some(path) = parsed.pos_at(1) else {
@@ -429,7 +432,7 @@ fn backup(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed, writable
             };
             emit_obj(
                 out,
-                lab::lab_backup(fixture, writable, "restore", Some(path), true),
+                lab::lab_backup(fixture.root(), writable, "restore", Some(path), true),
             )
         }
         Some("restore-beads") => {
@@ -468,7 +471,7 @@ fn restore(out: &mut impl Write, fixture: &Fixture<'_>, parsed: &Parsed, writabl
     };
     emit_obj(
         out,
-        lab::lab_backup(fixture, writable, "restore", Some(backup), true),
+        lab::lab_backup(fixture.root(), writable, "restore", Some(backup), true),
     )
 }
 

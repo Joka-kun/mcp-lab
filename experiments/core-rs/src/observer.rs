@@ -70,6 +70,32 @@ fn private_file(dir: &Directory, name: &str) -> Result<File, Failure> {
 // Resolve a registered workspace id to (id, absolute path, worktree directory)
 // through the live registry and the operator-selected source scope. Mirrors
 // Observer::workspace's no-symlink resolution without opening a Fixture.
+fn live_resolve(
+    db: &Connection,
+    base: &Path,
+    sources: &Directory,
+    id: &str,
+) -> Result<(String, PathBuf, Directory), Failure> {
+    let resolve = |path: &Path| -> Result<Option<Directory>, Failure> {
+        let current = operator_directory(base, false)?;
+        if !sources.same_directory(&current)? {
+            return Err("workspace root changed".into());
+        }
+        let relative = path.strip_prefix(base)?;
+        let fd = openat2(
+            current.fd(),
+            relative,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+        )?;
+        Ok(Some(Directory::from_fd(fd)))
+    };
+    let known = crate::openspec::registered_in(db, id, resolve)
+        .map_err(|_| "unavailable registered workspace")?;
+    Ok((id.to_string(), known.workspace, known.source))
+}
+
 impl Registry {
     pub(super) fn configured() -> Result<Self, Failure> {
         if env::vars_os().any(|(key, _)| key.as_encoded_bytes().starts_with(b"MCP_LAB_SPIKE_")) {
@@ -309,7 +335,52 @@ impl Observer {
         )
     }
 
+    // Workspace-scoped Git tools and dev_git_status. They resolve a registered
+    // workspace through the live registry and probe its worktree, so they are
+    // advertised only when the operator selected the source scope.
+    pub(super) fn source_tool(name: &str) -> bool {
+        matches!(
+            name,
+            "project_git_inspect"
+                | "project_git_branches"
+                | "project_git_history"
+                | "project_git_remotes"
+                | "project_git_validate"
+                | "dev_git_status"
+        )
+    }
+
+    // Catalog discovery scans the configured project root; no workspace_id.
+    pub(super) fn catalog_tool(name: &str) -> bool {
+        name == "project_discover"
+    }
+
+    // Owner-update tools are Full access; advertise only under --live-writable.
+    pub(super) fn update_tool(name: &str) -> bool {
+        matches!(
+            name,
+            "lab_update_status" | "lab_update_preview" | "lab_update_apply" | "lab_update_history"
+        )
+    }
+
+    // Tools that accept extra arguments beyond a required workspace_id.
+    fn extra_tool(name: &str) -> bool {
+        matches!(
+            name,
+            "project_git_history"
+                | "project_git_compare"
+                | "project_discover"
+                | "lab_update_preview"
+                | "lab_update_apply"
+                | "lab_update_history"
+                | "lab_backup"
+        )
+    }
+
     /// Live-writable subset: advertised only under --live-writable.
+    // Tools the live Core may mutate when the operator explicitly selects
+    // --live-writable. Native Beads task tools plus registry write operations.
+    // Gated in main by the same fail-closed permission matrix as fixtures.
     pub(super) fn live_writable(name: &str) -> bool {
         matches!(
             name,
@@ -766,21 +837,22 @@ impl Observer {
         args: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<Payload, Failure> {
         if name == "dev_test_profiles" {
-            return crate::test_profiles::discover_live(if id.is_empty() {
-                None
-            } else {
-                Some(id.as_str())
-            });
+            return crate::test_profiles::discover_live(id);
+        }
+        let scoped = Self::workspace_tool(name) || Self::source_tool(name);
+        if !scoped && !Self::extra_tool(name) && !args.is_empty() {
+            return Err("unexpected observation arguments".into());
+        }
+        if let Some(id) = id {
+            if Self::source_tool(name) {
+                return self.git_tool(name, id, args);
+            }
+            return self.workspace(name, id, None);
         }
         match name {
-            "workspace_metadata_status"
-            | "workspace_migration_status"
-            | "workspace_unregister_preview" => {
-                if args.len() != 1 {
-                    return Err("unexpected observation arguments".into());
-                }
-                self.workspace(name, &id, None)
-            }
+            "project_git_compare" => self.git_compare(args),
+            "project_discover" => self.git_discover(args),
+            "lab_backup" => self.git_backup(args),
             "workspace_list" => {
                 Payload::rows(self.registry.read(|db, _| inventory::workspaces(db))?)
             }
@@ -882,34 +954,107 @@ impl Observer {
                 let (counts, host) = snapshot.unzip();
                 lab::status_payload(access_profile, counts, host.as_ref(), broker)
             }
-            "developer_components" => {
-                crate::developer_components::developer_components_standalone()
+            "lab_update_status" | "lab_update_preview" | "lab_update_apply"
+            | "lab_update_history" => {
+                tokio::runtime::Handle::current().block_on(lab::lab_update_live(name, args))
             }
-            "developer_skills_list" => {
-                let product = self.product()?;
-                crate::skills::developer_skills_list_in(&product)
-            }
-            "developer_skill_read" => {
-                let skill_id = args
-                    .get("skill_id")
-                    .and_then(serde_json::Value::as_str)
-                    .ok_or("expected skill_id")?;
-                if args.len() != 2 {
-                    return Err("unexpected observation arguments".into());
-                }
-                let product = self.product()?;
-                crate::skills::developer_skill_read_in(&product, skill_id)
-            }
-            "openspec_list" => self.openspec_list(&id, &args),
-            "openspec_show" => self.openspec_show(&id, &args),
-            "openspec_instructions" => self.openspec_instructions(&id, &args),
-            "openspec_read_artifact" => self.openspec_read_artifact(&id, &args),
-            "openspec_validate" => self.openspec_validate(&id, &args),
-            "codebase_status" => self.codebase(&id, &args, "status"),
-            "codebase_search" => self.codebase(&id, &args, "search"),
-            "codebase_trace" => self.codebase(&id, &args, "trace"),
             _ => Err("unsupported observation".into()),
         }
+    }
+
+    // Resolve a registered workspace through the live registry and source
+    // scope, then run the shared bounded Git core against its worktree.
+    fn git_tool(
+        &self,
+        name: &str,
+        id: &str,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Payload, Failure> {
+        let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
+        self.registry.read(|db, _| {
+            let resolve = |id: &str| live_resolve(db, base, sources, id);
+            match name {
+                "project_git_inspect" => crate::extras::project_git_inspect_from(
+                    crate::project_catalog::registered_git_from(&resolve, id)?,
+                ),
+                "project_git_branches" => {
+                    let (_, path, gitdir) =
+                        crate::project_catalog::registered_repository_from(&resolve, id)?;
+                    crate::project_catalog::branches_from(&path, &gitdir)
+                }
+                "project_git_history" => {
+                    let query = crate::project_catalog::HistoryQuery::parse(args)?;
+                    let (_, path, gitdir) =
+                        crate::project_catalog::registered_repository_from(&resolve, id)?;
+                    crate::project_catalog::history_from(&path, &gitdir, query)
+                }
+                "project_git_remotes" => {
+                    let (_, path, gitdir) =
+                        crate::project_catalog::registered_repository_from(&resolve, id)?;
+                    crate::project_catalog::remotes_from(&path, &gitdir)
+                }
+                "project_git_validate" => {
+                    let (_, path, gitdir) =
+                        crate::project_catalog::registered_repository_from(&resolve, id)?;
+                    crate::project_catalog::validate_from(&path, &gitdir, id.to_string())
+                }
+                "dev_git_status" => crate::git_worktree::git_status_from(
+                    crate::project_catalog::registered_git_from(&resolve, id)?,
+                ),
+                _ => Err("unsupported observation".into()),
+            }
+        })
+    }
+
+    fn git_compare(
+        &self,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Payload, Failure> {
+        let request = serde_json::from_value::<crate::extras::CompareRequest>(
+            serde_json::Value::Object(args.clone()),
+        )?;
+        let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
+        self.registry.read(|db, _| {
+            let resolve = |id: &str| live_resolve(db, base, sources, id);
+            let target = crate::extras::resolve_repo_from(&resolve, &request.target_workspace_id)?;
+            let source = crate::extras::resolve_repo_from(&resolve, &request.source_workspace_id)?;
+            crate::extras::compare_repos(&target, &source, &std::env::temp_dir(), &request)
+        })
+    }
+
+    fn git_discover(
+        &self,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Payload, Failure> {
+        let request = serde_json::from_value::<crate::project_catalog::Discover>(
+            serde_json::Value::Object(args.clone()),
+        )?;
+        let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
+        self.registry.read(|db, _| {
+            let known: std::collections::HashMap<String, crate::inventory::ProjectInfo> =
+                inventory::projects(db)?
+                    .into_iter()
+                    .filter_map(|project| Some((project.path.clone()?, project)))
+                    .collect();
+            crate::project_catalog::discover_from(base, sources, &known, &request)
+        })
+    }
+
+    fn git_backup(
+        &self,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Payload, Failure> {
+        let action = args
+            .get("action")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("lab_backup requires a string action")?;
+        let reference = args.get("reference").and_then(serde_json::Value::as_str);
+        let confirmed = args
+            .get("confirmed")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        self.registry
+            .read(|_, root| lab::lab_backup(root, false, action, reference, confirmed))
     }
 }
 

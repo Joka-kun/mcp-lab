@@ -201,14 +201,7 @@ fn parse_status<'a>(
     Ok((changes, truncated))
 }
 
-pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
-    let repository = registered_git(fixture, workspace_id).map_err(|error| {
-        if error.to_string() == UNKNOWN_WORKSPACE {
-            ReadError(UNKNOWN_WORKSPACE)
-        } else {
-            GIT_FAILED
-        }
-    })?;
+pub(super) fn git_status_from(repository: RegisteredGit) -> Result<Payload, Failure> {
     if crate::extras::nested_repository(&repository.worktree) {
         return Err(GIT_FAILED.into());
     }
@@ -278,6 +271,17 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
         unstaged_diff_stat_truncated: unstaged_truncated,
         staged_diff_stat_truncated: staged_truncated,
     })
+}
+
+pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+    let repository = registered_git(fixture, workspace_id).map_err(|error| {
+        if error.to_string() == UNKNOWN_WORKSPACE {
+            ReadError(UNKNOWN_WORKSPACE)
+        } else {
+            GIT_FAILED
+        }
+    })?;
+    git_status_from(repository)
 }
 
 #[cfg(test)]

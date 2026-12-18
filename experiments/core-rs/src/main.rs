@@ -1626,7 +1626,11 @@ impl ServerHandler for Spike {
                 }
                 _ => serde_json::json!({}),
             };
-            if !args.is_empty() {
+            if !args.is_empty()
+                && !observer::Observer::source_tool(&name)
+                && !observer::Observer::catalog_tool(&name)
+                && !observer::Observer::update_tool(&name)
+            {
                 return Err(ErrorData::invalid_params(
                     "unexpected observation arguments",
                     None,
@@ -1638,11 +1642,20 @@ impl ServerHandler for Spike {
                 "read_only"
             };
             let observed_map = observed.as_object().cloned().unwrap_or_default();
+            let args_for_call = match name.as_ref() {
+                "infrastructure_targets"
+                | "infrastructure_policy"
+                | "documents_collections"
+                | "documents_list"
+                | "documents_read"
+                | "host_diagnostics" => observed_map.clone(),
+                _ => args.clone(),
+            };
             let result = match blocking!(move || obs.call(
                 &name,
                 id.unwrap_or_default(),
                 access_profile,
-                &observed_map
+                &args_for_call
             )) {
                 Some(Ok(payload)) => payload.into_result(),
                 _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
@@ -2138,7 +2151,7 @@ impl ServerHandler for Spike {
                 let reference = arg_opt_string(&args, "reference")?;
                 let confirmed = arg_bool(&args, "confirmed", false)?;
                 lab::lab_backup(
-                    &Fixture::open(&dir, writable)?,
+                    &Fixture::open(&dir, writable)?.root(),
                     writable,
                     &action,
                     reference.as_deref(),
@@ -2570,7 +2583,11 @@ async fn main() -> Result<(), Failure> {
             || (workspace_reads && observer::Observer::observation_tool(name))
             || (live
                 && observer::Observer::live_dev_tool(name)
-                && (live_writable || observer::Observer::live_dev_read_only(name))))
+                && (live_writable || observer::Observer::live_dev_read_only(name)))
+            || (workspace_reads && observer::Observer::source_tool(name))
+            || (live_writable && observer::Observer::live_writable(name))
+            || (workspace_reads && observer::Observer::catalog_tool(name))
+            || (live_writable && observer::Observer::update_tool(name)))
             && (!native_owner || dev_tasks::owner::supports(name))
     })?;
     let server = Spike {
