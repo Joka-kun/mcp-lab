@@ -37,6 +37,11 @@ const STATUS_POLL: Duration = Duration::from_millis(500);
 /// Per-run wall-clock budget: the broker default worker budget plus a fixed
 /// margin for container startup and teardown, mirroring Python's client timeout.
 const WORKER_TIMEOUT: Duration = Duration::from_secs(300);
+/// Upper bound for one broker frame, matching the broker's own MAX_LINE cap.
+const IPC_FRAME_LIMIT: usize = 4 << 20;
+/// Per-operation deadline for a single broker round-trip. The broker's own
+/// frame timeout is 10s; a tighter client bound guarantees no infinite block.
+const IPC_TIMEOUT: Duration = Duration::from_secs(5);
 /// Owner read/write mode for every lock file the worker creates (0600).
 const LOCK_MODE: Mode = Mode::from_bits_truncate(0o600);
 
@@ -201,7 +206,11 @@ fn chrono_now_secs() -> i64 {
 /// Build the broker `worker.start` request for one run, mirroring Python's
 /// attempt_dir file passing: argv, checkout, inputs, limits, expected tree and
 /// the idempotency key.
-fn worker_start_request(run_id: &str, opts: &Options) -> Value {
+/// Build the broker `worker.start` request for one run, mirroring Python's
+/// attempt_dir file passing: argv, checkout, inputs, limits, expected tree and
+/// the idempotency key. The workspace_id is the real registered workspace from
+/// the run payload, never the run id.
+fn worker_start_request(run_id: &str, workspace_id: &str, opts: &Options) -> Value {
     let image = opts.worker_image.as_deref().unwrap_or("mcp-lab:local");
     let executor = opts
         .executor
@@ -222,7 +231,7 @@ fn worker_start_request(run_id: &str, opts: &Options) -> Value {
         "argv": argv,
         "inputs": [format!("runs/{run_id}/input")],
         "idempotency_key": format!("run-{run_id}"),
-        "workspace_id": run_id,
+        "workspace_id": workspace_id,
     })
 }
 
@@ -272,27 +281,92 @@ fn stage_run_input(registry: &Registry, run_id: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// One broker round-trip over the operator socket. Returns the parsed reply or
-/// a domain error.
+/// One reliable broker round-trip over the operator Unix socket: newline-
+/// delimited request frame, full write, read-to-end-of-frame with a size cap,
+/// partial read/write handling and a per-operation deadline. Returns the
+/// validated `result` object or a domain error.
 fn broker_request(socket: &Path, request: &Value) -> Result<Value, Failure> {
-    use rustix::net::{
-        AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect,
-        recv, send, socket_with,
-    };
-    let socket = SocketAddrUnix::new(socket.to_str().ok_or("invalid broker socket path")?)?;
-    let fd = socket_with(
-        AddressFamily::UNIX,
-        SocketType::STREAM,
-        SocketFlags::CLOEXEC,
-        None,
-    )?;
-    connect(&fd, &socket)?;
-    let bytes = serde_json::to_vec(request)?;
-    send(&fd, &bytes, SendFlags::NOSIGNAL)?;
-    let mut buf = vec![0u8; 4 << 20];
-    let (_, n) = recv(&fd, &mut buf, RecvFlags::empty())?;
-    buf.truncate(n);
-    Ok(serde_json::from_slice(&buf)?)
+    broker_request_deadline(socket, request, IPC_TIMEOUT)
+}
+
+fn broker_request_deadline(
+    socket: &Path,
+    request: &Value,
+    timeout: Duration,
+) -> Result<Value, Failure> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::unix::net::UnixStream;
+    let deadline = Instant::now() + timeout;
+    let mut stream = UnixStream::connect(socket)?;
+    // Correct framing: the broker reads newline-delimited JSON.
+    let mut frame = serde_json::to_vec(request)?;
+    frame.push(b'\n');
+    // Full write: loop over partial writes under the shared deadline.
+    let mut pending = &frame[..];
+    while !pending.is_empty() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("broker write deadline exceeded".into());
+        }
+        stream.set_write_timeout(Some(left))?;
+        match stream.write(pending) {
+            Ok(0) => return Err("broker closed connection during write".into()),
+            Ok(written) => pending = &pending[written..],
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    // Read to end of frame: handle partial reads, EOF, timeout and oversize.
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("broker read deadline exceeded".into());
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(&mut chunk) {
+            Ok(0) => return Err("broker closed connection before a complete frame".into()),
+            Ok(count) => {
+                let data = &chunk[..count];
+                if let Some(newline) = data.iter().position(|b| *b == b'\n') {
+                    buf.extend_from_slice(&data[..newline]);
+                    break;
+                }
+                buf.extend_from_slice(data);
+                if buf.len() > IPC_FRAME_LIMIT {
+                    return Err("broker frame exceeds the size limit".into());
+                }
+            }
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    decode_broker_envelope(&buf)
+}
+
+/// Validate the broker's ok/result/error envelope and return the result object.
+fn decode_broker_envelope(frame: &[u8]) -> Result<Value, Failure> {
+    let reply: Value = serde_json::from_slice(frame)
+        .map_err(|_| "broker reply is not valid JSON".to_string())?;
+    match reply.get("ok").and_then(Value::as_bool) {
+        Some(true) => reply
+            .get("result")
+            .filter(|result| result.is_object())
+            .cloned()
+            .ok_or_else(|| Failure::from("broker ok reply is missing a result object".to_string())),
+        Some(false) => {
+            let error = reply
+                .get("error")
+                .filter(|error| error.is_object())
+                .ok_or_else(|| "broker error reply is missing an error object".to_string())?;
+            let code = error.get("code").and_then(Value::as_str).unwrap_or("error");
+            let message =
+                error.get("message").and_then(Value::as_str).unwrap_or("broker error");
+            Err(format!("{code}: {message}").into())
+        }
+        None => Err("broker reply is not an ok/result envelope".into()),
+    }
 }
 
 fn broker_capacity(registry: &Registry) -> Option<Value> {
@@ -457,8 +531,19 @@ fn process_run(
     })?;
     // Stage the run's patch as the broker worker input before dispatch.
     stage_run_input(registry, run_id)?;
+    // The broker audit and idempotency are keyed by the real registered
+    // workspace from the run payload, never the run id.
+    let workspace_id: String = registry
+        .read(|db, _| {
+            db.query_row(
+                "SELECT json_extract(payload, '$.workspace_id') FROM workflow_runs WHERE id=?1",
+                [run_id],
+                |r| r.get::<_, String>(0),
+            )
+            .map_err(|_| "run payload lacks a workspace_id".into())
+        })?;
     let socket = broker_socket_path(registry);
-    let request = worker_start_request(run_id, opts);
+    let request = worker_start_request(run_id, &workspace_id, opts);
     let reply = match broker_request(&socket, &request) {
         Ok(reply) => reply,
         // A transport failure is an explicit attempt failure: the broker is the
@@ -468,8 +553,32 @@ fn process_run(
             return Ok(());
         }
     };
-    let worker_id = reply["worker_id"].as_str().unwrap_or(run_id).to_string();
-    let mut state = reply["state"].as_str().unwrap_or("running").to_string();
+    let worker_id = match reply.get("worker_id").and_then(Value::as_str) {
+        Some(worker_id) => worker_id.to_string(),
+        None => {
+            persist_result(
+                registry,
+                run_id,
+                "failed",
+                "broker start reply lacks worker_id",
+                None,
+            )?;
+            return Ok(());
+        }
+    };
+    let mut state = match reply.get("state").and_then(Value::as_str) {
+        Some(state) => state.to_string(),
+        None => {
+            persist_result(
+                registry,
+                run_id,
+                "failed",
+                "broker start reply lacks state",
+                None,
+            )?;
+            return Ok(());
+        }
+    };
     let deadline = Instant::now() + WORKER_TIMEOUT;
     // Poll worker.status until the run reaches a terminal state, honouring the
     // stop flag and the wall-clock timeout.
@@ -492,7 +601,19 @@ fn process_run(
         }
         thread::sleep(STATUS_POLL);
         match broker_request(&socket, &status_request(&worker_id)) {
-            Ok(reply) => state = reply["state"].as_str().unwrap_or("running").to_string(),
+            Ok(reply) => state = match reply.get("state").and_then(Value::as_str) {
+                Some(state) => state.to_string(),
+                None => {
+                    persist_result(
+                        registry,
+                        run_id,
+                        "failed",
+                        "broker status reply lacks state",
+                        None,
+                    )?;
+                    return Ok(());
+                }
+            },
             Err(error) => {
                 persist_result(registry, run_id, "failed", &error.to_string(), None)?;
                 return Ok(());
@@ -669,7 +790,8 @@ mod tests {
             check: true,
             pull_beads: Some("proj".into()),
         };
-        let req = worker_start_request("abc", &opts);
+        let req = worker_start_request("abc", "ws-123", &opts);
+        assert_eq!(req["workspace_id"], "ws-123");
         assert_eq!(req["image"], "img");
         assert_eq!(req["idempotency_key"], "run-abc");
         assert_eq!(req["inputs"], json!(["runs/abc/input"]));
