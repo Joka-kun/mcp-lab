@@ -43,14 +43,20 @@ if [ -d /seed/opt/mcp-lab/components ]; then
 fi
 for component in beads openspec codebase-memory; do
     echo "Preparing $component"
-    ./mcp-lab components install "$component"
-done
-# Copy each installed component (binary + receipt) into the bundle, preserving
-# the <component>/<version>/<arch>/{bin,install.json} layout the Core expects.
-find "$MCP_LAB_STATE_DIR/.state/components" -mindepth 3 -maxdepth 3 -type d | while read -r arch_dir; do
-    rel=${arch_dir#"$MCP_LAB_STATE_DIR/.state/components/"}
+    # The installer verifies the pin and may select an existing seed in place.
+    # Package only its selected executable and receipt, including mixed caches.
+    output=$(./mcp-lab components install "$component") || { echo "$output" >&2; exit 1; }
+    printf '%s\n' "$output"
+    binary=$(printf '%s\n' "$output" | sed -n "1s/^Installed candidate: $component -> //p")
+    case "$binary" in
+        /seed/opt/mcp-lab/components/"$component"/*/*/bin/*) base=/seed/opt/mcp-lab/components ;;
+        "$MCP_LAB_STATE_DIR/.state/components/$component/"*/*/bin/*) base="$MCP_LAB_STATE_DIR/.state/components" ;;
+        *) echo "Unexpected binary location for $component" >&2; exit 1 ;;
+    esac
+    arch_dir=${binary%/bin/*}
+    rel=${arch_dir#"$base/"}
     mkdir -p "/bundle/components/$rel/bin"
-    cp "$arch_dir"/bin/* "/bundle/components/$rel/bin/"
+    cp "$binary" "/bundle/components/$rel/bin/"
     cp "$arch_dir/install.json" "/bundle/components/$rel/install.json"
     echo "Bundled $rel"
 done
