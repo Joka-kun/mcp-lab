@@ -677,6 +677,13 @@ fn live_writable_renames_only_canonical_registry() {
     let mut read = Session::connect(command("--live-full-read-only"), &[], true);
     let args = json!({"workspace_id":ID,"name":"Gamma","confirm_name":"Alpha"});
     let before = fs::read(&path).unwrap();
+    let decoys = [
+        root.join(matrix::WRITE),
+        root.join("workspace-snapshot.sqlite3"),
+    ];
+    for decoy in &decoys {
+        file(decoy, &before);
+    }
     assert_eq!(
         read.call("workspace_rename", args.clone())["error"]["code"],
         -32602
@@ -710,14 +717,16 @@ fn live_writable_renames_only_canonical_registry() {
         true
     );
     fs::remove_file(pending).unwrap();
-    let journal = root.join("state.sqlite3-journal");
-    file(&journal, []);
-    assert_eq!(
-        full.call("workspace_rename", args.clone())["result"]["isError"],
-        true
-    );
-    assert!(journal.exists());
-    fs::remove_file(journal).unwrap();
+    for suffix in ["journal", "wal", "shm"] {
+        let sidecar = root.join(format!("state.sqlite3-{suffix}"));
+        file(&sidecar, b"recovery required");
+        assert_eq!(
+            full.call("workspace_rename", args.clone())["result"]["isError"],
+            true
+        );
+        assert_eq!(fs::read(&sidecar).unwrap(), b"recovery required");
+        fs::remove_file(sidecar).unwrap();
+    }
     assert_eq!(fs::read(&path).unwrap(), before);
     // The project label is updated before the workspace. A late SQL error
     // must roll both changes back, not leave a partially renamed project.
@@ -742,8 +751,19 @@ fn live_writable_renames_only_canonical_registry() {
         .unwrap(),
         "Alpha"
     );
-    db.execute_batch("DROP TRIGGER reject_rename;").unwrap();
+    db.execute_batch("DROP TRIGGER reject_rename; PRAGMA user_version=11;")
+        .unwrap();
     drop(db);
+    let incompatible = fs::read(&path).unwrap();
+    assert_eq!(
+        full.call("workspace_rename", args.clone())["result"]["isError"],
+        true
+    );
+    assert_eq!(fs::read(&path).unwrap(), incompatible);
+    Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", 12)
+        .unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     let unchanged = fs::read(&path).unwrap();
     assert_eq!(
@@ -858,7 +878,17 @@ fn live_writable_renames_only_canonical_registry() {
         assert_eq!(full.call(name, json!({}))["error"]["code"], -32602);
     }
     assert_eq!(fs::read(&path).unwrap(), final_bytes);
-    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    assert!(
+        invoke(&mut read, "workspace_list")["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == ID && row["name"] == expected)
+    );
+    for decoy in &decoys {
+        assert_eq!(fs::read(decoy).unwrap(), before);
+    }
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
     assert!(
         !command("--live-writable")
             .env("MCP_LAB_SPIKE_DIR", &root)
