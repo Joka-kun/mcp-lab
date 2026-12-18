@@ -469,6 +469,23 @@ fn verified_skill_blob_sha(package_dir: &Path, relative: &str) -> Result<String,
 }
 
 fn package_directory(root: Option<&Path>) -> Option<PathBuf> {
+    if let Some(configured) = env::var_os("MCP_LAB_SKILLS_ROOT") {
+        let configured = PathBuf::from(configured);
+        return (configured.is_absolute()
+            && existing_directory_chain(&configured, &["_vendor", "superpowers", "skills"])
+                .ok()
+                .flatten()
+                .is_some())
+        .then_some(configured);
+    }
+    if let Some(root) = root
+        && existing_directory_chain(root, &["_vendor", "superpowers", "skills"])
+            .ok()
+            .flatten()
+            .is_some()
+    {
+        return Some(root.to_path_buf());
+    }
     if let Some(root) = root
         && let Ok(Some(package)) = existing_directory_chain(root, &["src", "mcp_lab"])
     {

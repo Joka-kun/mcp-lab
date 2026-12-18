@@ -89,6 +89,8 @@ RUN apt-get update \
     && install -m 0600 -o 65532 -g 65532 /dev/null /var/lib/mcp-lab/.state/.keep
 COPY --from=build /build/experiments/core-rs/target/release/mcp-lab-core-spike /usr/local/bin/mcp-lab
 COPY --from=native-components /bundle/components /opt/mcp-lab/components
+COPY _vendor/superpowers /opt/mcp-lab/_vendor/superpowers
+RUN chmod -R a+rX,a-w /opt/mcp-lab/_vendor/superpowers
 COPY --from=docker-cli /usr/bin/docker /usr/bin/docker
 # Immutable build identity: the Git SHA build argument is stamped into the
 # distribution; the Core reports it without a Git subprocess.
@@ -96,6 +98,7 @@ ARG MCP_LAB_GIT_SHA=unknown
 RUN printf '{"git_sha": "%s"}\n' "${MCP_LAB_GIT_SHA}" > /opt/mcp-lab/build.json
 ENV PATH="/usr/local/bin:${PATH}" \
     HOME=/tmp \
+    MCP_LAB_SKILLS_ROOT=/opt/mcp-lab \
     MCP_LAB_BUNDLED_COMPONENTS_DIR=/opt/mcp-lab/components \
     MCP_LAB_ROOT=/var/lib/mcp-lab \
     MCP_LAB_STATE_DIR=/var/lib/mcp-lab/.state/registry

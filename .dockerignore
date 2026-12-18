@@ -17,3 +17,6 @@ experiments/core-rs/target/
 **/*.egg-info/
 !experiments/core-rs/examples/
 !experiments/core-rs/examples/broker_probe.rs
+!_vendor/
+!_vendor/superpowers/
+!_vendor/superpowers/**
