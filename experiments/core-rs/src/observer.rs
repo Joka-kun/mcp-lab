@@ -434,7 +434,7 @@ impl Observer {
     }
 
     // Tools that accept extra arguments beyond a required workspace_id.
-    fn extra_tool(name: &str) -> bool {
+    pub(super) fn extra_tool(name: &str) -> bool {
         matches!(
             name,
             "infrastructure_policy"

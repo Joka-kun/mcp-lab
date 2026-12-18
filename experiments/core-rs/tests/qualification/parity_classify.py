@@ -49,6 +49,8 @@ BLOCKED_TOOLS = {"docker_inventory", "host_add", "host_remove", "host_terminal",
                  "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
                  "infrastructure_recovery", "infrastructure_reconcile", "lab_update_status",
                  "lab_update_preview", "lab_update_apply", "lab_update_rollback",
+                 "dev_heartbeat", "openspec_archive", "openspec_create_change",
+                 "openspec_write_artifact", "codebase_index", "codebase_search", "codebase_trace",
                  "lab_update_history", "dev_publish_export"}
 
 

@@ -2231,7 +2231,8 @@ fn catalog_target(
     destination: &str,
     create_parents: bool,
 ) -> Result<CatalogTarget, Failure> {
-    let catalog_path = fixture.path().join("catalog");
+    let catalog_path = fixture.catalog_base()?;
+    let catalog_dir = fixture.catalog_directory()?;
     let requested = Path::new(destination);
     let target = if requested.is_absolute() {
         requested.to_path_buf()
@@ -2262,7 +2263,7 @@ fn catalog_target(
         return Err("destination must contain one or two catalog path segments".into());
     }
     let leaf = parts.pop().ok_or("destination must name a project")?;
-    let mut parent = fixture.root().closed_subdir(Path::new("catalog"))?;
+    let mut parent = catalog_dir;
     for segment in parts {
         let next = match parent.closed_subdir(Path::new(&segment)) {
             Ok(next) => next,
@@ -2642,7 +2643,7 @@ pub(super) fn project_move(
     if target.parent.lexists(&target.leaf)? || target.path.starts_with(&repo.root) {
         return Err("move destination exists or is within the source".into());
     }
-    let catalog_path = fixture.path().join("catalog");
+    let catalog_path = fixture.catalog_base()?;
     if target.path.parent() != Some(catalog_path.as_path()) && target.parent.lexists(".git")? {
         return Err("destination cannot be nested inside a Git project".into());
     }
@@ -2652,9 +2653,13 @@ pub(super) fn project_move(
         .parent()
         .ok_or("registered repository has no parent")?;
     let source_relative = source_parent_path
-        .strip_prefix(fixture.path())
-        .map_err(|_| "registered repository is outside the private fixture")?;
-    let source_parent = fixture.root().closed_subdir(source_relative)?;
+        .strip_prefix(&catalog_path)
+        .map_err(|_| "registered repository is outside the project catalog")?;
+    let source_parent = if source_relative.as_os_str().is_empty() || source_relative == Path::new(".") {
+        fixture.catalog_directory()?
+    } else {
+        fixture.catalog_directory()?.closed_subdir(source_relative)?
+    };
     let source_leaf = repo
         .root
         .file_name()

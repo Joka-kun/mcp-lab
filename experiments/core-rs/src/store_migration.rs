@@ -285,13 +285,21 @@ pub(super) fn tree_digest_path(
     path: &Path,
     beads: bool,
 ) -> Result<String, Failure> {
-    let relative = path
-        .strip_prefix(fixture.path())
-        .map_err(|_| "migration path is outside the private fixture")?;
+    let (base_path, base_fd) = match fixture.live_source_base() {
+        Some((base, dir)) => (base, dir.fd()),
+        None => (fixture.path(), fixture.root().fd()),
+    };
+    let (relative, base_fd) = if let Ok(r) = path.strip_prefix(base_path) {
+        (r, base_fd)
+    } else if let Ok(r) = path.strip_prefix(fixture.path()) {
+        (r, fixture.root().fd())
+    } else {
+        return Err("migration path is outside the private fixture".into());
+    };
     if relative.as_os_str().is_empty() {
         return Err("migration path must be below the private fixture".into());
     }
-    let fd = pin(fixture.root().fd(), relative)?;
+    let fd = pin(base_fd, relative)?;
     let mut budget = Budget::default();
     tree_digest(&fd, beads, &mut budget)
 }
@@ -407,7 +415,16 @@ fn open_relative_directory(fixture: &Fixture<'_>, relative: &Path) -> Result<Dir
     } else {
         relative
     };
-    fixture.root().closed_subdir(relative)
+    match fixture.live_source_base() {
+        Some((_, dir)) => dir.closed_subdir(relative).or_else(|e| {
+            if e.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) {
+                fixture.root().closed_subdir(relative)
+            } else {
+                Err(e)
+            }
+        }),
+        None => fixture.root().closed_subdir(relative),
+    }
 }
 
 fn rename_pinned_child(
@@ -503,11 +520,14 @@ pub(super) fn rename_path(
     source: &Path,
     target: &Path,
 ) -> Result<(), Failure> {
+    let base_path = fixture.live_source_base().map_or(fixture.path(), |(b, _)| b);
     let source_relative = source
-        .strip_prefix(fixture.path())
+        .strip_prefix(base_path)
+        .or_else(|_| source.strip_prefix(fixture.path()))
         .map_err(|_| "migration source is outside the private fixture")?;
     let target_relative = target
-        .strip_prefix(fixture.path())
+        .strip_prefix(base_path)
+        .or_else(|_| target.strip_prefix(fixture.path()))
         .map_err(|_| "migration target is outside the private fixture")?;
     let source_parent_relative = source_relative
         .parent()
@@ -538,8 +558,13 @@ pub(super) fn rename_path(
 }
 
 pub(super) fn path_exists(fixture: &Fixture<'_>, path: &Path) -> Result<bool, Failure> {
+    let (base_path, _) = match fixture.live_source_base() {
+        Some((base, _)) => (base, ()),
+        None => (fixture.path(), ()),
+    };
     let relative = path
-        .strip_prefix(fixture.path())
+        .strip_prefix(base_path)
+        .or_else(|_| path.strip_prefix(fixture.path()))
         .map_err(|_| "migration path is outside the private fixture")?;
     let parent_relative = relative.parent().ok_or("migration path has no parent")?;
     let name = relative
@@ -598,8 +623,10 @@ fn remove_tree_contents(directory: &Directory, depth: usize) -> Result<(), Failu
 }
 
 pub(super) fn remove_tree_path(fixture: &Fixture<'_>, path: &Path) -> Result<(), Failure> {
+    let base_path = fixture.live_source_base().map_or(fixture.path(), |(b, _)| b);
     let relative = path
-        .strip_prefix(fixture.path())
+        .strip_prefix(base_path)
+        .or_else(|_| path.strip_prefix(fixture.path()))
         .map_err(|_| "migration cleanup path is outside the private fixture")?;
     let parent_relative = relative
         .parent()
@@ -732,15 +759,19 @@ pub(super) fn copy_tree_path(
     beads: bool,
     expected_digest: &str,
 ) -> Result<(), Failure> {
+    let (base_path, base_fd) = match fixture.live_source_base() {
+        Some((base, dir)) => (base, dir.fd()),
+        None => (fixture.path(), fixture.root().fd()),
+    };
     let source_relative = source
-        .strip_prefix(fixture.path())
+        .strip_prefix(base_path)
+        .or_else(|_| source.strip_prefix(fixture.path()))
         .map_err(|_| "migration source is outside the private fixture")?;
-    let source_fd = pin(fixture.root().fd(), source_relative)?;
+    let source_fd = pin(base_fd, source_relative)?;
     let mut before_budget = Budget::default();
     if tree_digest(&source_fd, beads, &mut before_budget)? != expected_digest {
         return Err("migration source changed after preview".into());
     }
-
     let target_relative = target
         .strip_prefix(fixture.path())
         .map_err(|_| "migration target is outside the private fixture")?;
@@ -913,8 +944,14 @@ pub(super) fn preview(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Paylo
     }
     let path = checked_path(path)?;
     let root = Path::new(&path);
+    // In live mode the workspace lives under the operator source scope, not
+    // the registry directory; resolve relative to whichever base applies.
+    let (base_path, base_fd) = match fixture.live_source_base() {
+        Some((base, dir)) => (base, dir.fd()),
+        None => (fixture.path(), fixture.root().fd()),
+    };
     let relative = root
-        .strip_prefix(fixture.path())
+        .strip_prefix(base_path)
         .map_err(|_| "workspace is outside the private fixture")?;
     if relative.as_os_str().is_empty() {
         return Err("workspace must be below the private fixture".into());
@@ -923,8 +960,7 @@ pub(super) fn preview(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Paylo
     if root.starts_with(&state_path) || state_path.starts_with(root) {
         return Err(PreviewError("workspace and private state must not overlap").into());
     }
-    let base = fixture.root().fd();
-    let source = pin(base, relative)?;
+    let source = pin(base_fd, relative)?;
     let root_info = fstat(&source)?;
     if !owned_directory(&root_info) {
         return Err("expected an owned registered workspace directory".into());
@@ -936,7 +972,7 @@ pub(super) fn preview(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Paylo
             PreviewError("nothing to migrate: no workspace-local Beads or OpenSpec tree").into(),
         );
     }
-    let state = pin(base, Path::new("state"))?;
+    let state = pin(fixture.root().fd(), Path::new("state"))?;
     private_directory(&state)?;
     if beads.is_some() && target_exists(state.as_fd(), "beads", workspace_id)? {
         return Err(PreviewError("both workspace-local and external Beads stores exist").into());
@@ -977,7 +1013,7 @@ pub(super) fn preview(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Paylo
             });
         }
     }
-    if !same_file_version(&root_info, &fstat(pin(base, relative)?)?) {
+    if !same_file_version(&root_info, &fstat(pin(base_fd, relative)?)?) {
         return Err("registered fixture changed during migration preview".into());
     }
     let plan = Plan {

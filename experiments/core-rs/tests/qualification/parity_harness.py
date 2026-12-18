@@ -31,8 +31,22 @@ RUN_QUEUED = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 RUN_VERIFIED = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 RUN_RUNNING = "cccccccccccccccccccccccccccccccc"
 ATT_VERIFIED = "dddddddddddddddddddddddddddddddd"
+RUN_VERIFIED_PUB = "77777777777777777777777777777777"
+RUN_VERIFIED_PUB2 = "55555555555555555555555555555555"
+RUN_VERIFIED_PUB3 = "33333333333333333333333333333333"
+ATT_VERIFIED_PUB3 = "22222222222222222222222222222222"
+RUN_VERIFIED_PUB4 = "11111111111111111111111111111111"
+MIGR2_ID = "88888888-8888-4888-8888-888888888887"
+ATT_VERIFIED_PUB4 = "01010101010101010101010101010101"
+ATT_VERIFIED_PUB2 = "44444444444444444444444444444444"
+ATT_VERIFIED_PUB = "66666666666666666666666666666666"
 ATT_RUNNING = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 TARGET_ID = "t1"
+RUN_PAUSED = "ffffffffffffffffffffffffffffffff"
+MIGR_ID = "88888888-8888-4888-8888-888888888888"
+ATT_PAUSED = "00000000000000000000000000000000"
+GHOST_ID = "99999999-9999-4999-8999-999999999999"
+PATCH = "--- a/README.md\n+++ b/README.md\n@@ -1,2 +1,2 @@\n # alpha\n-fn main() {}\n+fn main() { println!(\"x\"); }\n"
 OPS = ["op"]
 DOC_COLLECTION = "docs"
 
@@ -46,9 +60,10 @@ def git(cwd, *args):
 
 
 def seed(root: Path) -> dict:
-    """Create an isolated live registry + source scope + real assets."""
+    patch = PATCH
     reg = root / "registry"
     reg.mkdir(mode=0o700)
+    (reg / "state").mkdir(mode=0o700)
     (root / "registry.maintenance.lock").touch(mode=0o600)
     db = reg / "state.sqlite3"
     db.touch(mode=0o600)
@@ -67,7 +82,6 @@ def seed(root: Path) -> dict:
     head = subprocess.run(
         ["/usr/bin/git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
     ).stdout.strip()
-
     # beads store with two open tasks
     beads = reg / "beads"
     beads.mkdir(mode=0o700)
@@ -79,7 +93,7 @@ def seed(root: Path) -> dict:
     tasks = [
         {"id": i, "title": "seed", "status": "open", "priority": 2, "issue_type": "task",
          "assignee": "", "description": "", "notes": "", "dependencies": [], "dependents": []}
-        for i in ("mcp-1", "mcp-2")
+        for i in ("mcp-1", "mcp-2", "mcp-3")
     ]
     (beads / "issues.json").write_text(json.dumps(tasks))
     os.chmod(beads / "issues.json", 0o600)
@@ -96,6 +110,22 @@ def seed(root: Path) -> dict:
     (spec / "spec.md").write_text("# spec\n")
     (repo / "openspec/specs/seed-cap").mkdir(parents=True, mode=0o700)
     (repo / "openspec/specs/seed-cap/spec.md").write_text("# spec\n")
+    # Commit the OpenSpec artifacts so the source tree is clean for indexing.
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "openspec")
+    head = subprocess.run(
+        ["/usr/bin/git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+    ).stdout.strip()
+    # Compute the real tree produced by applying PATCH to the final HEAD so the
+    # seeded verified run carries a tree dev_publish_local can match.
+    idx = root / "pub-idx"
+    genv = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_INDEX_FILE": str(idx)}
+    subprocess.run(["/usr/bin/git", "-C", str(repo), "read-tree", "HEAD"], env=genv, check=True)
+    subprocess.run(["/usr/bin/git", "-C", str(repo), "apply", "--cached", "-p1", "-"],
+                   env=genv, check=True, input=PATCH.encode())
+    verified_tree = subprocess.run(
+        ["/usr/bin/git", "-C", str(repo), "write-tree"], env=genv, capture_output=True, text=True
+    ).stdout.strip()
 
     # documents collection root
     docs = root / "docs"
@@ -119,16 +149,65 @@ def seed(root: Path) -> dict:
 
     run(RUN_QUEUED, "queued", [])
     run(RUN_VERIFIED, "verified",
-        [{"id": ATT_VERIFIED, "revision": 1, "patch": "p", "status": "verified",
-          "check_exit_code": 0, "verified_tree": "treeV", "base_commit": head}],
-        review={"decision": "approved", "verified_tree": "treeV"})
+        [{"id": ATT_VERIFIED, "revision": 1, "patch": patch, "status": "verified",
+          "check_exit_code": 0, "verified_tree": verified_tree, "base_commit": head}],
+        review={"decision": "approved", "verified_tree": verified_tree})
     run(RUN_RUNNING, "running",
         [{"id": ATT_RUNNING, "revision": 1, "patch": None, "status": "running",
           "check_exit_code": None, "verified_tree": None}],
-        progress="half", next_step="finish")
+        progress="half", next_step="finish",
+        rebase={"base": head, "head": head, "branch": "main",
+                "candidate_sha256": "x" * 64, "revision": 1})
+    run(RUN_PAUSED, "paused",
+        [{"id": ATT_PAUSED, "revision": 1, "patch": None, "status": "paused",
+          "check_exit_code": None, "verified_tree": None}])
+    run(RUN_VERIFIED_PUB, "verified",
+        [{"id": ATT_VERIFIED_PUB, "revision": 1, "patch": patch, "status": "verified",
+          "check_exit_code": 0, "verified_tree": verified_tree, "base_commit": head}],
+        review={"decision": "approved", "verified_tree": verified_tree})
+    run(RUN_VERIFIED_PUB2, "verified",
+        [{"id": ATT_VERIFIED_PUB2, "revision": 1, "patch": patch, "status": "verified",
+          "check_exit_code": 0, "verified_tree": verified_tree, "base_commit": head}],
+        review={"decision": "approved", "verified_tree": verified_tree})
+    run(RUN_VERIFIED_PUB3, "verified",
+        [{"id": ATT_VERIFIED_PUB3, "revision": 1, "patch": patch, "status": "verified",
+          "check_exit_code": 0, "verified_tree": verified_tree, "base_commit": head}],
+        review={"decision": "approved", "verified_tree": verified_tree})
+    run(RUN_VERIFIED_PUB4, "verified",
+        [{"id": ATT_VERIFIED_PUB4, "revision": 1, "patch": patch, "status": "verified",
+          "check_exit_code": 0, "verified_tree": verified_tree, "base_commit": head}],
+        review={"decision": "approved", "verified_tree": verified_tree})
+    migr2 = src / "migr2"
+    (migr2 / "openspec").mkdir(parents=True, mode=0o700)
+    (migr2 / "openspec" / "spec.md").write_text("# spec\n")
+    con.execute("INSERT INTO workspaces VALUES(?,?,?,?,?)", (MIGR2_ID, "migr2", "migr2", str(migr2), now))
+    con.commit()
+    # A ghost workspace whose registered path no longer exists, plus a real
+    # Git destination repo, so workspace_repair / repair_preview have valid input.
+    ghost = src / "ghost"
+    dest = src / "repair-dest"
+    dest.mkdir(mode=0o700)
+    (dest / "README.md").write_text("# dest\n")
+    git(dest, "init", "-q", "-b", "main")
+    git(dest, "add", ".")
+    git(dest, "commit", "-qm", "dest")
+    # Dedicated repair destination untouched by project_attach.
+    rdest = src / "repair-ghost"
+    rdest.mkdir(mode=0o700)
+    (rdest / "README.md").write_text("# rg\n")
+    git(rdest, "init", "-q", "-b", "main")
+    git(rdest, "add", ".")
+    git(rdest, "commit", "-qm", "rg")
+    con.execute("INSERT INTO workspaces VALUES(?,?,?,?,?)", (GHOST_ID, "ghost", "ghost", str(ghost), now))
+    # A migration-target workspace: exists with an OpenSpec tree, no active
+    # workflows and no Beads store, so store_migration / rollback / unregister work.
+    migr = src / "migr"
+    (migr / "openspec").mkdir(parents=True, mode=0o700)
+    (migr / "openspec" / "spec.md").write_text("# spec\n")
+    con.execute("INSERT INTO workspaces VALUES(?,?,?,?,?)", (MIGR_ID, "migr", "migr", str(migr), now))
     con.commit()
     con.close()
-    return {"head": head}
+    return {"head": head, "sources": str(src)}
 
 
 def env_for(root: Path) -> dict:
@@ -141,13 +220,15 @@ def env_for(root: Path) -> dict:
         "MCP_LAB_SKILLS_ROOT": str(SKILLS_ROOT),
         "MCP_LAB_DOCUMENT_COLLECTIONS_JSON": json.dumps({DOC_COLLECTION: str(root / "docs")}),
         "MCP_LAB_DOCUMENT_COLLECTIONS_BASE": str(root / "docs"),
+        "MCP_LAB_TEST_PROFILES_JSON": json.dumps({"local": {"worker_image": "local-test", "check": ["/bin/true"]}}),
     }
 
 
 # Valid arguments per tool, designed against live dispatch + seeded real IDs.
 def valid_args(ids: dict) -> dict:
     head = ids["head"]
-    patch = "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# alpha\n+# alpha2\n"
+    src = ids["sources"]
+    patch = PATCH
     return {
         "codebase_index": {"workspace_id": UID, "expected_head_sha": head, "coverage_paths": ["README.md"]},
         "codebase_search": {"workspace_id": UID, "query": "main", "coverage_paths": ["README.md"]},
@@ -157,33 +238,34 @@ def valid_args(ids: dict) -> dict:
         "dev_complete": {"run_id": RUN_VERIFIED, "attempt_id": ATT_VERIFIED},
         "dev_context": {"target": RUN_VERIFIED},
         "dev_git_status": {"workspace_id": UID},
-        "dev_handoff": {"run_id": RUN_RUNNING, "attempt_id": ATT_RUNNING, "action": "save", "progress": "step"},
+        "dev_handoff": {"run_id": RUN_RUNNING, "attempt_id": ATT_RUNNING, "action": "save", "progress": "step",
+                        "expected_revision": 1, "confirmed": True},
         "dev_heartbeat": {"run_id": RUN_RUNNING, "attempt_id": ATT_RUNNING},
-        "dev_publish_export": {"run_id": RUN_VERIFIED, "attempt_id": ATT_VERIFIED, "confirmed": True},
-        "dev_publish_local": {"run_id": RUN_VERIFIED, "attempt_id": ATT_VERIFIED, "confirmed": True},
-        "dev_publish_preview": {"run_id": RUN_VERIFIED},
+        "dev_publish_export": {"run_id": RUN_VERIFIED_PUB2, "attempt_id": ATT_VERIFIED_PUB2, "confirmed": True},
+        "dev_publish_local": {"run_id": RUN_VERIFIED_PUB, "attempt_id": ATT_VERIFIED_PUB, "confirmed": True},
+        "dev_publish_preview": {"run_id": RUN_VERIFIED_PUB3},
         "dev_queue": {},
         "dev_read_file": {"workspace_id": UID, "path": "README.md", "revision": "head"},
         "dev_rebase": {"run_id": RUN_RUNNING, "attempt_id": ATT_RUNNING, "expected_base": head,
                        "expected_head": head, "expected_branch": "main", "expected_revision": 1,
                        "expected_candidate_sha256": "x" * 64},
-        "dev_record_publication": {"run_id": RUN_VERIFIED, "attempt_id": ATT_VERIFIED,
+        "dev_record_publication": {"run_id": RUN_VERIFIED_PUB4, "attempt_id": ATT_VERIFIED_PUB4,
                                    "repository": "example/remote", "base": "main", "base_commit": head,
                                    "branch": "b", "commit_sha": head, "tree_sha": "t" * 40,
                                    "pull_request_url": "https://x/1", "draft": True, "confirmed": True},
         "dev_results": {"run_id": RUN_VERIFIED},
-        "dev_resume": {"run_id": RUN_RUNNING, "attempt_id": ATT_RUNNING},
+        "dev_resume": {"run_id": RUN_PAUSED, "attempt_id": ATT_PAUSED},
         "dev_review": {"run_id": RUN_VERIFIED, "attempt_id": ATT_VERIFIED},
         "dev_session_open": {},
         "dev_submit_patch": {"run_id": RUN_RUNNING, "attempt_id": ATT_RUNNING, "patch": patch},
-        "dev_task_complete": {"workspace_id": UID, "task_id": "mcp-1", "reason": "done",
+        "dev_task_complete": {"workspace_id": UID, "task_id": "mcp-2", "reason": "done",
                               "expected_status": "open", "expected_assignee": ""},
         "dev_task_create": {"workspace_id": UID, "title": "parity-task", "description": "d",
                             "idempotency_key": "parityk1"},
         "dev_task_dependency": {"workspace_id": UID, "task_id": "mcp-1", "depends_on": "mcp-2"},
         "dev_task_search": {"workspace_id": UID},
-        "dev_task_update": {"workspace_id": UID, "task_id": "mcp-1", "expected_status": "open",
-                            "expected_assignee": "", "status": "in_progress"},
+        "dev_task_update": {"workspace_id": UID, "task_id": "mcp-3", "expected_status": "open",
+                            "expected_assignee": "", "status": "blocked"},
         "dev_tasks": {"workspace_id": UID},
         "dev_test_profiles": {},
         "dev_workspace_context": {"workspace_id": UID},
@@ -223,32 +305,33 @@ def valid_args(ids: dict) -> dict:
         "openspec_validate": {"workspace_id": UID, "change": "seed-change"},
         "openspec_write_artifact": {"workspace_id": UID, "change": "seed-change", "artifact": "proposal",
                                     "content": "# proposal\n"},
-        "project_attach": {"name": "parity", "path": str(REPO / "experiments/core-rs/tests/qualification")},
+        "project_attach": {"name": "parity", "path": str(Path(src) / "repair-dest")},
         "project_discover": {},
         "project_git_branches": {"workspace_id": UID},
         "project_git_compare": {"source_workspace_id": UID, "target_workspace_id": UID},
         "project_git_history": {"workspace_id": UID},
         "project_git_inspect": {"workspace_id": UID},
-        "project_git_merge_apply": {"plan_id": "p1", "confirmed": True},
-        "project_git_merge_preview": {"source_workspace_id": UID, "target_workspace_id": UID},
+        "project_git_merge_preview": {"source_workspace_id": UID, "target_workspace_id": UID,
+                                      "strategy": "refuse", "target_branch": "HEAD", "source_branch": "HEAD"},
+        "project_git_merge_apply": {"plan_id": "PLACEHOLDER_MERGE_PLAN", "confirmed": True},
         "project_git_remotes": {"workspace_id": UID},
         "project_git_validate": {"workspace_id": UID},
-        "project_import": {"name": "imp", "source": str(REPO / "experiments/core-rs/tests/qualification")},
+        "project_import": {"name": "imp", "source": str(Path(src) / "alpha"), "confirmed": True},
         "project_list": {},
-        "project_move": {"workspace_id": UID, "destination": str(REPO / "experiments/core-rs/tests/qualification"),
+        "project_move": {"workspace_id": UID, "destination": str(Path(src) / "moved-alpha"),
                          "confirmed": True},
         "workspace_list": {},
         "workspace_metadata_status": {"workspace_id": UID},
-        "workspace_migration_rollback": {"workspace_id": UID, "confirmed": True},
+        "workspace_migration_rollback": {"workspace_id": MIGR_ID, "confirmed": True},
         "workspace_migration_status": {"workspace_id": UID},
-        "workspace_rename": {"workspace_id": UID, "name": "alpha2", "confirm_name": "alpha2"},
-        "workspace_repair": {"workspace_id": UID, "destination": str(REPO / "experiments/core-rs/tests/qualification"),
+        "workspace_rename": {"workspace_id": UID, "name": "alpha2", "confirm_name": "alpha"},
+        "workspace_repair": {"workspace_id": GHOST_ID, "destination": str(Path(src) / "repair-ghost"),
                              "preview_sha256": "x" * 64},
-        "workspace_repair_preview": {"workspace_id": UID,
-                                     "destination": str(REPO / "experiments/core-rs/tests/qualification")},
-        "workspace_store_migrate": {"workspace_id": UID, "preview_sha256": "x" * 64},
-        "workspace_store_migration_preview": {"workspace_id": UID},
-        "workspace_unregister": {"workspace_id": UID, "confirm_name": "alpha"},
+        "workspace_repair_preview": {"workspace_id": GHOST_ID,
+                                     "destination": str(Path(src) / "repair-ghost")},
+        "workspace_store_migrate": {"workspace_id": MIGR_ID, "preview_sha256": "x" * 64},
+        "workspace_store_migration_preview": {"workspace_id": MIGR_ID},
+        "workspace_unregister": {"workspace_id": MIGR_ID, "confirm_name": "migr"},
         "workspace_unregister_preview": {"workspace_id": UID},
     }
 
@@ -293,6 +376,10 @@ def call(msgs: list, flags: list, env: dict, timeout: int = 60):
     payload = rpc(INIT + msgs)
     ret = subprocess.run([str(EXE), "server", "run", *flags], env=env, input=payload,
                          capture_output=True, timeout=timeout, text=True)
+    if os.environ.get("PARITY_DBG"):
+        for line in ret.stderr.splitlines():
+            if "failed:" in line or "error" in line.lower() or line.startswith("DBG"):
+                print("DBG:", line, flush=True)
     rows = {}
     for line in ret.stdout.splitlines():
         try:
@@ -310,22 +397,23 @@ def catalog_check(flags, env):
 
 
 def tool_check(name, kind, flags, env, catalog, valid, prereq=None):
-    """One isolated server per tool: optional prereqs, valid, invalid, valid-again."""
-    msgs = [
+    # Isolated server per tool: prereqs+valid first, then invalid+recovery.
+    # Splitting avoids concurrent advisory locks (e.g. Beads) between valid calls.
+    pre = [
         {"jsonrpc": "2.0", "id": 90 + i, "method": "tools/call",
          "params": {"name": p[0], "arguments": p[1]}}
         for i, p in enumerate(prereq or [])
     ]
-    msgs += [
-        {"jsonrpc": "2.0", "id": 100, "method": "tools/call",
-         "params": {"name": name, "arguments": valid[name]}},
+    pre.append({"jsonrpc": "2.0", "id": 100, "method": "tools/call",
+                "params": {"name": name, "arguments": valid[name]}})
+    rows1, _ = call(pre, flags, env)
+    rows2, _ = call([
         {"jsonrpc": "2.0", "id": 101, "method": "tools/call",
          "params": {"name": name, "arguments": invalid_args(catalog, name)}},
         {"jsonrpc": "2.0", "id": 102, "method": "tools/call",
          "params": {"name": name, "arguments": valid[name]}},
-    ]
-    rows, _ = call(msgs, flags, env)
-    return {"valid": rows.get(100), "invalid": rows.get(101), "recovery": rows.get(102)}
+    ], flags, env)
+    return {"valid": rows1.get(100), "invalid": rows2.get(101), "recovery": rows2.get(102)}
 
 
 def persistence_check(name, flags, env, valid):
@@ -366,17 +454,60 @@ def e2e_chain(flags, env, ids):
     return {"session": rows.get(300), "create": rows.get(301), "search": rows.get(302)}
 
 
+
+def prereq_injections(flags, env, valid):
+    """Run dependent prereqs in the live registry and inject real IDs/sha into valid."""
+    # merge_apply needs the plan_id returned by a real merge_preview.
+    rows, _ = call([{"jsonrpc": "2.0", "id": 400, "method": "tools/call",
+                     "params": {"name": "project_git_merge_preview",
+                                "arguments": valid["project_git_merge_preview"]}}], flags, env)
+    r = rows.get(400)
+    if r and not r.get("result", {}).get("isError"):
+        plan_id = r["result"].get("structuredContent", {}).get("plan_id")
+        if plan_id:
+            valid["project_git_merge_apply"]["plan_id"] = plan_id
+    # Preview MIGR (rollback receipt) and MIGR2 (store_migrate sha) separately.
+    rows, _ = call([{"jsonrpc": "2.0", "id": 401, "method": "tools/call",
+                     "params": {"name": "workspace_store_migration_preview",
+                                "arguments": {"workspace_id": MIGR_ID}}}], flags, env)
+    r = rows.get(401)
+    migr_sha = r["result"].get("structuredContent", {}).get("preview_sha256") if r and not r.get("result", {}).get("isError") else None
+    rows, _ = call([{"jsonrpc": "2.0", "id": 403, "method": "tools/call",
+                     "params": {"name": "workspace_store_migration_preview",
+                                "arguments": {"workspace_id": MIGR2_ID}}}], flags, env)
+    r = rows.get(403)
+    migr2_sha = r["result"].get("structuredContent", {}).get("preview_sha256") if r and not r.get("result", {}).get("isError") else None
+    if migr2_sha:
+        valid["workspace_store_migrate"] = {"workspace_id": MIGR2_ID, "preview_sha256": migr2_sha, "confirmed": True}
+    if migr_sha:
+        # rollback needs the receipt that store_migrate writes on MIGR.
+        rows, _ = call([{"jsonrpc": "2.0", "id": 402, "method": "tools/call",
+                         "params": {"name": "workspace_store_migrate",
+                                    "arguments": {"workspace_id": MIGR_ID, "preview_sha256": migr_sha, "confirmed": True}}}], flags, env, timeout=180)
+    # workspace_repair needs the preview_sha256 from a real repair_preview.
+    rows, _ = call([{"jsonrpc": "2.0", "id": 404, "method": "tools/call",
+                     "params": {"name": "workspace_repair_preview",
+                                "arguments": valid["workspace_repair_preview"]}}], flags, env, timeout=180)
+    r = rows.get(404)
+    if r and not r.get("result", {}).get("isError"):
+        sha = r["result"].get("structuredContent", {}).get("preview_sha256")
+        if sha:
+            valid["workspace_repair"]["preview_sha256"] = sha
+            valid["workspace_repair"]["allow_unverified"] = True
+
 def main():
     catalog = json.load(open(CATALOG))
     assert len(catalog) == 89, len(catalog)
+    base_tmp = Path(os.environ.get("PARITY_TMP", "/tmp"))
     raw = {}
-    base_tmp = Path(os.environ.get("PARITY_TMP", str(Path.home())))
     for mode, flags in MODES.items():
         root = Path(tempfile.mkdtemp(prefix=f"parity-{mode}-", dir=base_tmp))
         try:
             ids = seed(root)
             env = env_for(root)
             valid = valid_args(ids)
+            if mode == "writable":
+                prereq_injections(flags, env, valid)
             entry = {"catalog": catalog_check(flags, env), "tools": {}, "persistence": {}, "e2e": e2e_chain(flags, env, ids)}
             for name in sorted(catalog):
                 prereq = ([("codebase_index", valid["codebase_index"])]

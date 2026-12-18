@@ -1790,6 +1790,10 @@ impl ServerHandler for Spike {
                     };
                     blocking!(move || extras::workspace_store_migrate(&fixture, &request))
                 }
+                FixtureTool::StoreMigrationPreview => {
+                    let workspace_id = arg_string(&args, "workspace_id")?;
+                    blocking!(move || crate::store_migration::preview(&fixture, &workspace_id))
+                }
                 FixtureTool::WorkspaceMigrationRollback => {
                     reject_undeclared(
                         &args,
@@ -2030,6 +2034,7 @@ impl ServerHandler for Spike {
                 && !observer::Observer::source_tool(&name)
                 && !observer::Observer::catalog_tool(&name)
                 && !observer::Observer::update_tool(&name)
+                && !observer::Observer::extra_tool(&name)
             {
                 return Err(ErrorData::invalid_params(
                     "unexpected observation arguments",
