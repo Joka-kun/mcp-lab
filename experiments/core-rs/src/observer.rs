@@ -32,7 +32,14 @@ pub(super) struct Observer {
 pub(super) struct Registry {
     pub(super) path: PathBuf,
     // Closing a separate database fd can release POSIX locks held by SQLite in this process.
-    reader: std::sync::Mutex<()>,
+    // Also owns the cached read-only connection reused across live reads.
+    reader: std::sync::Mutex<ReaderState>,
+}
+
+struct ReaderState {
+    // Cached read-only connection, keyed by the registry file's (dev, ino) so a
+    // replaced file is never read through a stale connection.
+    read_conn: Option<(Connection, u64, u64)>,
 }
 
 // Accept the deployed owner/group-traversable state parent (2710) but
@@ -105,7 +112,7 @@ impl Registry {
             env::var("MCP_LAB_STATE_DIR").map_err(|_| "missing or invalid registry setting")?,
         )?;
         Ok(Self {
-            reader: std::sync::Mutex::new(()),
+            reader: std::sync::Mutex::new(ReaderState { read_conn: None }),
             path: path.into(),
         })
     }
@@ -129,7 +136,7 @@ impl Registry {
         write: bool,
         f: impl FnOnce(&Connection, &Directory) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        let _reader = self
+        let mut reader = self
             .reader
             .lock()
             .map_err(|_| "registry reader unavailable")?;
@@ -196,17 +203,15 @@ impl Registry {
         if write {
             check_identity()?;
         }
-        let mode = if write {
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-        } else {
-            OpenFlags::SQLITE_OPEN_READ_ONLY
-        };
-        let mut db = Connection::open_with_flags(&path, mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        db.progress_handler(512, Some(move || Instant::now() >= deadline))?;
-        db.busy_timeout(Duration::from_millis(500))?;
-        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;")?;
-        if write {
+        let result = if write {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut db = Connection::open_with_flags(
+                &path,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            )?;
+            db.progress_handler(512, Some(move || Instant::now() >= deadline))?;
+            db.busy_timeout(Duration::from_millis(500))?;
+            db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;")?;
             db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
             if db.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))?
                 != "delete"
@@ -214,20 +219,60 @@ impl Registry {
                 return Err("expected DELETE journal mode".into());
             }
             db.execute_batch("BEGIN IMMEDIATE;")?;
-        } else {
-            db.execute_batch("PRAGMA query_only=ON; BEGIN DEFERRED;")?;
-        }
-        if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != LIVE_SCHEMA {
-            return Err("invalid live registry".into());
-        }
-        if write {
+            if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?
+                != LIVE_SCHEMA
+            {
+                return Err("invalid live registry".into());
+            }
             check_identity()?;
-        }
-        let result = f(&db, &root)?;
-        check_identity()?;
-        if write {
+            let result = f(&db, &root)?;
+            check_identity()?;
             db.execute_batch("COMMIT;")?;
-        }
+            result
+        } else {
+            // Reuse a cached read-only connection when it still points at the
+            // current registry file; otherwise open and cache one.
+            let (fdev, fino) = {
+                let m = file.metadata()?;
+                (m.dev(), m.ino())
+            };
+            let stale = match &reader.read_conn {
+                Some((_, cdev, cino)) => *cdev != fdev || *cino != fino,
+                None => true,
+            };
+            if stale {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let mut db = Connection::open_with_flags(
+                    &path,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+                )?;
+                db.progress_handler(512, Some(move || Instant::now() >= deadline))?;
+                db.busy_timeout(Duration::from_millis(500))?;
+                db.execute_batch(
+                    "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA query_only=ON;",
+                )?;
+                reader.read_conn = Some((db, fdev, fino));
+            }
+            let db = match &reader.read_conn {
+                Some((db, _, _)) => db,
+                None => return Err("registry reader unavailable".into()),
+            };
+            let result = (|| -> Result<T, Failure> {
+                db.execute_batch("BEGIN DEFERRED;")?;
+                if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?
+                    != LIVE_SCHEMA
+                {
+                    return Err("invalid live registry".into());
+                }
+                let result = f(db, &root)?;
+                check_identity()?;
+                Ok(result)
+            })();
+            // Always release the read snapshot so the cached connection stays
+            // reusable, even when the transaction body failed.
+            let _ = db.execute_batch("ROLLBACK;");
+            result?
+        };
         Ok(result)
     }
 }
@@ -1091,7 +1136,7 @@ mod tests {
         fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600))?;
         let registry = Registry {
             path: path.clone(),
-            reader: std::sync::Mutex::new(()),
+            reader: std::sync::Mutex::new(ReaderState { read_conn: None }),
         };
         assert!(registry.read(|_, _| Ok(())).is_ok());
         let saved = home.path().join("saved");
@@ -1121,7 +1166,7 @@ mod tests {
         fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600))?;
         let registry = Registry {
             path,
-            reader: std::sync::Mutex::new(()),
+            reader: std::sync::Mutex::new(ReaderState { read_conn: None }),
         };
         for file in [&lock, &db_path] {
             assert!(registry.read(|_, _| Ok(())).is_ok());

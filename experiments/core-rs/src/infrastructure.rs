@@ -2116,11 +2116,42 @@ fn sha256_hex(text: &str) -> String {
 }
 
 fn canonical_json(value: &Value) -> String {
-    // preserve_order retains input order; sort every object for Python's
+    // Serialize sorted keys directly into one bounded writer instead of
+    // deep-cloning the Value and re-sorting it. Matches Python's
     // ensure_ascii=False, sort_keys=True, compact digest contract.
-    let mut sorted = value.clone();
-    sorted.sort_all_objects();
-    serde_json::to_string(&sorted).unwrap()
+    let mut out = String::with_capacity(128);
+    write_canonical_json(value, &mut out);
+    out
+}
+
+fn write_canonical_json(value: &Value, out: &mut String) {
+    match value {
+        Value::Object(map) => {
+            out.push('{');
+            let mut sorted: Vec<(&String, &Value)> = map.iter().collect();
+            sorted.sort_by_key(|(key, _)| key.as_str());
+            for (index, (key, value)) in sorted.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(key).unwrap());
+                out.push(':');
+                write_canonical_json(value, out);
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(item, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&serde_json::to_string(other).unwrap()),
+    }
 }
 
 fn event(
