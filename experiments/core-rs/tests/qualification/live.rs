@@ -130,6 +130,69 @@ fn live_status_profile_is_server_selected_even_when_registry_is_unavailable() {
 }
 
 #[test]
+fn document_catalog_and_invocation_respect_mode_and_role() {
+    let lab = Lab::new();
+    private(&lab._home.path().join("sources"));
+    let docs = lab._home.path().join("collection");
+    private(&docs);
+    let config = json!({"fixture-only": &docs}).to_string();
+    // Live read-only observers advertise only their selected scopes. The
+    // canonical fixture profiles share one catalog and deny at invocation.
+    let mut cases = vec![
+        (lab.command(), false, false),
+        (lab.scoped_command(), false, false),
+    ];
+    for (profile, flags) in matrix::PROFILES {
+        let mut cmd = Session::command();
+        cmd.env("MCP_LAB_SPIKE_DIR", &lab.root).args(flags);
+        cases.push((cmd, true, profile == "full"));
+    }
+    for mode in ["--live-full-read-only", "--live-writable"] {
+        let mut cmd = Session::command();
+        cmd.env("MCP_LAB_STATE_DIR", &lab.root)
+            .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
+            .args(["server", "run", mode]);
+        cases.push((cmd, true, true));
+    }
+    for (mut cmd, listed, allowed) in cases {
+        cmd.env("HOME", lab._home.path())
+            .env("MCP_LAB_DOCUMENT_COLLECTIONS_JSON", &config)
+            .env("MCP_LAB_DOCUMENT_COLLECTIONS_BASE", &docs);
+        let mut session = Session::connect(cmd, &[], true);
+        session.send("tools/list", json!({}));
+        let catalog = session.receive();
+        let tools = catalog["result"]["tools"].as_array().unwrap();
+        for name in ["documents_collections", "documents_list", "documents_read"] {
+            assert_eq!(
+                tools.iter().any(|tool| tool["name"] == name),
+                listed,
+                "{name}"
+            );
+            if !allowed {
+                // Refuse before validating a collection or path. No document is read.
+                let reply = session.call(name, json!({}));
+                if listed {
+                    assert_eq!(
+                        reply["result"],
+                        json!({"isError":true,"content":[{"type":"text","text":format!("Error executing tool {name}")}]}),
+                        "{reply}"
+                    );
+                } else {
+                    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+                    assert!(reply.get("result").is_none(), "{reply}");
+                }
+            }
+        }
+        if allowed {
+            assert_eq!(
+                invoke(&mut session, "documents_collections"),
+                json!({"collections":["fixture-only"]})
+            );
+        }
+    }
+}
+
+#[test]
 fn profiles_and_mode_separation() {
     let lab = Lab::new();
     for (profile, flags) in matrix::PROFILES {
@@ -186,11 +249,7 @@ fn inventory_and_health() {
             "developer_skill_read",
             "developer_skills_list",
             "docker_inventory",
-            "documents_collections",
-            "documents_list",
-            "documents_read",
             "host_diagnostics",
-            "host_targets",
             "infrastructure_policy",
             "infrastructure_targets",
             "lab_status",
@@ -471,11 +530,7 @@ fn scoped_inventory_and_receipts() {
             "developer_skill_read",
             "developer_skills_list",
             "docker_inventory",
-            "documents_collections",
-            "documents_list",
-            "documents_read",
             "host_diagnostics",
-            "host_targets",
             "infrastructure_policy",
             "infrastructure_targets",
             "lab_status",
@@ -1135,6 +1190,40 @@ fn scoped_openspec_artifact_reads_without_mutation() {
     let mut basic = lab.observe();
     let reply = basic.call("openspec_read_artifact", args);
     assert!(reply.get("error").is_some() || reply["result"]["isError"] == true);
+}
+
+#[test]
+fn fixture_host_targets_respects_role_without_contacting_hosts() {
+    let home = tempfile::tempdir().unwrap();
+    // Listing a static alias needs neither a socket nor an actual host.
+    let config = json!({"fixture-only":home.path().join("unused.sock")}).to_string();
+    for writable in [false, true] {
+        for (profile, flags) in matrix::PROFILES {
+            let mut cmd = Session::command();
+            cmd.env("HOME", home.path())
+                .env("MCP_LAB_SPIKE_DIR", home.path())
+                .env("MCP_LAB_HOST_SOCKETS", &config);
+            if writable {
+                cmd.env("MCP_LAB_SPIKE_WRITABLE", "1");
+            }
+            let mut session = Session::connect(cmd, flags, true);
+            let result = session.call("host_targets", json!({}))["result"].clone();
+            if profile == "full" {
+                assert_eq!(
+                    result["structuredContent"],
+                    json!({"targets":["fixture-only"]}),
+                    "{result}"
+                );
+            } else {
+                assert_eq!(result["isError"], true, "{result}");
+                assert_eq!(
+                    result["content"][0]["text"],
+                    "Error executing tool host_targets"
+                );
+                assert!(result.get("structuredContent").is_none(), "{result}");
+            }
+        }
+    }
 }
 
 #[test]

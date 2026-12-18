@@ -333,12 +333,8 @@ impl Observer {
                 | "dev_test_profiles"
                 | "developer_skill_read"
                 | "developer_skills_list"
-                | "host_targets"
                 | "infrastructure_targets"
                 | "infrastructure_policy"
-                | "documents_collections"
-                | "documents_list"
-                | "documents_read"
                 | "host_diagnostics"
                 | "docker_inventory"
                 | "developer_components"
@@ -916,28 +912,6 @@ impl Observer {
                 Payload::rows(self.registry.read(|db, _| inventory::workspaces(db))?)
             }
             "project_list" => Payload::rows(self.registry.read(|db, _| inventory::projects(db))?),
-            "host_targets" => {
-                // Read-only registry observation: no mutation, no fixture.
-                let rows = self.registry.read(|db, _| {
-                    let mut stmt = db.prepare(
-                        "SELECT id, name, provider, endpoint, enabled, privilege_level \
-                         FROM infrastructure_targets ORDER BY name",
-                    )?;
-                    stmt.query_map([], |row| {
-                        Ok(serde_json::json!({
-                            "id": row.get::<_, String>(0)?,
-                            "name": row.get::<_, String>(1)?,
-                            "provider": row.get::<_, String>(2)?,
-                            "endpoint": row.get::<_, String>(3)?,
-                            "enabled": row.get::<_, i64>(4)? == 1,
-                            "privilege_level": row.get::<_, String>(5)?,
-                        }))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(Into::into)
-                })?;
-                Payload::rows(rows)
-            }
             "infrastructure_targets" => {
                 let include_disabled = args
                     .get("include_disabled")

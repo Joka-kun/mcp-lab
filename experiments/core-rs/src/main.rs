@@ -1078,10 +1078,14 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "lab_update_apply"
         | "lab_update_rollback"
         | "lab_update_history"
+        | "host_targets"
         | "host_add"
         | "host_remove"
         | "host_terminal"
         | "host_sudo"
+        | "documents_collections"
+        | "documents_list"
+        | "documents_read"
         | "infrastructure_plan"
         | "infrastructure_confirm"
         | "infrastructure_recovery"
@@ -1135,13 +1139,7 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "dev_queue"
         | "codebase_search"
         | "codebase_trace" => ReadOnly,
-        "host_targets"
-        | "infrastructure_targets"
-        | "infrastructure_policy"
-        | "documents_collections"
-        | "documents_list"
-        | "documents_read"
-        | "host_diagnostics" => ReadOnly,
+        "infrastructure_targets" | "infrastructure_policy" | "host_diagnostics" => ReadOnly,
         _ => return None,
     })
 }
@@ -2578,7 +2576,11 @@ async fn main() -> Result<(), Failure> {
             || observer::Observer::supports(name)
             || (workspace_reads && observer::Observer::workspace_tool(name))
             || (live_writable && name == "workspace_rename")
-            || (live_full && name == "host_targets")
+            || (live_full
+                && matches!(
+                    name,
+                    "host_targets" | "documents_collections" | "documents_list" | "documents_read"
+                ))
             || (live_writable && observer::Observer::live_writable(name))
             || (workspace_reads && observer::Observer::observation_tool(name))
             || (live
