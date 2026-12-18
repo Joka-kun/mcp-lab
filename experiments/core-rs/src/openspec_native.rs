@@ -330,7 +330,10 @@ pub(super) fn run(
         SandboxRoot::Selected(selected) => {
             let fd = selected.openspec.fd();
             if write {
-                command.arg("--bind").arg(&selected.workspace).arg(&selected.workspace);
+                command
+                    .arg("--bind")
+                    .arg(&selected.workspace)
+                    .arg(&selected.workspace);
             }
             command
                 .arg(if write { "--bind-fd" } else { "--ro-bind-fd" })

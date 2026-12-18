@@ -1017,7 +1017,11 @@ impl Catalog {
                 .input_schema
                 .get("required")
                 .and_then(serde_json::Value::as_array)
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default();
             let entry = Entry {
                 index: tools.len(),
@@ -1506,9 +1510,7 @@ impl ServerHandler for Spike {
             let fixture = match obs.live_fixture(writable) {
                 Ok(fixture) => fixture,
                 Err(_) => {
-                    return Ok(
-                        CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
-                    )
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
                 }
             };
             let args = params.arguments.clone().unwrap_or_default();
@@ -1517,7 +1519,11 @@ impl ServerHandler for Spike {
             // operator's live registry and source scope.
             let task: Option<Result<Payload, Failure>> = match read {
                 FixtureTool::DevSessionOpen => {
-                    if params.arguments.as_ref().is_some_and(|args| !args.is_empty()) {
+                    if params
+                        .arguments
+                        .as_ref()
+                        .is_some_and(|args| !args.is_empty())
+                    {
                         return Err(ErrorData::invalid_params(
                             "dev_session_open takes no arguments",
                             None,
@@ -1551,9 +1557,9 @@ impl ServerHandler for Spike {
                 FixtureTool::DevRebase => {
                     blocking!(move || dev_workflow::dev_rebase(&fixture, &args))
                 }
-                FixtureTool::DevRecordPublication => blocking!(move || {
-                    dev_workflow::dev_record_publication(&fixture, &args)
-                }),
+                FixtureTool::DevRecordPublication => {
+                    blocking!(move || { dev_workflow::dev_record_publication(&fixture, &args) })
+                }
                 FixtureTool::DevResume => {
                     blocking!(move || dev_workflow::dev_resume(&fixture, &args))
                 }
@@ -1582,12 +1588,12 @@ impl ServerHandler for Spike {
                 FixtureTool::HostAdd => {
                     let Ok(target) = arg_string(&args, "target") else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     let Ok(ssh) = arg_string(&args, "ssh") else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || infrastructure::host_add(&target, &ssh))
@@ -1595,12 +1601,12 @@ impl ServerHandler for Spike {
                 FixtureTool::HostRemove => {
                     let Ok(target) = arg_string(&args, "target") else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     let Ok(confirmed) = arg_bool(&args, "confirmed", false) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || infrastructure::host_remove(&target, confirmed))
@@ -1610,7 +1616,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || infrastructure::host_terminal(&request))
@@ -1620,7 +1626,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || infrastructure::host_sudo(&request))
@@ -1630,7 +1636,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || infrastructure::infrastructure_plan(&request))
@@ -1640,7 +1646,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || infrastructure::infrastructure_confirm(&request))
@@ -1650,7 +1656,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || infrastructure::infrastructure_recovery(&request))
@@ -1667,7 +1673,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || extras::openspec_archive(&fixture, &request))
@@ -1677,7 +1683,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || extras::openspec_create_change(&fixture, &request))
@@ -1687,7 +1693,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || extras::openspec_write_artifact(&fixture, &request))
@@ -1702,7 +1708,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || project_catalog::attach(&fixture, &request))
@@ -1712,12 +1718,10 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
-                    blocking!(move || {
-                        extras::project_git_merge_preview(&fixture, &request)
-                    })
+                    blocking!(move || { extras::project_git_merge_preview(&fixture, &request) })
                 }
                 FixtureTool::ProjectGitMergeApply => {
                     let plan_id = arg_string(&args, "plan_id")?;
@@ -1731,7 +1735,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || extras::project_import(&fixture, &request))
@@ -1741,7 +1745,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || extras::project_move(&fixture, &request))
@@ -1751,19 +1755,17 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
-                    blocking!(move || {
-                        extras::workspace_repair_preview(&fixture, &request)
-                    })
+                    blocking!(move || { extras::workspace_repair_preview(&fixture, &request) })
                 }
                 FixtureTool::WorkspaceRepair => {
                     let Ok(request) = serde_json::from_value::<extras::RepairRequest>(
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || extras::workspace_repair(&fixture, &request))
@@ -1783,7 +1785,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || extras::workspace_store_migrate(&fixture, &request))
@@ -1810,7 +1812,7 @@ impl ServerHandler for Spike {
                         serde_json::Value::Object(args),
                     ) else {
                         return Ok(
-                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into()
                         );
                     };
                     blocking!(move || extras::workspace_unregister(&fixture, &request))

@@ -539,7 +539,10 @@ fn publish_local_commit(root: &str, patch: &str) -> Result<(String, String, Stri
         }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     };
-    run(&["-C", root, "read-tree", "HEAD"], &[("GIT_INDEX_FILE", &index_path)])?;
+    run(
+        &["-C", root, "read-tree", "HEAD"],
+        &[("GIT_INDEX_FILE", &index_path)],
+    )?;
     let mut apply = Command::new("git");
     apply.args(["-C", root, "apply", "--cached", "-p1", "-"]);
     apply.env("GIT_INDEX_FILE", &index_path);
@@ -558,7 +561,10 @@ fn publish_local_commit(root: &str, patch: &str) -> Result<(String, String, Stri
         )
         .into());
     }
-    let tree = run(&["-C", root, "write-tree"], &[("GIT_INDEX_FILE", &index_path)])?;
+    let tree = run(
+        &["-C", root, "write-tree"],
+        &[("GIT_INDEX_FILE", &index_path)],
+    )?;
     let base = run(&["-C", root, "rev-parse", "HEAD"], &[])?;
     let commit = run(
         &[
@@ -578,7 +584,10 @@ fn publish_local_commit(root: &str, patch: &str) -> Result<(String, String, Stri
             ("GIT_COMMITTER_EMAIL", "mcp-lab@localhost"),
         ],
     )?;
-    run(&["-C", root, "update-ref", "refs/heads/candidate", &commit], &[])?;
+    run(
+        &["-C", root, "update-ref", "refs/heads/candidate", &commit],
+        &[],
+    )?;
     let _ = std::fs::remove_file(&index);
     Ok((commit, tree, base))
 }

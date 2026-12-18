@@ -847,7 +847,8 @@ pub(super) fn openspec_archive(
         fixture,
         SandboxRoot::Selected(selected),
         &["archive".into(), request.change.clone(), "--yes".into()],
-    true)?;
+        true,
+    )?;
     Payload::object(output)
 }
 
@@ -896,7 +897,8 @@ pub(super) fn openspec_create_change(
             "--goal".into(),
             summary.into(),
         ],
-    true)?;
+        true,
+    )?;
     if output.returncode != 0 {
         let detail = if output.stderr.is_empty() {
             &output.stdout

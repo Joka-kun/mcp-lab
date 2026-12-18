@@ -386,7 +386,13 @@ impl Broker {
         Ok(())
     }
 
-    fn worker_command(&self, worker_id: &str, image: &str, argv: &[String], attempt_dir: &Path) -> Command {
+    fn worker_command(
+        &self,
+        worker_id: &str,
+        image: &str,
+        argv: &[String],
+        attempt_dir: &Path,
+    ) -> Command {
         // Host execution is available only in the unit-test binary.
         #[cfg(test)]
         if self.config.worker_bin != "docker" {
@@ -406,7 +412,10 @@ impl Broker {
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
         ]);
-        command.arg(format!("--env=MCP_LAB_ATTEMPT_DIR={}", attempt_dir.display()));
+        command.arg(format!(
+            "--env=MCP_LAB_ATTEMPT_DIR={}",
+            attempt_dir.display()
+        ));
         command
             .arg(format!("--cpus={RUN_CPUS}"))
             .arg(format!("--memory={RUN_MEMORY_BYTES}"))

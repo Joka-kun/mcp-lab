@@ -244,7 +244,10 @@ fn execution_root(registry: &Registry) -> PathBuf {
 /// Stage the run's latest patch as the worker input file the broker copies
 /// into the attempt directory. Missing patches stage an empty input.
 fn stage_run_input(registry: &Registry, run_id: &str) -> Result<(), Failure> {
-    let input = execution_root(registry).join("runs").join(run_id).join("input");
+    let input = execution_root(registry)
+        .join("runs")
+        .join(run_id)
+        .join("input");
     if let Some(parent) = input.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -276,11 +279,7 @@ fn broker_request(socket: &Path, request: &Value) -> Result<Value, Failure> {
         AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect,
         recv, send, socket_with,
     };
-    let socket = SocketAddrUnix::new(
-        socket
-            .to_str()
-            .ok_or("invalid broker socket path")?,
-    )?;
+    let socket = SocketAddrUnix::new(socket.to_str().ok_or("invalid broker socket path")?)?;
     let fd = socket_with(
         AddressFamily::UNIX,
         SocketType::STREAM,
@@ -402,7 +401,6 @@ fn work_queue(state: &WorkerState, registry: &Registry, opts: &Options) -> Resul
     Ok(())
 }
 
-
 /// Per-run execution: per-run flock, attempt cap, broker dispatch, status
 /// polling, result collection, cancellation and persistence. Mirrors `resume_run`.
 fn process_run(
@@ -470,10 +468,7 @@ fn process_run(
             return Ok(());
         }
     };
-    let worker_id = reply["worker_id"]
-        .as_str()
-        .unwrap_or(run_id)
-        .to_string();
+    let worker_id = reply["worker_id"].as_str().unwrap_or(run_id).to_string();
     let mut state = reply["state"].as_str().unwrap_or("running").to_string();
     let deadline = Instant::now() + WORKER_TIMEOUT;
     // Poll worker.status until the run reaches a terminal state, honouring the
@@ -481,7 +476,13 @@ fn process_run(
     while !terminal(&state) {
         if stop.load(Ordering::Acquire) {
             let _ = broker_request(&socket, &cancel_request(&worker_id));
-            persist_result(registry, run_id, "cancelled", "worker stopped by coordinator", None)?;
+            persist_result(
+                registry,
+                run_id,
+                "cancelled",
+                "worker stopped by coordinator",
+                None,
+            )?;
             return Ok(());
         }
         if Instant::now() >= deadline {

@@ -200,10 +200,7 @@ impl<'a> Fixture<'a> {
     // through a link. O_PATH does not read a directory or block on a FIFO.
     pub(super) fn workspace_directory(&self, path: &Path) -> Result<Option<Directory>, Failure> {
         if let Some(live) = &self.live {
-            let (base, sources) = live
-                .sources
-                .as_ref()
-                .ok_or("missing live source scope")?;
+            let (base, sources) = live.sources.as_ref().ok_or("missing live source scope")?;
             let relative = path
                 .strip_prefix(base)
                 .map_err(|_| "workspace path is outside the live source scope")?;
