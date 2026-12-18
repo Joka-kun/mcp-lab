@@ -62,7 +62,7 @@ jobs:
           MCP_LAB_CI_RECEIPT: ${{ runner.temp }}/ci-receipt.json
         run: bash scripts/ci/run-checks.sh
       - name: Upload qualification receipt
-        uses: actions/upload-artifact@c7d193f32edcb7bfad88892161225aeda64e9392 # v4.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-qualification-receipt
           path: ${{ runner.temp }}/ci-receipt.json
