@@ -273,8 +273,8 @@ if [[ "$mode" != --all ]]; then
 fi
 # Production runtime must stay Python-free: the built image exposes no python.
 check "no-python-in-image" docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
-    --security-opt no-new-privileges "$candidate" \
-    sh -c '! command -v python3 && ! command -v python'
+    --security-opt no-new-privileges --entrypoint sh "$candidate" \
+    -c '! command -v python3 && ! command -v python'
 check "whitespace"          git diff --check
 
 # Phase 2 — bootstrap the pinned Developer Ecosystem when something is missing,
