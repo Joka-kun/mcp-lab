@@ -240,18 +240,22 @@ impl Registry {
                 Some((_, cdev, cino)) => *cdev != fdev || *cino != fino,
                 None => true,
             };
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let expired = move || Instant::now() >= deadline;
             if stale {
-                let deadline = Instant::now() + Duration::from_secs(2);
                 let mut db = Connection::open_with_flags(
                     &path,
                     OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
                 )?;
-                db.progress_handler(512, Some(move || Instant::now() >= deadline))?;
+                db.progress_handler(512, Some(expired))?;
                 db.busy_timeout(Duration::from_millis(500))?;
                 db.execute_batch(
                     "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA query_only=ON;",
                 )?;
                 reader.read_conn = Some((db, fdev, fino));
+            } else if let Some((db, _, _)) = &mut reader.read_conn {
+                // A cached connection still needs a fresh deadline for this read.
+                db.progress_handler(512, Some(expired))?;
             }
             let db = match &reader.read_conn {
                 Some((db, _, _)) => db,

@@ -58,6 +58,38 @@ fn invoke(s: &mut Session, name: &str) -> Value {
 }
 
 #[test]
+fn cached_workspace_list_renews_its_query_budget_after_idle() {
+    let lab = Lab::new();
+    // Enough saved rows for workspace_list to invoke SQLite’s progress handler.
+    let db = Connection::open(&lab.db).unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE items(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM items WHERE n<128)
+         INSERT INTO workspaces(id,name,name_key,root_path,created_at)
+         SELECT printf('10000000-0000-4000-8000-%012d', n), printf('item-%03d', n),
+                printf('item-%03d', n), printf('/synthetic/item-%03d', n),
+                '2026-01-01T00:00:00+00:00' FROM items;",
+    )
+    .unwrap();
+    drop(db);
+    let before = fs::read(&lab.db).unwrap();
+    let mut session = lab.observe();
+    let first = session.call("workspace_list", json!({}));
+    let result = &first["result"];
+    assert_eq!(result["isError"], false);
+    assert_eq!(
+        result["structuredContent"]["result"]
+            .as_array()
+            .unwrap()
+            .len(),
+        131
+    );
+    // The limit is for a transaction, not the age of the server or connection.
+    thread::sleep(Duration::from_millis(2100));
+    assert_eq!(session.call("workspace_list", json!({}))["result"], *result);
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+}
+
+#[test]
 fn live_status_profile_is_server_selected_even_when_registry_is_unavailable() {
     let lab = Lab::new();
     let mut full = Session::command();
@@ -1057,7 +1089,9 @@ fn scoped_openspec_artifact_reads_without_mutation() {
     assert_eq!(fs::read(&lab.db).unwrap(), before);
     fs::remove_file(&proposal).unwrap();
     let local = lab._home.path().join("sources/alpha/openspec");
-    let store = lab.root.join("specs").join(ID);
+    let stores = lab.root.join("specs");
+    private(&stores);
+    let store = stores.join(ID);
     private(&store);
     private(&store.join(".git"));
     fs::rename(&local, store.join("openspec")).unwrap();
