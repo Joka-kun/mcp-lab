@@ -563,7 +563,10 @@ fn commit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs::DirBuilder, os::unix::fs::{DirBuilderExt, PermissionsExt}};
+    use std::{
+        fs::DirBuilder,
+        os::unix::fs::{DirBuilderExt, PermissionsExt},
+    };
 
     #[test]
     fn backup_receipt_rejects_duplicate_keys_without_modifying_bundle() -> Result<(), Failure> {
