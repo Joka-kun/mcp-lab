@@ -33,6 +33,14 @@ impl BrokerFixture {
     }
 
     fn spawn_with_backend(max_concurrent_workers: &str, real_docker: bool) -> Self {
+        Self::spawn_with_limits(max_concurrent_workers, real_docker, "0")
+    }
+
+    fn spawn_with_limits(
+        max_concurrent_workers: &str,
+        real_docker: bool,
+        max_connections: &str,
+    ) -> Self {
         let tmp = tempfile::Builder::new()
             .prefix("mcp-lab-broker-e2e-")
             .tempdir()
@@ -77,6 +85,8 @@ impl BrokerFixture {
                 data_dir.to_str().unwrap(),
                 "--max-concurrent-workers",
                 max_concurrent_workers,
+                "--max-connections",
+                max_connections,
                 "--image",
                 image,
             ])
@@ -191,6 +201,43 @@ fn broker_rejects_ambiguous_json_before_dispatch() {
     );
     assert_eq!(fixture.call(&json!({"operation":"health"}))["ok"], true);
     assert_eq!(fixture.audit_rows().len(), 1);
+}
+
+#[test]
+fn connection_budget_one_allows_worker_start() {
+    let fixture = BrokerFixture::spawn_with_limits("1", false, "1");
+    let started = fixture.call(&start_request("one-connection", &["sh", "-c", "true"]));
+    assert_eq!(started["ok"], json!(true), "{started}");
+    let id = started["result"]["worker_id"].as_str().unwrap();
+    wait_for_state(&fixture, id, "done");
+}
+
+#[test]
+fn connection_budget_rejects_idle_excess_and_recovers() {
+    let fixture = BrokerFixture::spawn_with_limits("1", false, "1");
+    let mut held = UnixStream::connect(&fixture.socket).unwrap();
+    held.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    held.write_all(b"{").unwrap();
+
+    let mut excess = UnixStream::connect(&fixture.socket).unwrap();
+    excess
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut response = Vec::new();
+    excess.read_to_end(&mut response).unwrap();
+    let rejected: Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(rejected["ok"], json!(false), "{rejected}");
+    assert_eq!(rejected["error"]["code"], json!("admission"));
+
+    held.write_all(b"\"operation\":\"health\"}\n").unwrap();
+    response.clear();
+    held.read_to_end(&mut response).unwrap();
+    let admitted: Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(admitted["ok"], json!(true), "{admitted}");
+    assert_eq!(
+        fixture.call(&json!({"operation":"health"}))["ok"],
+        json!(true)
+    );
 }
 
 #[test]

@@ -95,6 +95,18 @@ struct Broker {
     store: std::sync::Mutex<rusqlite::Connection>,
 }
 
+// Own a reservation from accept until the handler has finished. Dropping
+// the handler (including a failed thread spawn) must release its slot.
+struct ConnectionPermit(Arc<Broker>);
+
+impl Drop for ConnectionPermit {
+    fn drop(&mut self) {
+        self.0
+            .active_connections
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 fn broker_error(code: &str, message: impl Into<String>) -> Failure {
     format!("{code}: {}", message.into()).into()
 }
@@ -235,6 +247,20 @@ fn capture_worker_stream(mut reader: impl Read) -> std::io::Result<(Vec<u8>, boo
 }
 
 impl Broker {
+    fn reserve_connection(self: &Arc<Self>) -> Option<ConnectionPermit> {
+        use std::sync::atomic::Ordering;
+        self.active_connections
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
+                if self.config.max_connections > 0 && active >= self.config.max_connections {
+                    None
+                } else {
+                    active.checked_add(1)
+                }
+            })
+            .ok()?;
+        Some(ConnectionPermit(Arc::clone(self)))
+    }
+
     fn capacity(&self) -> Value {
         let totals = Self::current_totals(&self.workers.lock().unwrap());
         let free_cpu = (self.config.max_total_cpus - totals.cpus).max(0.0);
@@ -420,14 +446,6 @@ impl Broker {
         }
         if totals.pids + RUN_PIDS_LIMIT > self.config.max_total_pids {
             return Err(broker_error("resource_impossible", "pid budget exhausted"));
-        }
-        if self.config.max_connections > 0
-            && self
-                .active_connections
-                .load(std::sync::atomic::Ordering::Relaxed)
-                >= self.config.max_connections
-        {
-            return Err(broker_error("admission", "connection budget exhausted"));
         }
         let worker_id = uuid::Uuid::new_v4().to_string().replace('-', "");
         let mut command = self.worker_command(&worker_id, image, &argv);
@@ -1032,14 +1050,21 @@ fn run_inner(args: &[std::ffi::OsString], ready: Option<mpsc::Sender<()>>, herme
     }
     for stream in listener.incoming() {
         match stream {
-            Ok(stream) => {
-                let broker = Arc::clone(&broker);
-                broker
-                    .active_connections
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                thread::spawn(move || {
+            Ok(mut stream) => {
+                let Some(permit) = broker.reserve_connection() else {
+                    // This is an unparsed connection, not a handled operation.
+                    // Never let an excess peer block the accept loop.
+                    if stream.set_nonblocking(true).is_ok() {
+                        let _ = stream.write_all(
+                            b"{\"ok\":false,\"error\":{\"code\":\"admission\",\"message\":\"admission: connection budget exhausted\"}}\n",
+                        );
+                    }
+                    let _ = stream.shutdown(Shutdown::Both);
+                    continue;
+                };
+                let _ = thread::Builder::new().spawn(move || {
+                    let broker = &permit.0;
                     let peer = peer_uid(&stream);
-                    let mut stream = stream;
                     match read_frame(&mut stream) {
                         Ok(frame) => match crate::parse_unique_json(&frame) {
                             Ok(request) => {
@@ -1062,10 +1087,8 @@ fn run_inner(args: &[std::ffi::OsString], ready: Option<mpsc::Sender<()>>, herme
                             let _ = stream.write_all(&out);
                         }
                     }
+                    drop(permit);
                     let _ = stream.shutdown(Shutdown::Both);
-                    broker
-                        .active_connections
-                        .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                 });
             }
             Err(_) => continue,
@@ -1259,16 +1282,21 @@ mod tests {
 
     #[test]
     fn max_connections_admission_refuses() {
-        let broker = test_broker(Path::new("/tmp/x.sock"), 0, 8.0, 8 << 30, 256, 1);
-        broker.active_connections.store(1, Ordering::Relaxed);
-        let result = broker.handle(&start_request("w1", &["-c", "true"]), None);
-        assert_eq!(result["ok"], json!(false));
-        assert!(
-            result["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("connection budget exhausted")
-        );
+        let broker = Arc::new(test_broker(
+            Path::new("/tmp/x.sock"),
+            0,
+            8.0,
+            8 << 30,
+            256,
+            1,
+        ));
+        let permit = broker.reserve_connection().unwrap();
+        assert_eq!(broker.active_connections.load(Ordering::Relaxed), 1);
+        assert!(broker.reserve_connection().is_none());
+        drop(permit);
+        assert_eq!(broker.active_connections.load(Ordering::Relaxed), 0);
+        assert!(broker.reserve_connection().is_some());
+        assert_eq!(broker.active_connections.load(Ordering::Relaxed), 0);
     }
 
     #[test]
