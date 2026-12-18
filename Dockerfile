@@ -17,7 +17,7 @@ WORKDIR /build
 COPY experiments/core-rs ./experiments/core-rs
 COPY versions ./versions
 ARG MCP_LAB_GIT_SHA=unknown
-RUN cargo build --release --locked --manifest-path experiments/core-rs/Cargo.toml
+RUN cargo build --release --locked --manifest-path experiments/core-rs/Cargo.toml --bin mcp-lab-core-spike
 
 # CI-only client, excluded from the runtime image.
 FROM build AS broker-probe
