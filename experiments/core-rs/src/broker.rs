@@ -60,6 +60,7 @@ struct BrokerConfig {
     #[allow(dead_code)]
     staging_gid: Option<u32>,
     rootless_worker_user: Option<String>,
+    rootless_worker_groups: Vec<u32>,
     #[cfg(test)]
     worker_bin: String,
     allowed_peer_uids: Vec<u32>,
@@ -419,6 +420,9 @@ impl Broker {
             .arg(format!("--name=mcp-lab-worker-{worker_id}"))
             .arg(image)
             .args(argv);
+        for gid in &self.config.rootless_worker_groups {
+            command.arg(format!("--group-add={gid}"));
+        }
         command
     }
 
@@ -962,6 +966,7 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
     let mut docker_endpoint = None;
     let mut staging_gid = None;
     let mut rootless_worker_user = None;
+    let mut rootless_worker_groups: Vec<u32> = Vec::new();
     let mut iter = args.iter();
     while let Some(tok) = iter.next() {
         let text = tok.to_string_lossy().into_owned();
@@ -1015,6 +1020,11 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
                 )
             }
             "--rootless-worker-user" => rootless_worker_user = Some(next()?),
+            "--rootless-worker-group-add" => rootless_worker_groups.push(
+                next()?
+                    .parse()
+                    .map_err(|_| broker_error("invalid", "rootless worker group must be numeric"))?,
+            ),
             _ => {
                 return Err(broker_error(
                     "invalid",
@@ -1063,6 +1073,7 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<BrokerConfig, Failure> {
         docker_endpoint,
         staging_gid,
         rootless_worker_user,
+        rootless_worker_groups,
         #[cfg(test)]
         worker_bin: "docker".to_string(),
         allowed_peer_uids: peer_uids,
@@ -1282,6 +1293,7 @@ mod tests {
                 docker_endpoint: None,
                 staging_gid: None,
                 rootless_worker_user: None,
+                rootless_worker_groups: Vec::new(),
                 worker_bin: "/bin/sh".into(),
                 allowed_peer_uids: Vec::new(),
             },
@@ -1940,6 +1952,7 @@ mod tests {
                 docker_endpoint: None,
                 staging_gid: None,
                 rootless_worker_user: None,
+                rootless_worker_groups: Vec::new(),
                 worker_bin: "/bin/sh".into(),
                 allowed_peer_uids: Vec::new(),
             },
