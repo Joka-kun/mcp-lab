@@ -358,3 +358,16 @@ fn main() -> R<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_full_git_object_ids_are_accepted() {
+        assert!(sha(&"a".repeat(40)));
+        assert!(sha(&"0".repeat(64)));
+        assert!(!sha("HEAD"));
+        assert!(!sha(&"A".repeat(40)));
+        assert!(!sha(&"a".repeat(41)));
+    }
+}

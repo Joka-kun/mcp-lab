@@ -161,3 +161,17 @@ fn main() -> R<()> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn namespace_mapping_is_unique_and_bounded() {
+        let map = "0 1000 1\n1 100000 65536\n";
+        assert_eq!(mapped(65532, map, false).unwrap(), 165531);
+        assert_eq!(mapped(165531, map, true).unwrap(), 65532);
+        assert!(mapped(90000, map, false).is_err());
+        assert!(mapped(1, "0 100 3\n1 200 3\n", false).is_err());
+        assert!(mapped(0, "0 1 0\n", false).is_err());
+    }
+}
