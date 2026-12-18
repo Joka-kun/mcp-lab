@@ -19,10 +19,12 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::Failure;
+use crate::{Failure, fixture::is_lowercase_canonical_uuid, native_process};
 
 const MAX_LINE: usize = 4 << 20;
 const IPC_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+const GIT_OUTPUT_LIMIT: usize = 1 << 20;
 const CONTROL_CONNECTION_RESERVE: u64 = 16;
 // Worst-case JSON escaping of two retained streams fits the response frame.
 const MAX_WORKER_STREAM: usize = 256 << 10;
@@ -652,6 +654,16 @@ impl Broker {
             _ => Err(broker_error("denied", "unknown or missing operation")),
         }
     }
+    /// Git branch names must not be empty, start with `-` (option injection) or
+    /// contain whitespace/control characters. The `--` separator in the publish
+    /// command is defence in depth.
+    fn valid_branch(name: &str) -> bool {
+        !name.is_empty()
+            && !name.starts_with('-')
+            && !name
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    }
     fn git_workspace(&self, _operation: &str, request: &Value) -> Result<Value, Failure> {
         if request.get("confirmed") != Some(&json!(true)) {
             return Err(broker_error(
@@ -663,6 +675,12 @@ impl Broker {
             .get("workspace_id")
             .and_then(Value::as_str)
             .ok_or_else(|| broker_error("invalid", "git operation requires a workspace_id"))?;
+        if !is_lowercase_canonical_uuid(workspace_id) {
+            return Err(broker_error(
+                "invalid",
+                "workspace_id is not a canonical lowercase UUID",
+            ));
+        }
         let Some(root) = &self.config.workspace_root else {
             return Err(broker_error(
                 "denied",
@@ -680,12 +698,17 @@ impl Broker {
             .get("branch")
             .and_then(Value::as_str)
             .unwrap_or("mcp-lab/publication");
-        let status = git_command()
+        if !Self::valid_branch(branch) {
+            return Err(broker_error("invalid", "branch name is not a safe git ref"));
+        }
+        let mut status_cmd = git_command();
+        status_cmd
             .args(["status", "--porcelain"])
-            .current_dir(&checkout)
-            .output();
+            .current_dir(&checkout);
+        let status =
+            native_process::bounded(&mut status_cmd, &[], GIT_COMMAND_TIMEOUT, GIT_OUTPUT_LIMIT);
         match status {
-            Ok(output) if output.status.success() => {
+            Ok(output) if output.returncode == 0 => {
                 if !output.stdout.is_empty() {
                     return Err(broker_error(
                         "denied",
@@ -695,23 +718,22 @@ impl Broker {
             }
             _ => return Err(broker_error("error", "could not read workspace git status")),
         }
-        let create = git_command()
-            .args(["branch", "-f", branch, "HEAD"])
-            .current_dir(&checkout)
-            .output();
+        let mut create_cmd = git_command();
+        create_cmd
+            .args(["branch", "-f", "--", branch, "HEAD"])
+            .current_dir(&checkout);
+        let create =
+            native_process::bounded(&mut create_cmd, &[], GIT_COMMAND_TIMEOUT, GIT_OUTPUT_LIMIT);
         match create {
-            Ok(output) if output.status.success() => Ok(json!({
+            Ok(output) if output.returncode == 0 => Ok(json!({
                 "status": "published",
                 "workspace_id": workspace_id,
                 "branch": branch,
             })),
-            Ok(output) => Err(broker_error(
-                "error",
-                String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            )),
+            Ok(output) => Err(broker_error("error", output.stderr.trim().to_string())),
             Err(error) => Err(broker_error(
                 "error",
-                format!("could not create branch: {error}"),
+                format!("could not create branch: {error:?}"),
             )),
         }
     }
@@ -1073,8 +1095,13 @@ fn run_inner(args: &[std::ffi::OsString], ready: Option<mpsc::Sender<()>>, herme
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ =
-            std::fs::set_permissions(&config.socket_path, std::fs::Permissions::from_mode(0o600));
+        if let Err(error) =
+            std::fs::set_permissions(&config.socket_path, std::fs::Permissions::from_mode(0o600))
+        {
+            eprintln!("mcp-lab: could not secure broker socket permissions: {error}");
+            let _ = std::fs::remove_file(&config.socket_path);
+            return 1;
+        }
     }
     let broker = Arc::new(Broker {
         config,
@@ -1752,5 +1779,180 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM broker_audit", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 3);
+    }
+
+    fn git_workspace_broker(socket: &Path, workspace_root: &Path) -> Broker {
+        let store = rusqlite::Connection::open_in_memory().unwrap();
+        store
+            .execute_batch(
+                "CREATE TABLE broker_audit (peer_uid INTEGER, peer_pid INTEGER, operation TEXT, digest TEXT, workspace_id TEXT, image TEXT, outcome TEXT, detail TEXT, duration_ms REAL, recorded_at TEXT);",
+            )
+            .unwrap();
+        Broker {
+            config: BrokerConfig {
+                socket_path: socket.to_path_buf(),
+                execution_root: workspace_root.to_path_buf(),
+                data_dir: workspace_root.to_path_buf(),
+                workspace_root: Some(workspace_root.to_path_buf()),
+                image_allowlist: Vec::new(),
+                max_concurrent_workers: 1,
+                max_total_cpus: 1.0,
+                max_total_memory_bytes: 1 << 30,
+                max_total_pids: 64,
+                max_connections: 4,
+                docker_endpoint: None,
+                staging_gid: None,
+                rootless_worker_user: None,
+                worker_bin: "/bin/sh".into(),
+                allowed_peer_uids: Vec::new(),
+            },
+            workers: Arc::new(Mutex::new(HashMap::new())),
+            active_connections: std::sync::atomic::AtomicUsize::new(0),
+            store: Mutex::new(store),
+        }
+    }
+
+    fn init_git_repo(dir: &Path) {
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git init failed in {}", dir.display());
+        let status = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "user.name=test",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ])
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git commit failed in {}", dir.display());
+    }
+
+    #[test]
+    fn git_workspace_rejects_path_traversal_workspace_id() {
+        let root = scratch("git-traversal");
+        let broker = git_workspace_broker(&root.join("b.sock"), &root);
+        // A traversal id must be rejected as invalid, never joined into the root.
+        let err = broker
+            .git_workspace(
+                "workspace.git.publish",
+                &json!({ "confirmed": true, "workspace_id": "../evil" }),
+            )
+            .unwrap_err();
+        assert!(err.to_string().starts_with("invalid:"));
+        // Uppercase UUID is rejected: canonical lowercase is required.
+        let err = broker
+            .git_workspace(
+                "workspace.git.publish",
+                &json!({ "confirmed": true, "workspace_id": "CAEAB876-FF96-4586-84F3-B3C28580BA17" }),
+            )
+            .unwrap_err();
+        assert!(err.to_string().starts_with("invalid:"));
+    }
+
+    #[test]
+    fn git_workspace_rejects_branch_option_injection() {
+        let root = scratch("git-branch");
+        let id = uuid::Uuid::new_v4().to_string();
+        let ws = root.join(&id);
+        std::fs::create_dir_all(&ws).unwrap();
+        init_git_repo(&ws);
+        let broker = git_workspace_broker(&root.join("b.sock"), &root);
+        // A leading-dash branch must be rejected, not passed through as a git option.
+        let err = broker
+            .git_workspace(
+                "workspace.git.publish",
+                &json!({ "confirmed": true, "workspace_id": id, "branch": "--help" }),
+            )
+            .unwrap_err();
+        assert!(err.to_string().starts_with("invalid:"));
+        // Whitespace in a branch name is rejected.
+        let err = broker
+            .git_workspace(
+                "workspace.git.publish",
+                &json!({ "confirmed": true, "workspace_id": id, "branch": "a b" }),
+            )
+            .unwrap_err();
+        assert!(err.to_string().starts_with("invalid:"));
+    }
+
+    #[test]
+    fn git_workspace_publishes_clean_repo_with_default_branch() {
+        let root = scratch("git-publish");
+        let id = uuid::Uuid::new_v4().to_string();
+        let ws = root.join(&id);
+        std::fs::create_dir_all(&ws).unwrap();
+        init_git_repo(&ws);
+        let broker = git_workspace_broker(&root.join("b.sock"), &root);
+        let result = broker
+            .git_workspace(
+                "workspace.git.publish",
+                &json!({ "confirmed": true, "workspace_id": id }),
+            )
+            .unwrap();
+        assert_eq!(result["status"], "published");
+        assert_eq!(result["branch"], "mcp-lab/publication");
+        // The bounded publish path must have actually created the branch.
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--verify", "mcp-lab/publication"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "publication branch missing");
+    }
+
+    #[test]
+    fn git_workspace_denies_uncommitted_changes() {
+        let root = scratch("git-dirty");
+        let id = uuid::Uuid::new_v4().to_string();
+        let ws = root.join(&id);
+        std::fs::create_dir_all(&ws).unwrap();
+        init_git_repo(&ws);
+        std::fs::write(ws.join("dirty.txt"), "x").unwrap();
+        let broker = git_workspace_broker(&root.join("b.sock"), &root);
+        let err = broker
+            .git_workspace(
+                "workspace.git.publish",
+                &json!({ "confirmed": true, "workspace_id": id }),
+            )
+            .unwrap_err();
+        assert!(err.to_string().starts_with("denied:"));
+    }
+
+    #[test]
+    fn broker_socket_is_owner_private() {
+        let root = scratch("sock-perm");
+        let socket = root.join("b.sock");
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let args = [
+            "--socket",
+            socket.to_str().unwrap(),
+            "--execution-root",
+            root.to_str().unwrap(),
+            "--data-dir",
+            root.to_str().unwrap(),
+        ]
+        .map(OsString::from);
+        // run_with_ready signals only after the socket is bound AND permissions
+        // are applied, so the mode check below observes the hardened state.
+        let _handle = thread::spawn(move || run_with_ready(&args, ready_tx));
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("broker did not signal readiness");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mode = std::fs::metadata(&socket).unwrap().mode() & 0o777;
+            assert_eq!(mode, 0o600, "broker socket must be owner-private 0600");
+        }
     }
 }
