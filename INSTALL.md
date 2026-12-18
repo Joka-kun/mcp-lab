@@ -81,6 +81,8 @@ key selects its workspace default. Unknown keys use the global default.
 The response contains only profile IDs and default flags, never images or commands.
 Missing or invalid policy fails closed.
 
+All live observer modes expose `infrastructure_targets`: read typed grants from the existing registry under its maintenance barrier. Pass `include_disabled: true` to include disabled targets; credential references are never returned. Omission or null uses the default (false); more than 1000 matching rows fails without a partial result.
+
 For inventory and profile discovery alone, keep `--live-read-only`. Neither mode enables writes.
 
 An explicitly trusted operator may select `--live-full-read-only` instead. It retains the base observation tools and adds only `host_targets` via the configured Host Gateway (Full role, no mutations). The explicit `--live-writable` mode adds only `workspace_rename` to the Full observer. It updates the existing private schema-12 SQLite registry and a matching project label in one transaction. Other write tools remain unavailable; no live mode dispatches through disposable fixtures. Existing journal files, maintenance contention and pending restore cause refusal. This preview is not a production migration path.
