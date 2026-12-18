@@ -88,8 +88,8 @@ jobs:
           cargo build --locked --bin mcp-lab-core-spike
           cargo run --locked --bin parity-harness
           cargo run --locked --bin parity-classify
-          jq -e 'length == 89 and all(.[]; length == 4 and all(.[][]; . != "FAIL" and . != "UNIMPLEMENTED"))' "$PARITY_MATRIX"
           diff -u tests/qualification/parity_matrix.json "$PARITY_MATRIX"
+          jq -e 'length == 89 and all(.[]; length == 4 and all(.[][]; . != "FAIL" and . != "UNIMPLEMENTED"))' "$PARITY_MATRIX"
 
   rust-stdio-smoke:
     name: Rust release MCP stdio smoke (no Python)
