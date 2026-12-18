@@ -275,6 +275,22 @@ impl Observer {
         )
     }
 
+    /// Live-writable subset: advertised only under --live-writable.
+    pub(super) fn live_writable(name: &str) -> bool {
+        matches!(
+            name,
+            "dev_task_create"
+                | "dev_task_update"
+                | "dev_task_complete"
+                | "dev_task_dependency"
+                | "dev_session_open"
+                | "workspace_rename"
+                | "workspace_unregister"
+                | "project_import"
+                | "project_move"
+                | "lab_backup"
+        )
+    }
     // The 10 dev-workflow tools the LIVE Core serves directly from the registry
     // (workflow_runs / workflow_events) plus the Broker socket for dev_queue.
     pub(super) fn live_dev_tool(name: &str) -> bool {

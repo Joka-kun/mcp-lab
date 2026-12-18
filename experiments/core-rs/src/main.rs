@@ -1078,7 +1078,6 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "lab_update_apply"
         | "lab_update_rollback"
         | "lab_update_history"
-        | "host_targets"
         | "host_add"
         | "host_remove"
         | "host_terminal"
@@ -1088,9 +1087,6 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "infrastructure_recovery"
         | "infrastructure_execute"
         | "infrastructure_reconcile"
-        | "documents_collections"
-        | "documents_list"
-        | "documents_read"
         | "workspace_repair_preview"
         | "dev_read_file"
         | "dev_publish_preview"
@@ -1108,10 +1104,7 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "dev_complete" => Full,
         "lab_status"
         | "developer_components"
-        | "host_diagnostics"
         | "docker_inventory"
-        | "infrastructure_targets"
-        | "infrastructure_policy"
         | "workspace_list"
         | "workspace_unregister_preview"
         | "workspace_migration_status"
@@ -1142,6 +1135,13 @@ fn access_class(name: &str) -> Option<AccessClass> {
         | "dev_queue"
         | "codebase_search"
         | "codebase_trace" => ReadOnly,
+        "host_targets"
+        | "infrastructure_targets"
+        | "infrastructure_policy"
+        | "documents_collections"
+        | "documents_list"
+        | "documents_read"
+        | "host_diagnostics" => ReadOnly,
         _ => return None,
     })
 }
@@ -1253,6 +1253,7 @@ struct Spike {
     sessions: sessions::Sessions,
     blocking: Arc<Semaphore>,
     pending: Arc<Semaphore>,
+    live_writable: bool,
     catalog: Catalog,
     scope: Option<local_transport::Scope>,
 }
@@ -2588,6 +2589,7 @@ async fn main() -> Result<(), Failure> {
             std::thread::available_parallelism().map_or(1, |count| count.get()),
         )),
         pending: Arc::new(Semaphore::new(MAX_PENDING_ADMISSION)),
+        live_writable,
         catalog,
         scope,
     };
