@@ -291,6 +291,7 @@ impl Observer {
                 | "documents_list"
                 | "documents_read"
                 | "host_diagnostics"
+                | "docker_inventory"
                 | "developer_components"
         )
     }
@@ -394,6 +395,11 @@ impl Observer {
                 | "project_import"
                 | "project_move"
                 | "lab_backup"
+                | "host_add"
+                | "host_remove"
+                | "host_terminal"
+                | "workspace_repair"
+                | "project_attach"
         )
     }
     // The 10 dev-workflow tools the LIVE Core serves directly from the registry
@@ -935,6 +941,7 @@ impl Observer {
                 crate::codebase_docs::documents_read(collection_id, path)
             }
             "host_diagnostics" => crate::infrastructure::host_diagnostics(),
+            "docker_inventory" => crate::infrastructure::docker_inventory(),
             "lab_status" => {
                 // Close the read transaction and release the barrier before IPC.
                 let snapshot = self
