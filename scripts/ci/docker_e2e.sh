@@ -41,6 +41,7 @@ docker run --rm --network none --read-only --cap-drop ALL --user "$(id -u):$(id 
 # Preserve a dirty worktree to detect accidental application to the source.
 export MCP_LAB_PROJECTS_ROOT="$state/projects"
 workspace=a0000000-0000-4000-8000-000000000001
+project=b0000000-0000-4000-8000-000000000001
 # Discovery-only policy; these test values must not dispatch a Worker.
 export MCP_LAB_TEST_PROFILES_JSON='{"rust-test":{"worker_image":"local-rust","check":["/usr/bin/cargo","test"]},"mixed-test":{"worker_image":"local-mixed","check":["/usr/bin/test"]}}'
 export MCP_LAB_DEFAULT_TEST_PROFILE=rust-test
@@ -53,6 +54,8 @@ base=$(git -C "$repo" rev-parse HEAD)
 sqlite3 "$db" <<SQL
 INSERT INTO workspaces(id, root_path, name_key, name, created_at)
 VALUES('$workspace','$repo','batch','batch','2026-01-01');
+INSERT INTO projects(id,name,workspace_id)
+VALUES('$project','batch','$workspace');
 SQL
 for n in 1 2; do
     rid=$(printf '%032x' "$n")
@@ -163,4 +166,23 @@ done
 docker compose exec -T integration cat "$result" | jq -e --arg expected "$expected" '
   .proposed_tree == $expected and (.sources | length) == 2 and
   .verified == false and .requires_review == true' >/dev/null
+echo "== docker_e2e: operational registry rename =="
+coproc WRITER { timeout 45 docker compose exec -T mcp mcp-lab server run --live-writable; }
+writer_pid=$WRITER_PID
+exec {observer_in}>&"${WRITER[1]}" {observer_out}<&"${WRITER[0]}"
+original_input=${WRITER[1]}
+exec {original_input}>&-
+observer_request 1 '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"compose","version":"1"}}}' >/dev/null
+printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}' >&"$observer_in"
+rename_request() {
+    jq -nc --argjson seq "$1" --arg id "$workspace" --arg name "$2" --arg confirm "$3" '{jsonrpc:"2.0",id:$seq,method:"tools/call",params:{name:"workspace_rename",arguments:{workspace_id:$id,name:$name,confirm_name:$confirm}}}'
+}
+observer_request 2 "$(rename_request 2 batch-renamed wrong)" | jq -e '.result.isError == true' >/dev/null
+observer_request 3 "$(rename_request 3 batch-renamed batch)" | jq -e '.result.structuredContent.name == "batch-renamed"' >/dev/null
+docker compose exec -T mcp mcp-lab project show "$project" | jq -e '.name == "batch-renamed"' >/dev/null
+observer_request 4 "$(rename_request 4 batch batch-renamed)" | jq -e '.result.structuredContent.name == "batch"' >/dev/null
+docker compose exec -T mcp mcp-lab project show "$project" | jq -e '.name == "batch"' >/dev/null
+exec {observer_in}>&-
+wait "$writer_pid"
+exec {observer_out}<&-
 echo "== docker_e2e: PASS =="

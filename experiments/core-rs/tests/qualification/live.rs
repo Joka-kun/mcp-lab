@@ -619,7 +619,9 @@ fn live_test_profiles_use_operator_policy_only() {
 
 #[test]
 fn live_writable_renames_only_canonical_registry() {
-    let home = tempfile::tempdir_in("/tmp").unwrap();
+    // The operational database must work outside the disposable fixture
+    // prefix. CI and mini-PC both run from a writable checkout.
+    let home = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     private(home.path());
     let root = home.path().join("registry");
     private(&root);
@@ -750,6 +752,29 @@ fn live_writable_renames_only_canonical_registry() {
     );
     assert_eq!(fs::read(&path).unwrap(), unchanged);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let alias = home.path().join("db-alias");
+    fs::hard_link(&path, &alias).unwrap();
+    assert_eq!(
+        full.call("workspace_rename", args.clone())["result"]["isError"],
+        true
+    );
+    fs::remove_file(alias).unwrap();
+    let original = root.join("original.sqlite3");
+    fs::rename(&path, &original).unwrap();
+    assert_eq!(
+        full.call("workspace_rename", args.clone())["result"]["isError"],
+        true
+    );
+    assert!(!path.exists(), "writer must not create a registry");
+    symlink(&original, &path).unwrap();
+    assert_eq!(
+        full.call("workspace_rename", args.clone())["result"]["isError"],
+        true
+    );
+    assert_eq!(fs::read(&original).unwrap(), unchanged);
+    fs::remove_file(&path).unwrap();
+    fs::rename(&original, &path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), unchanged);
     let reply = full.call("workspace_rename", args.clone());
     assert_eq!(
         reply["result"]["structuredContent"]["name"], "Gamma",
@@ -784,6 +809,55 @@ fn live_writable_renames_only_canonical_registry() {
         "Gamma"
     );
     assert_eq!(fs::read(&path).unwrap(), after);
+    // Two independently initialized MCP processes cannot both rename the
+    // same old label to different names. The loser must either observe busy
+    // maintenance or fail the stale confirmation; no partial project change.
+    let mut second = Session::connect(command("--live-writable"), &[], true);
+    let barrier = std::sync::Barrier::new(2);
+    let (a, b) = thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            barrier.wait();
+            full.call(
+                "workspace_rename",
+                json!({"workspace_id":ID,"name":"Delta","confirm_name":"Gamma"}),
+            )
+        });
+        barrier.wait();
+        let b = second.call(
+            "workspace_rename",
+            json!({"workspace_id":ID,"name":"Epsilon","confirm_name":"Gamma"}),
+        );
+        (first.join().unwrap(), b)
+    });
+    let ok = |reply: &Value| reply["result"]["structuredContent"]["name"].is_string();
+    assert_ne!(ok(&a), ok(&b), "{a} / {b}");
+    let expected = if ok(&a) { "Delta" } else { "Epsilon" };
+    let db = Connection::open(&path).unwrap();
+    let row: (String,String,String) = db.query_row(
+        "SELECT w.name,w.name_key,p.name FROM workspaces w JOIN projects p ON p.workspace_id=w.id WHERE w.id=?1",
+        [ID], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+    ).unwrap();
+    assert_eq!(
+        row,
+        (expected.into(), expected.to_lowercase(), expected.into())
+    );
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    drop(db);
+    let final_bytes = fs::read(&path).unwrap();
+    for name in [
+        "dev_task_create",
+        "workspace_unregister",
+        "project_import",
+        "lab_backup",
+        "host_add",
+    ] {
+        assert_eq!(full.call(name, json!({}))["error"]["code"], -32602);
+    }
+    assert_eq!(fs::read(&path).unwrap(), final_bytes);
     assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
     assert!(
         !command("--live-writable")
