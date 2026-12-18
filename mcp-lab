@@ -67,15 +67,25 @@ if ! binary_ok; then
         echo 'mcp-lab: then re-run ./mcp-lab <command>.' >&2
         exit 1
     fi
-    mkdir -p "$bin_dir"
+    mkdir -p -- "$bin_dir"
     echo "mcp-lab: building the Rust Core binary ($binary)..." >&2
-    cargo build --release --frozen --quiet \
-        --manifest-path experiments/core-rs/Cargo.toml
-    cp experiments/core-rs/target/release/mcp-lab-core-spike "$binary"
-    if ! binary_ok; then
-        echo "mcp-lab: cargo build did not produce a working $binary." >&2
-        exit 1
-    fi
+    (
+        # Cargo knows the release artifact for its configured target directory
+        # and target triple. Stage that executable, rather than guessing a path.
+        stage=$(mktemp -d -- "$bin_dir/.mcp-lab-stage.XXXXXXXX")
+        trap 'rm -rf -- "$stage"' EXIT
+        trap 'exit 1' HUP INT TERM
+        cargo install --frozen --no-track --quiet --path experiments/core-rs \
+            --bin mcp-lab-core-spike --root "$stage"
+        built="$stage/bin/mcp-lab-core-spike"
+        if ! "$built" --version >/dev/null 2>&1; then
+            echo 'mcp-lab: Cargo did not produce a working Rust Core binary.' >&2
+            exit 1
+        fi
+        # Same-filesystem, no-replace publication. Even if another entry
+        # appears during the build, never overwrite it or copy into it.
+        ln -T -- "$built" "$binary"
+    )
 fi
 
 exec "$binary" "$@"

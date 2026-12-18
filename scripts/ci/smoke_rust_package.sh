@@ -1,5 +1,5 @@
 #!/bin/sh
-# Exercise the real offline packager with a dependency-free source archive.
+# Exercise the checkout launcher and offline packager with a dependency-free crate.
 # Isolate both Cargo's target tree and the deliberate input change below.
 set -eu
 umask 077
@@ -74,3 +74,35 @@ for member in BUILDINFO libexec/mcp-lab-core-spike; do
 done
 (cd first && sha256sum --check --strict SHA256SUMS)
 echo 'Rust bundle receipt, source drift and corruption checks passed'
+
+# The checkout launcher must cache Cargo's chosen artifact, not an old binary
+# in the default target tree. The fixture's external CARGO_TARGET_DIR has spaces.
+cp -- "$here/mcp-lab" .
+name=mcp-lab-core-spike
+mkdir -p "$core/target/release" "$fixture/cargo-fails"
+printf '#!/bin/sh\necho stale-default\n' > "$core/target/release/$name"
+chmod +x "$core/target/release/$name"
+export MCP_LAB_BIN="$fixture/launcher bin" MCP_LAB_GIT_SHA=unknown
+test "$(./mcp-lab --version)" = "$name 0.0.0"
+test "$(ls -A -- "$MCP_LAB_BIN")" = "$name"
+
+# A warm cache and an unusable existing entry must not even invoke Cargo.
+export MCP_LAB_TEST_CARGO_TRACE="$fixture/cargo-called"
+printf '#!/bin/sh\n: > "$MCP_LAB_TEST_CARGO_TRACE"\nexit 91\n' > "$fixture/cargo-fails/cargo"
+chmod +x "$fixture/cargo-fails/cargo"
+export PATH="$fixture/cargo-fails:$PATH"
+test "$(./mcp-lab --version)" = "$name 0.0.0"
+export MCP_LAB_BIN="$fixture/occupied"
+mkdir -- "$MCP_LAB_BIN"
+printf 'keep me\n' > "$MCP_LAB_BIN/$name"
+if ./mcp-lab --version > log 2>&1; then exit 1; fi
+grep -qF 'leaving it untouched' log
+test "$(cat "$MCP_LAB_BIN/$name")" = 'keep me'
+test ! -e "$MCP_LAB_TEST_CARGO_TRACE"
+
+# A failed cold build leaves neither a cached executable nor a partial stage.
+export MCP_LAB_BIN="$fixture/failed build"
+if ./mcp-lab --version > log 2>&1; then exit 1; fi
+test -f "$MCP_LAB_TEST_CARGO_TRACE"
+test -z "$(ls -A -- "$MCP_LAB_BIN")"
+echo 'Checkout launcher selected the configured artifact and preserved its cache'

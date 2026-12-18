@@ -45,7 +45,11 @@ cargo +1.99.1 test --locked --manifest-path experiments/core-rs/Cargo.toml
 bash scripts/ci/docker_e2e.sh
 ```
 
-The checkout launcher uses a frozen Cargo build for source commands.
+On first use the checkout launcher builds from the lockfile without network
+access and honors Cargo's target directory (including `CARGO_TARGET_DIR`).
+It caches the tested binary in a checkout-specific directory and reuses it on
+later launches. To build a fresh copy, set `MCP_LAB_BIN` to a new local directory
+that supports hard links. The launcher does not replace an unusable cache entry.
 The shared CI checks run without Python.
 
 ## Combining Worker results
