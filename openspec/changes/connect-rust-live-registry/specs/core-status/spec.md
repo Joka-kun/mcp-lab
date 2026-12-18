@@ -2,7 +2,7 @@
 
 ### Requirement: Native live observation
 
-An explicitly selected Rust observer SHALL restrict its tools to lab_status, workspace_list, project_list and dev_test_profiles. It SHALL read the existing registry under its maintenance barrier and query only Broker health. It SHALL NOT create, migrate or mutate state, accept paths from callers or dispatch to Python.
+An explicitly selected Rust observer SHALL restrict its tools to lab_status, workspace_list, project_list, infrastructure_targets and dev_test_profiles. It SHALL read the existing registry under its maintenance barrier and query only Broker health. It SHALL NOT create, migrate or mutate state, accept paths from callers or dispatch to Python.
 
 #### Scenario: Active registry and Broker
 
@@ -24,9 +24,23 @@ An explicitly selected Rust observer SHALL restrict its tools to lab_status, wor
 - **WHEN** the caller attempts to select a profile, path or mutation
 - **THEN** the observer rejects that call before state access
 
+### Requirement: Read-only infrastructure inventory
+
+Every live observer SHALL expose `infrastructure_targets` using the existing typed target projection under the registry maintenance barrier. Only `include_disabled` may be supplied, as a boolean; omission or null means false. After filtering, more than 1000 rows SHALL fail without returning a partial result. The tool SHALL NOT return credential references or execute provider operations.
+
+#### Scenario: Registered targets
+
+- **WHEN** registered targets include enabled and disabled entries
+- **THEN** the observer returns the enabled targets sorted by name key, or all entries when `include_disabled` is true, with their typed grants and without credential references
+
+#### Scenario: Unsafe or invalid request
+
+- **WHEN** the registry is unavailable or the request has an undeclared argument or invalid flag type
+- **THEN** the observer rejects the read without changing state or falling back to fixtures
+
 ### Requirement: Operator-approved test profile discovery
 
-Both live observer modes SHALL expose `dev_test_profiles` from operator-approved environment policy only. The tool SHALL NOT read the registry or a fixture, accept caller-supplied policy, reveal worker images or command arguments, or dispatch a worker.
+All live observer modes SHALL expose `dev_test_profiles` from operator-approved environment policy only. The tool SHALL NOT read the registry or a fixture, accept caller-supplied policy, reveal worker images or command arguments, or dispatch a worker.
 
 #### Scenario: Operator default and override
 
@@ -62,7 +76,7 @@ or open a checkout. Ordinary fixtures SHALL remain confined under /tmp.
 - **THEN** reads fail without a partial result, provisioning, repair or fallback
 
 ### Requirement: Explicit workspace observer
-The operator MAY select a separate --live-workspace-read-only server. It SHALL retain the four base observation tools and additionally expose only workspace_metadata_status, workspace_migration_status, workspace_unregister_preview and openspec_read_artifact. The original observer SHALL retain its four-tool catalog.
+The operator MAY select a separate --live-workspace-read-only server. It SHALL retain the five base observation tools and additionally expose only workspace_metadata_status, workspace_migration_status, workspace_unregister_preview and openspec_read_artifact. The original observer SHALL retain its five-tool catalog.
 
 #### Scenario: Scoped reads
 - **WHEN** a caller supplies a registered canonical workspace UUID and only tool-specific declared arguments
