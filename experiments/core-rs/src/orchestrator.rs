@@ -21,7 +21,7 @@ use std::{
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
-    fs::{FlockOperation, Mode, OFlags, flock, open},
+    fs::{FlockOperation, Mode, OFlags, flock, fstat, open},
     io::Errno,
 };
 use serde_json::{Value, json};
@@ -385,6 +385,30 @@ fn work_queue(state: &WorkerState, registry: &Registry, opts: &Options) -> Resul
     // A shared stop flag lets an in-loop interrupt exit gracefully; SIGINT/
     // SIGTERM terminate the process and the WorkerState Drop releases the lock.
     let stop = Arc::new(AtomicBool::new(false));
+    // Watch stdin independently of the cycle loop so an interrupt cancels an
+    // in-flight run, not just the next cycle boundary.
+    {
+        let stop = Arc::clone(&stop);
+        thread::spawn(move || {
+            let stdin = std::io::stdin();
+            // Only a real pipe can signal a stop; a null/closed stdin must not.
+            match fstat(stdin.as_fd()) {
+                Ok(stat) if stat.st_mode & 0o170000 == 0o010000 => {}
+                _ => return,
+            }
+            let mut fds = [PollFd::from_borrowed_fd(stdin.as_fd(), PollFlags::HUP)];
+            loop {
+                match poll(&mut fds, None) {
+                    Ok(0) | Err(Errno::INTR) => {}
+                    Ok(_) => {
+                        stop.store(true, Ordering::Release);
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    }
     let mut page = 0usize;
     loop {
         if stop.load(Ordering::Acquire) {
@@ -519,7 +543,7 @@ fn process_run(
             "UPDATE workflow_runs SET status='running', attempt_id=?1, \
              payload=json_set(json_set(payload,'$.status','running'),'$.attempts', \
                json_insert(coalesce(json_extract(payload,'$.attempts'), json('[]')), \
-                 '$[#]', json_object('id',?1,'status','running'))) \
+                 '$[#]', json_object('id',?1,'status','running','patch', CASE WHEN json_array_length(coalesce(json_extract(payload,'$.attempts'), json('[]'))) > 0 THEN json_extract(payload, '$.attempts[' || (json_array_length(payload,'$.attempts') - 1) || '].patch') ELSE NULL END))) \
              WHERE id=?2",
             rusqlite::params![attempt_id, run_id],
         )?;
