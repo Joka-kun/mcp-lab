@@ -521,46 +521,6 @@ impl<'a> Edit<'a> {
     }
 }
 
-fn dependencies(client: &Client<'_>, task: &str) -> Result<Vec<(String, String)>, Failure> {
-    let output = client.run(&["dep", "list", task, "--json"], Access::Read)?;
-    if output.returncode != 0 {
-        return Err(err("native dependency listing failed"));
-    }
-    let data: Value = serde_json::from_str(&output.stdout)?;
-    let rows = data
-        .get("dependencies")
-        .or_else(|| data.get("items"))
-        .unwrap_or(&data)
-        .as_array()
-        .ok_or("invalid dependency list")?;
-    let mut edges = Vec::new();
-    for row in rows {
-        let issue = (&row["id"], &row["dependency_type"]);
-        let edge = (&row["depends_on_id"], &row["type"]);
-        if row.get("issue_id").is_some_and(|id| id != task) {
-            return Err(err("wrong dependency source"));
-        }
-        let (target, kind) = if row.get("depends_on_id").is_some() || row.get("type").is_some() {
-            if (row.get("id").is_some() || row.get("dependency_type").is_some()) && issue != edge {
-                return Err(err("conflicting dependency fields"));
-            }
-            edge
-        } else {
-            issue
-        };
-        let target = target
-            .as_str()
-            .filter(|id| task_id_valid(id))
-            .ok_or("invalid target")?;
-        let kind = kind
-            .as_str()
-            .filter(|kind| !kind.is_empty())
-            .ok_or("invalid dependency type")?;
-        edges.push((target.to_owned(), kind.to_owned()));
-    }
-    Ok(edges)
-}
-
 fn edge(
     client: &Client<'_>,
     actor: &str,
@@ -571,7 +531,7 @@ fn edge(
 ) -> Result<Payload, Failure> {
     show(client, task, false)?;
     show(client, other, false)?;
-    let rows = dependencies(client, task)?;
+    let rows = native::dependencies(client, task)?;
     let receipt = |changed| {
         Payload::object(json!({"changed":changed,"task_id":task,"depends_on":other,"type":kind}))
     };
@@ -595,7 +555,7 @@ fn edge(
             Access::Write,
         )?
     };
-    let exists = dependencies(client, task)?.contains(&pair);
+    let exists = native::dependencies(client, task)?.contains(&pair);
     if add && output.returncode != 0 && exists {
         return receipt(false);
     }

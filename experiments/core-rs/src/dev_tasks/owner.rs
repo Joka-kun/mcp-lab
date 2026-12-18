@@ -287,7 +287,7 @@ fn provision<'a>(
         )
     };
     if result.returncode != 0
-        || serde_json::from_str::<Value>(&result.stdout)?[key] != true
+        || native::decode_native_object(&result.stdout)?[key] != true
         || validate_store(&client.store)? != prefix
     {
         return Err(err("native Beads did not confirm the requested store"));

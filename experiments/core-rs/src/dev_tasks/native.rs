@@ -1,42 +1,5 @@
-#![allow(dead_code)]
-//! Pinned Beads in an isolated sandbox. Snapshots never receive writable binds.
-use super::{PREVIEW_CHARS, digest, task_id_valid};
-use crate::{
-    Failure, Payload,
-    fixture::{Directory, Fixture},
-    inventory,
-    native_binary::{Pinned, Sealed, system_library},
-    native_process::{Output, bounded_utf8},
-};
-use serde_json::{Map, Value, json};
-use std::{
-    os::fd::{AsFd, AsRawFd},
-    process::Command,
-    sync::Mutex,
-    time::Duration,
-};
-use uuid::Uuid;
-
-// Linux/amd64 executable from the 1.4.0 archive in versions/components.lock.json.
-const BD: Pinned = Pinned {
-    name: "bd",
-    size: 162892656,
-    sha: "f4c1bb234927f58cb591fe581f27187999fad378a7dca11f114cb27ded5c6d06",
-};
-static CACHE: Mutex<Option<Sealed>> = Mutex::new(None);
-const FIELDS: &[&str] = &[
-    "id",
-    "title",
-    "status",
-    "priority",
-    "issue_type",
-    "assignee",
-    "dependency_count",
-    "dependent_count",
-];
-const READY: &[&str] = &["id", "title", "status", "priority", "assignee"];
-
-pub(super) fn registered(root: &Fixture<'_>, id: &str) -> Result<(), Failure> {
+[... output truncated ...]
+oot: &Fixture<'_>, id: &str) -> Result<(), Failure> {
     if Uuid::parse_str(id)?.to_string() != id
         || inventory::workspace_by_id_or_name(&root.database()?, id)?.is_none_or(|ws| ws.id != id)
     {
@@ -185,6 +148,15 @@ impl<'a> Client<'a> {
         }
         decode_native_rows(&output.stdout)
     }
+}
+
+pub(super) fn decode_native_object(stdout: &str) -> Result<Value, Failure> {
+    let value =
+        crate::parse_unique_json(stdout.as_bytes()).map_err(|_| "invalid native Beads JSON")?;
+    if !value.is_object() {
+        return Err("invalid native Beads receipt".into());
+    }
+    Ok(value)
 }
 
 fn decode_native_rows(stdout: &str) -> Result<Vec<Value>, Failure> {
@@ -694,7 +666,10 @@ pub(super) fn heartbeat(client: &Client<'_>, task: &str, principal: &str) -> Res
     Ok(())
 }
 
-fn dependencies(client: &Client<'_>, task: &str) -> Result<Vec<(String, String)>, Failure> {
+pub(super) fn dependencies(
+    client: &Client<'_>,
+    task: &str,
+) -> Result<Vec<(String, String)>, Failure> {
     let output = client.run(&["dep", "list", task, "--json"], Access::Read)?;
     if output.returncode != 0 {
         return Err("native dependency listing failed".into());
@@ -793,11 +768,34 @@ pub(super) fn edge(
 #[cfg(test)]
 mod tests {
     use super::{
-        PREVIEW_CHARS, READY, decode_native_dependencies, decode_native_rows, fields, preview_text,
-        project, project_with_mode, ready_row, search_count, select_search_page,
+        PREVIEW_CHARS, READY, decode_native_dependencies, decode_native_object, decode_native_rows,
+        fields, preview_text, project, project_with_mode, ready_row, search_count,
+        select_search_page,
     };
     use crate::Failure;
     use serde_json::{Value, json};
+
+    #[test]
+    fn native_object_receipts_reject_ambiguous_confirmations() -> Result<(), Failure> {
+        assert_eq!(decode_native_object(r#"{"synced":true}"#)?["synced"], true);
+        for raw in [
+            r#"{"synced":false,"synced":true}"#,
+            r#"{"initialized":false,"initialized":true}"#,
+            r#"{"restored":false,"restored":true}"#,
+            r#"{"dolt":{"backup_url":"wrong","backup_url":"private-native-receipt"}}"#,
+            r#"{"synced":false,"\u0073ynced":true}"#,
+            "[]",
+            "true",
+            "null",
+        ] {
+            let error = decode_native_object(raw).unwrap_err();
+            assert!(
+                !error.to_string().contains("private-native-receipt"),
+                "{error}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn native_receipts_reject_ambiguous_json_without_echoing_content() -> Result<(), Failure> {

@@ -225,7 +225,7 @@ fn task_rows_digest(rows: &mut [Value]) -> Result<String, Failure> {
 fn check_remote(client: &Client<'_>, id: &str) -> Result<(), Failure> {
     let result = client.run(&["backup", "status", "--json"], Access::Read)?;
     if result.returncode != 0
-        || serde_json::from_str::<Value>(&result.stdout)?["dolt"]["backup_url"]
+        || super::native::decode_native_object(&result.stdout)?["dolt"]["backup_url"]
             != format!("file://{}", remote(id))
     {
         return Err(err(
@@ -281,7 +281,7 @@ fn create(root: &Fixture<'_>) -> Result<Payload, Failure> {
         let export = mkdir(&ensure(bundle, "beads")?, &id)?;
         let result = client.run(&["backup", "sync", "--json"], Access::Export(&export, &id))?;
         if result.returncode != 0
-            || serde_json::from_str::<Value>(&result.stdout)?["synced"] != true
+            || super::native::decode_native_object(&result.stdout)?["synced"] != true
             || names(&export)?.is_empty()
         {
             return Err(err("native Beads did not confirm backup sync"));
