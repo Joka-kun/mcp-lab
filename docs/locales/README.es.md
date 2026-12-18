@@ -8,21 +8,26 @@ aisladas en un único catálogo MCP.
 
 ## Inicio rápido
 
-Se requieren Docker Engine con Compose y la versión fijada de `uv`. Configure
-`MCP_LAB_REPOSITORY_URL` con la URL de un repositorio o fork de confianza.
+Se necesitan Git, Docker Engine y Compose v2 en Linux. Asigne la URL de confianza a `MCP_LAB_REPOSITORY_URL`.
 
 ```bash
 git clone "$MCP_LAB_REPOSITORY_URL" mcp-lab
 cd mcp-lab
 ./mcp-lab install
-./mcp-lab status
+docker compose ps
+docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
-La instalación prepara el estado, verifica las sumas de los componentes e inicia
-Core y Broker. Conecte un cliente MCP de confianza por stdio mediante
-`docker compose exec -T mcp mcp-lab server run`.
+La instalación crea un registro SQLite vacío e inicia Core, Broker y el servicio
+de integración. La aplicación usa Rust. Las pruebas comunes de CI se ejecutan sin Python.
+El modo de lectura ofrece `lab_status`, `workspace_list`, `project_list`, `infrastructure_targets` y `dev_test_profiles`. Este último devuelve solo los identificadores de perfiles aprobados por el operador y el perfil predeterminado; rechaza una configuración ausente o inválida.
+`infrastructure_targets` devuelve los permisos tipados del registro, excluye por defecto los destinos deshabilitados y no revela referencias a credenciales.
+[`--live-workspace-read-only`](../../INSTALL.md#workspace-observer) añade consultas de metadatos de Beads y OpenSpec, recibos de migración y dependencias antes de retirar un registro.
+Cada 30 segundos se combinan de 2 a 8 resultados aprobados del mismo proyecto.
+El conjunto requiere pruebas y revisión propias.
+[Plantilla de AGENTS.md](../templates/AGENTS.md).
 
-## Capacidades
+## Funciones previstas
 
 - Contexto del espacio de trabajo, dependencias y búsqueda de código verificada.
 - Puntos de control y recuperación entre conversaciones.

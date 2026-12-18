@@ -1,6 +1,6 @@
 name: mcp-lab
 
-# Generic standalone deployment: one Compose project, two services running the
+# Generic standalone deployment: one Compose project, three services running the
 # same immutable image. Core and Broker share the state root at an identical
 # absolute host/container path, because every Worker bind source the Broker
 # issues is resolved by the Docker daemon on the host. The installer
@@ -20,9 +20,8 @@ services:
       args:
         # The build identity stamp; operators pass the checkout SHA.
         MCP_LAB_GIT_SHA: ${MCP_LAB_GIT_SHA:-unknown}
-    # Exec-form argv replaces the image's default MCP server command. The worker
-    # only drains already-queued runs; Beads intake remains an explicit opt-in.
-    command: ["workflow", "worker", "--jobs", "0"]
+    # Only the observer supports an operator registry outside disposable fixtures.
+    command: ["server", "run", "--live-read-only"]
     restart: unless-stopped
     stop_grace_period: 2m
     stdin_open: true
@@ -43,20 +42,21 @@ services:
       # Broker sidecar in the deployment Compose project. There is no
       # fallback to direct Docker execution; an unavailable Broker fails closed.
       MCP_LAB_EXECUTION_MODE: broker
+      # The CLI resolves its fixture root from MCP_LAB_ROOT; pin it to the
+      # deployment state root so the disposable-fixture /tmp guard matches.
+      MCP_LAB_ROOT: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab}
       MCP_LAB_BROKER_SOCKET: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock
       MCP_LAB_STATE_DIR: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/registry
       # Optional operator-owned JSON allowlist. Without it, dev_claim fails closed.
       MCP_LAB_TEST_PROFILES_JSON: ${MCP_LAB_TEST_PROFILES_JSON:-}
       MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
       MCP_LAB_WORKSPACE_TEST_PROFILES_JSON: ${MCP_LAB_WORKSPACE_TEST_PROFILES_JSON:-}
-      MCP_LAB_DEV_MAX_INFLIGHT: ${MCP_LAB_DEV_MAX_INFLIGHT:-0}
-      MCP_LAB_WORKER_BACKFILL_LIMIT: ${MCP_LAB_WORKER_BACKFILL_LIMIT:-0}
       MCP_LAB_MAX_WORKER_PIDS: ${MCP_LAB_MAX_WORKER_PIDS:-0}
       # Optional absolute executable path inside the selected worker image; no default is supplied.
-      MCP_LAB_REVIEWER: ${MCP_LAB_REVIEWER:-}
-      MCP_LAB_REVIEW_MEMORY_BYTES: ${MCP_LAB_REVIEW_MEMORY_BYTES:-}
       # The registered-project catalog path, identical to the bind source, so
       # catalog Git ownership exceptions resolve inside Core.
+      MCP_LAB_PROJECTS_UID: ${MCP_LAB_PROJECTS_UID:-}
+      MCP_LAB_EXECUTION_ROOT: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
       MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
       # Optional targeted Git safe.directory exceptions for deployments whose
       # workspace repositories are owned by a different user than Core/Broker.
@@ -112,6 +112,7 @@ services:
       # Optional targeted Git safe.directory exceptions for deployments whose
       # workspace repositories are owned by a different user than the Broker.
       # Additional exact, locally prebuilt worker images approved by the operator.
+      MCP_LAB_ROOT: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab}
       MCP_LAB_WORKER_IMAGES_JSON: ${MCP_LAB_WORKER_IMAGES_JSON:-}
       # Share Core's run/workspace registry so broker workspace resolution
       # sees the same registrations as the Core service.
@@ -148,12 +149,49 @@ services:
         read_only: true
     healthcheck:
       test:
-        - CMD
-        - /opt/mcp-lab/.venv/bin/python
-        - -c
-        - "import socket; s=socket.socket(socket.AF_UNIX); s.connect('${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock'); s.close()"
+        - CMD-SHELL
+        - test -S "${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock"
       interval: 2s
       timeout: 1s
       retries: 30
       start_period: 3s
     stop_grace_period: 30s
+  integration:
+    image: ${MCP_LAB_IMAGE:-mcp-lab:local}
+    command: ["workflow", "integrate", "--watch"]
+    depends_on:
+      mcp:
+        condition: service_started
+    restart: unless-stopped
+    init: true
+    user: "65532:65532"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 64
+    cpus: 1
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      MCP_LAB_STATE_DIR: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/registry
+      MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    volumes:
+      - type: bind
+        source: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+        target: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+        read_only: true
+      - type: bind
+        source: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        target: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        read_only: true
+      - proposals:/var/lib/mcp-integrations
+
+volumes:
+  proposals:

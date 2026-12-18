@@ -1,0 +1,16 @@
+{
+  "description": "Compare two registered Git repositories and report their relationship.",
+  "inputSchema": {
+    "properties": {
+      "target_workspace_id": { "title": "Target Workspace Id", "type": "string" },
+      "source_workspace_id": { "title": "Source Workspace Id", "type": "string" },
+      "target_branch": { "default": "HEAD", "title": "Target Branch", "type": "string" },
+      "source_branch": { "default": "HEAD", "title": "Source Branch", "type": "string" }
+    },
+    "required": ["target_workspace_id", "source_workspace_id"],
+    "type": "object",
+    "title": "project_git_compareArguments"
+  },
+  "name": "project_git_compare",
+  "outputSchema": { "type": "object", "additionalProperties": true, "title": "project_git_compareDictOutput" }
+}

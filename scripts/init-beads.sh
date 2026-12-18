@@ -16,15 +16,23 @@ fi
 head=$(git rev-parse HEAD)
 tracked_before=$(git diff --binary HEAD | sha256sum | cut -d' ' -f1)
 component_root=${MCP_LAB_COMPONENTS_ROOT:-"$root"}
-bd=$(mcp-lab --root "$component_root" components list | python3 -c '
-import json, sys
-for component in json.load(sys.stdin):
-    if component["id"] == "beads" and component["integrity_verified"]:
-        print(component["binary"])
-        break
-else:
-    raise SystemExit("Install the pinned Beads component with mcp-lab components install beads.")
-')
+bd=$(
+    MCP_LAB_ROOT="$component_root" "$root/mcp-lab" components list |
+        jq -er '
+            if type != "array" then error("invalid component inventory") else
+                map(select(.id == "beads")) |
+                if length == 1 and (.[0] | .installed == true and .integrity_verified == true
+                    and (.binary | type == "string" and startswith("/")))
+                then .[0].binary
+                else error("Install and verify the pinned Beads component first.")
+                end
+            end
+        '
+)
+if [[ -n "${BEADS_BIN:-}" && "$bd" != "$BEADS_BIN" ]]; then
+    echo "Beads inventory does not match the previously verified executable." >&2
+    exit 1
+fi
 BD_DISABLE_METRICS=1 "$bd" init --sandbox --skip-agents --skip-hooks --non-interactive \
     --setup-exclude --init-if-missing --from-jsonl --prefix mcplab
 test "$(git rev-parse HEAD)" = "$head"

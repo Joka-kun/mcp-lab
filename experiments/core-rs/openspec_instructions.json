@@ -1,0 +1,39 @@
+{
+  "description": "Retrieve pinned OpenSpec authoring/apply instructions for ChatGPT.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      },
+      "artifact": {
+        "title": "Artifact",
+        "type": "string"
+      },
+      "change": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Change"
+      }
+    },
+    "required": [
+      "workspace_id",
+      "artifact"
+    ],
+    "type": "object",
+    "title": "openspec_instructionsArguments"
+  },
+  "name": "openspec_instructions",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "openspec_instructionsDictOutput"
+  }
+}

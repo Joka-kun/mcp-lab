@@ -1,0 +1,26 @@
+#!/bin/sh
+# Standalone experimental launcher, not a production or transport entry point.
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: mcp-lab-experimental {--help|--version|workspace list}' \
+        'Experimental read-only CLI; workspace list requires an existing private MCP_LAB_STATE_DIR.'
+}
+case "$#" in
+    0) usage; exit 0 ;;
+    1)
+        case "$1" in
+            -h|--help) usage; exit 0 ;;
+            --version) ;;
+            *) usage >&2; exit 2 ;;
+        esac ;;
+    2)
+        if [ "$1" != workspace ] || [ "$2" != list ]; then
+            usage >&2
+            exit 2
+        fi ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+CDPATH= cd -- "$(dirname -- "$0")"
+exec ./libexec/mcp-lab-core-spike "$@"

@@ -1,0 +1,39 @@
+{
+  "description": "Return a bounded commit history for one registered project, optionally by path.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      },
+      "limit": {
+        "default": 20,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "path": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Path"
+      }
+    },
+    "required": [
+      "workspace_id"
+    ],
+    "type": "object",
+    "title": "project_git_historyArguments"
+  },
+  "name": "project_git_history",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "project_git_historyDictOutput"
+  }
+}

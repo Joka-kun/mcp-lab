@@ -28,14 +28,24 @@ GitHub Issues is an optional channel for bug reports and feature requests. For a
 
 ## Local validation
 
+Use the Rust toolchain pinned in [CI](.github/workflows/ci.yml). The
+[engineering guide](docs/mcp-lab-engineering.md) explains the test boundaries.
+
 ~~~bash
-uv sync --locked --no-dev
-. .venv/bin/activate
-python scripts/validate_components.py
-python -m unittest discover -s tests -v
-python -m compileall -q src tests scripts
-uv pip check
+manifest=experiments/core-rs/Cargo.toml
+cargo +1.99.1 fmt --manifest-path "$manifest" --all -- --check
+cargo +1.99.1 clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings
+cargo +1.99.1 test --manifest-path "$manifest" --locked
+bash scripts/ci/docker_e2e.sh
 git diff --check
 ~~~
+
+Run the independent qualification tests from `experiments/core-rs` with
+`cargo test --locked --test qualification -- --ignored --test-threads=1`.
+Set `MCP_LAB_TEST_BD` to the pinned Linux amd64 bd executable. Native tests
+require bubblewrap with overlay support and user and network namespaces.
+Shared CI records unsupported native runs as skipped. Full qualification
+(`--all`) requires them. The 267-case matrix runs independently using
+`cargo test --locked --test qualification matrix::parity_matrix -- --ignored --exact`.
 
 Record the exact revision and successful checks before merge. When hosted jobs do not start, use an isolated runner and report the checks it actually executed. Production deployment is a separate, explicitly approved operation.

@@ -1,0 +1,15 @@
+{
+  "description": "Archive a completed OpenSpec change only after explicit confirmation.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": { "title": "Workspace Id", "type": "string" },
+      "change": { "title": "Change", "type": "string" },
+      "confirmed": { "default": false, "title": "Confirmed", "type": "boolean" }
+    },
+    "required": ["workspace_id", "change"],
+    "type": "object",
+    "title": "openspec_archiveArguments"
+  },
+  "name": "openspec_archive",
+  "outputSchema": { "type": "object", "additionalProperties": true, "title": "openspec_archiveDictOutput" }
+}

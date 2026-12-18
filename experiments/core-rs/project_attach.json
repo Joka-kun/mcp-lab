@@ -1,0 +1,93 @@
+{
+  "description": "Attach an explicitly selected existing absolute local Git root without cloning or modifying it.",
+  "inputSchema": {
+    "properties": {
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "path": {
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "path"
+    ],
+    "type": "object",
+    "title": "project_attachArguments"
+  },
+  "name": "project_attach",
+  "outputSchema": {
+    "properties": {
+      "id": {
+        "title": "Id",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "mode": {
+        "title": "Mode",
+        "type": "string"
+      },
+      "workspace_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Workspace Id"
+      },
+      "path": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Path"
+      },
+      "repository": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Repository"
+      },
+      "remote": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Remote"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "mode",
+      "workspace_id",
+      "path",
+      "repository",
+      "remote"
+    ],
+    "type": "object",
+    "title": "ProjectInfo"
+  }
+}

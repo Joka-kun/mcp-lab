@@ -1,0 +1,22 @@
+{
+  "description": "Preview moving workspace-local Beads and OpenSpec data into private storage. Full access only.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "workspace_id"
+    ],
+    "type": "object",
+    "title": "workspace_store_migration_previewArguments"
+  },
+  "name": "workspace_store_migration_preview",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "workspace_store_migration_previewDictOutput"
+  }
+}

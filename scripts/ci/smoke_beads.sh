@@ -29,24 +29,12 @@ assert_ready() {
   local json="$1"
   local expected="$2"
   local forbidden="${3:-}"
-  python - "$json" "$expected" "$forbidden" <<'PY'
-import json
-import sys
-
-payload = json.loads(sys.argv[1])
-if isinstance(payload, dict):
-    for key in ("issues", "items", "results"):
-        if isinstance(payload.get(key), list):
-            payload = payload[key]
-            break
-if not isinstance(payload, list):
-    raise SystemExit(f"unexpected bd list JSON shape: {type(payload).__name__}")
-ids = {item.get("id") for item in payload if isinstance(item, dict)}
-expected, forbidden = sys.argv[2], sys.argv[3]
-assert expected in ids, f"expected ready issue {expected}, found {ids}"
-if forbidden:
-    assert forbidden not in ids, f"issue {forbidden} must not be ready: {ids}"
-PY
+  jq -e --arg expected "$expected" --arg forbidden "$forbidden" '
+    (if type == "array" then .
+     else first((.issues, .items, .results) | select(type == "array")) end)
+    | map(objects | .id)
+    | index($expected) != null and ($forbidden == "" or index($forbidden) == null)
+  ' <<<"$json" >/dev/null
 }
 
 init_workspace "$workspace"
@@ -96,13 +84,10 @@ init_workspace "$workspace"
   fi
   winner="$(cat "${winners[0]}")"
   shopt -u nullglob
-  "$BEADS_BIN" show "$contended" --json | python -c '
-import json, sys
-payload = json.load(sys.stdin)
-issue = payload[0] if isinstance(payload, list) else payload
-assert issue["status"] == "in_progress", issue
-assert issue["assignee"] == sys.argv[1], issue
-' "$winner"
+  "$BEADS_BIN" show "$contended" --json | jq -e --arg actor "$winner" '
+    (if type == "array" then .[0] else . end)
+    | .status == "in_progress" and .assignee == $actor
+  ' >/dev/null
   "$BEADS_BIN" --actor "$winner" update "$contended" --claim --json > /dev/null
   "$BEADS_BIN" --actor "$winner" heartbeat "$contended" --json > /dev/null
   for actor in mcp-claim-a mcp-claim-b mcp-claim-c mcp-claim-d; do
@@ -117,7 +102,7 @@ assert issue["assignee"] == sys.argv[1], issue
     fi
   done
   # A scoped reaper must not release an active lease.
-  "$BEADS_BIN" reclaim --id "$contended" --older-than 0s --json | python -c 'import json,sys; assert json.load(sys.stdin)["count"] == 0'
+  "$BEADS_BIN" reclaim --id "$contended" --older-than 0s --json | jq -e '.count == 0' >/dev/null
   old_owner="$winner"
   new_owner=mcp-claim-next
   # The guard is atomic; use distinct actor identities for distinct attempts.
@@ -130,13 +115,10 @@ assert issue["assignee"] == sys.argv[1], issue
     echo "Old owner refreshed a transferred claim" >&2
     exit 1
   fi
-  "$BEADS_BIN" show "$contended" --json | python -c '
-import json, sys
-payload = json.load(sys.stdin)
-issue = payload[0] if isinstance(payload, list) else payload
-assert issue["status"] == "in_progress", issue
-assert issue["assignee"] == sys.argv[1], issue
-' "$new_owner"
+  "$BEADS_BIN" show "$contended" --json | jq -e --arg actor "$new_owner" '
+    (if type == "array" then .[0] else . end)
+    | .status == "in_progress" and .assignee == $actor
+  ' >/dev/null
   "$BEADS_BIN" --actor "$new_owner" heartbeat "$contended" --json > /dev/null
   "$BEADS_BIN" --actor "$new_owner" close "$contended" --reason "Native claim qualification fixture complete"
 
@@ -167,13 +149,10 @@ assert issue["assignee"] == sys.argv[1], issue
       exit 1
     fi
     sweep_winner="$(cat "${winners[0]}")"
-    "$BEADS_BIN" show "$swept" --json | python -c '
-import json, sys
-payload = json.load(sys.stdin)
-issue = payload[0] if isinstance(payload, list) else payload
-assert issue["status"] == "in_progress", issue
-assert issue["assignee"] == sys.argv[1], issue
-' "$sweep_winner"
+    "$BEADS_BIN" show "$swept" --json | jq -e --arg actor "$sweep_winner" '
+    (if type == "array" then .[0] else . end)
+    | .status == "in_progress" and .assignee == $actor
+  ' >/dev/null
     if "$BEADS_BIN" --actor "mcp-sweep-probe-${actors}" heartbeat "$swept" --json > /dev/null 2>&1; then
       echo "sweep ${actors}x: a non-owner refreshed the owned task" >&2
       exit 1
@@ -188,12 +167,9 @@ assert issue["assignee"] == sys.argv[1], issue
     abandoned="$("$BEADS_BIN" create "Native lease expiry fixture" -p 1 --silent)"
     "$BEADS_BIN" --actor mcp-abandoned update "$abandoned" --claim --json > /dev/null
     sleep 310
-    "$BEADS_BIN" reclaim --id "$abandoned" --older-than 0s --json | python -c '
-import json, sys
-result = json.load(sys.stdin)
-assert result["count"] == 1, result
-assert result["reclaimed"][0]["id"] == sys.argv[1], result
-' "$abandoned"
+    "$BEADS_BIN" reclaim --id "$abandoned" --older-than 0s --json | jq -e --arg id "$abandoned" '
+      .count == 1 and .reclaimed[0].id == $id
+    ' >/dev/null
     "$BEADS_BIN" --actor mcp-recovered update "$abandoned" --claim --json > /dev/null
     if "$BEADS_BIN" --actor mcp-abandoned heartbeat "$abandoned" --json > /dev/null 2>&1; then
       echo "Abandoned owner refreshed a reclaimed task" >&2

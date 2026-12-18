@@ -1,0 +1,14 @@
+{
+  "description": "Preview a missing workspace's replacement Git checkout in the catalog. Full access only.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": { "title": "Workspace Id", "type": "string" },
+      "destination": { "title": "Destination", "type": "string" }
+    },
+    "required": ["workspace_id", "destination"],
+    "type": "object",
+    "title": "workspace_repair_previewArguments"
+  },
+  "name": "workspace_repair_preview",
+  "outputSchema": { "type": "object", "additionalProperties": true, "title": "workspace_repair_previewDictOutput" }
+}

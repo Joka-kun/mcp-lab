@@ -20,7 +20,7 @@ run() {
         --volume "$volume:$storage" --entrypoint "$entrypoint" "$image" "$@"
 }
 field() {
-    python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"
+    jq -er --arg key "$1" '.[$key]'
 }
 
 run "$baseline" /bin/sh -eu -c '
@@ -28,7 +28,8 @@ run "$baseline" /bin/sh -eu -c '
     mkdir "$repo"
     git -C "$repo" init -q
     printf "before\n" > "$repo/value"
-    git -C "$repo" add value
+    printf "after\n" > "$repo/expected"
+    git -C "$repo" add value expected
     git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm base
     cat > "$repo/change.patch" <<PATCH
 diff --git a/value b/value
@@ -42,7 +43,7 @@ PATCH
 
 workspace="$(run "$baseline" mcp-lab workspace add upgrade-fixture "$repo" | field id)"
 id="$(run "$baseline" mcp-lab workflow start --workspace-id "$workspace" --request 'Update value' \
-    --check /usr/local/bin/python -c 'from pathlib import Path; assert Path("value").read_text() == "after\n"' | field id)"
+    --check /usr/bin/cmp value expected | field id)"
 run "$baseline" mcp-lab workflow resume "$id" --patch "$repo/change.patch" >/dev/null
 original="$(run "$baseline" mcp-lab workflow status "$id")"
 test "$(field status <<<"$original")" = verified
@@ -52,7 +53,7 @@ test "$(run "$candidate" mcp-lab workflow status "$id")" = "$original"
 run "$candidate" mcp-lab backup create "$storage/candidate-backup" >/dev/null
 run "$candidate" mcp-lab backup verify "$storage/candidate-backup" >/dev/null
 new_id="$(run "$candidate" mcp-lab workflow start --workspace-id "$workspace" --request 'Candidate-only run' \
-    --check /usr/local/bin/python -c 'print("checked")' | field id)"
+    --check /usr/bin/echo checked | field id)"
 test "$id" != "$new_id"
 
 run "$baseline" /bin/sh -eu -c '

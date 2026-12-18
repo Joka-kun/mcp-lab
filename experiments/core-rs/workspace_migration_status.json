@@ -1,0 +1,22 @@
+{
+  "description": "Show the recorded migration receipt; this never changes state.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "workspace_id"
+    ],
+    "type": "object",
+    "title": "workspace_migration_statusArguments"
+  },
+  "name": "workspace_migration_status",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "workspace_migration_statusDictOutput"
+  }
+}

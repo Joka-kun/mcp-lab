@@ -29,6 +29,7 @@ node_modules/
 # Build outputs
 /build/
 /dist/
+/.tmp-build/
 
 # MCP Lab local state, caches and runtime data
 /.state/

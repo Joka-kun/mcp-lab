@@ -1,0 +1,1 @@
+{"description":"List limited container metadata through an explicitly configured SSH Docker context.","inputSchema":{"properties":{},"title":"docker_inventoryArguments","type":"object"},"name":"docker_inventory","outputSchema":{"additionalProperties":true,"title":"docker_inventoryDictOutput","type":"object"}}

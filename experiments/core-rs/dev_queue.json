@@ -1,0 +1,56 @@
+{
+  "description": "Queue overview in standard Worker slots. With workspace_id, page candidates or unfinished runs.\n        Use view=\"capacity\" without paging for independent profile slot ceilings from host and Broker\n        resources. Null means unknown; zero means exhausted. Estimates do not guarantee admission.\n        ",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Workspace Id"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      },
+      "limit": {
+        "default": 20,
+        "maximum": 100,
+        "minimum": 1,
+        "title": "Limit",
+        "type": "integer"
+      },
+      "view": {
+        "default": "candidates",
+        "enum": [
+          "candidates",
+          "unfinished",
+          "capacity"
+        ],
+        "title": "View",
+        "type": "string"
+      }
+    },
+    "type": "object",
+    "title": "dev_queueArguments"
+  },
+  "name": "dev_queue",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "dev_queueDictOutput"
+  }
+}

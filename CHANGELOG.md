@@ -7,6 +7,12 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 ## [Unreleased]
 
 ### Added
+- Rust Core now advertises the full 89-tool catalog in every live mode,
+  matching Python main; write permissions stay enforced at invocation.
+- Added `workflow worker --jobs 0` queue processor (exclusive lock,
+  recoverable-run scan, per-cycle capacity, deferred ledger, graceful stop,
+  result persistence) and broker staging of validated inputs/patches to Workers.
+- Ported Compose lifecycle CLI commands (install/start/stop/restart/logs/uninstall).
 - MCP interface 16 adds an optional `dev_queue` view for estimated Worker
   slots by approved test profile. Existing queue views are unchanged.
 - MCP interface 15 compares candidate changes against workspace HEAD and can

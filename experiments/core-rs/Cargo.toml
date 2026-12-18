@@ -1,0 +1,32 @@
+[package]
+name = "mcp-lab-core-spike"
+version = "0.3.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tempfile = "3"
+ctutils = "=0.4.9"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+getrandom = "=0.4.4"
+hmac = "=0.13.0"
+jiff = { version = "=1.1.1", default-features = false, features = ["std"] }
+regex-lite = "=0.1.9"
+percent-encoding = "2"
+rmcp = { version = "=3.15.0", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
+rusqlite = { version = "=0.44.0", features = ["backup", "bundled", "hooks"] }
+flate2 = "1"
+rustix = { version = "1", features = ["event", "fs", "net", "process", "thread"] }
+ureq = "3.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
+sha1 = "=0.11.0"
+sha2 = { version = "=0.11.3", default-features = false }
+tokio = { version = "1", features = ["macros", "rt", "sync", "io-std", "io-util", "net", "time"] }
+unicode-normalization = "=0.1.26"
+uuid = { version = "=1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+rustix = { version = "1", features = ["time"] }

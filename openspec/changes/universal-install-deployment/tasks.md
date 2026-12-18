@@ -23,3 +23,9 @@
   (evidence: clean-clone run, see verification.md)
 - [ ] 10. Qualify paired Core/Broker update and rollback on a disposable two-service
   deployment, including rollback compatibility of the selected Compose configuration.
+- [x] 11. From base d5e88b802, bootstrap schema 12 in Rust. Check empty live lists, permissions, refusal to overwrite, Compose and CI.
+
+Fresh clone f01dcbfe, Linux amd64. The installer returned an empty workspace list.
+MCP stdio returned empty workspace and project lists and ready Core and state.
+Compose E2E used the Rust initializer and passed the Worker audit and integration
+checks. The local Rust suite passed 337 tests with 11 ignored.

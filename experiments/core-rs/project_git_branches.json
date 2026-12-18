@@ -1,0 +1,22 @@
+{
+  "description": "List local and remote branches of one registered project with upstream tracking.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "workspace_id"
+    ],
+    "type": "object",
+    "title": "project_git_branchesArguments"
+  },
+  "name": "project_git_branches",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "project_git_branchesDictOutput"
+  }
+}

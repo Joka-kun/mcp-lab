@@ -8,10 +8,56 @@ permissions:
   contents: read
 concurrency:
   group: mcp-lab-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     name: MCP Core and upstream contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.99.1"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/experiments/core-rs/target
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install qualified Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      # The checkout launcher intentionally builds with --frozen (no network).
+      - name: Fetch locked Rust Core dependencies
+        run: cargo fetch --locked --manifest-path experiments/core-rs/Cargo.toml
+      - name: Verify installed MCP Lab CLI
+        env:
+          MCP_LAB_BIN: ${{ runner.temp }}/mcp-lab-ci-bin
+        run: ./mcp-lab --version
+      # Gitleaks is a mandatory Etap 8 guard; install it explicitly so the
+      # shared checks script never skips it on the runner.
+      - name: Install gitleaks
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz \
+            | tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+      # Single source of check procedures: the same script Local mode runs.
+      # GitHub executes the identical checks against the exact checkout SHA.
+      - name: Run shared CI checks
+        env:
+          MCP_LAB_BIN: ${{ runner.temp }}/mcp-lab-ci-bin
+          MCP_LAB_CI_STATE_DIR: ${{ runner.temp }}/mcp-lab-ci-state
+          MCP_LAB_CI_RECEIPT: ${{ runner.temp }}/ci-receipt.json
+        run: bash scripts/ci/run-checks.sh
+      - name: Upload qualification receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-qualification-receipt
+          path: |
+            ${{ runner.temp }}/ci-receipt.json
+            ${{ runner.temp }}/mcp-lab-ci-state/logs
+          if-no-files-found: error
+
+  rust-parity:
+    name: Rust core parity (fmt, clippy, tests)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -19,67 +65,79 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12.16"
-      - name: Install MCP Lab from the dependency lock
-        run: |
-          python -m pip install --disable-pip-version-check --no-input uv==0.13.16
-          uv sync --locked --no-dev
-          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
-      - name: Verify installed MCP Lab CLI
-        run: mcp-lab --version
-      - name: Verify self-contained wheel and packaged manifest
-        run: |
-          set -euo pipefail
-          wheel_dir="$RUNNER_TEMP/mcp-lab-wheel"
-          venv="$RUNNER_TEMP/mcp-lab-wheel-venv"
-          mkdir -p "$wheel_dir"
-          uv build --wheel --out-dir "$wheel_dir"
-          uv venv "$venv"
-          wheel="$(find "$wheel_dir" -maxdepth 1 -type f -name 'mcp_lab-*.whl' -print -quit)"
-          test -n "$wheel"
-          uv export --locked --no-dev --no-emit-project --format requirements.txt --output-file "$RUNNER_TEMP/runtime-requirements.txt"
-          uv pip install --python "$venv/bin/python" --require-hashes -r "$RUNNER_TEMP/runtime-requirements.txt"
-          uv pip install --python "$venv/bin/python" --no-deps "$wheel"
-          uv pip check --python "$venv/bin/python"
-          test -f "$venv/share/mcp-lab/versions/components.lock.json"
-          (
-            cd "$RUNNER_TEMP"
-            env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/python" -c 'from mcp_lab.server import lab_status_snapshot; assert lab_status_snapshot().developer_component_count == 4'
-          )
-          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" --root "$GITHUB_WORKSPACE" status > "$RUNNER_TEMP/wheel-status.json"
-          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" --root "$GITHUB_WORKSPACE" components list > "$RUNNER_TEMP/wheel-components.json"
-          python -m json.tool "$RUNNER_TEMP/wheel-status.json" > /dev/null
-          python -m json.tool "$RUNNER_TEMP/wheel-components.json" > /dev/null
-      # Single source of check procedures: the same script Local mode runs.
-      # GitHub executes the identical checks against the exact checkout SHA.
-      - name: Run shared CI checks
-        env:
-          MCP_LAB_VENV: ${{ github.workspace }}/.venv
-          MCP_LAB_CI_STATE_DIR: ${{ runner.temp }}/mcp-lab-ci-state
-          MCP_LAB_CI_RECEIPT: ${{ runner.temp }}/ci-receipt.json
-        run: bash scripts/ci/run-checks.sh
-      - name: Upload qualification receipt
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-qualification-receipt
-          path: ${{ runner.temp }}/ci-receipt.json
-          if-no-files-found: error
-      - name: Smoke-test repeatable performance benchmark
-        run: |
-          report="$RUNNER_TEMP/mcp-lab-performance.json"
-          python scripts/benchmarks/benchmark_core.py --iterations 3 --warmups 1 --output "$report" > /dev/null
-          python - "$report" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
+      - name: Install qualified Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      - name: Format check
+        working-directory: experiments/core-rs
+        run: cargo +1.99.1 fmt --all -- --check
+      - name: Clippy
+        working-directory: experiments/core-rs
+        run: cargo +1.99.1 clippy --locked --all-targets -- -D warnings
+      - name: Unit tests
+        working-directory: experiments/core-rs
+        run: cargo +1.99.1 test --locked
 
-          report = json.loads(Path(sys.argv[1]).read_text())
-          for operation, measurement in report["cli"].items():
-              summary = measurement["steady_state"]
-              print(f"PERF CLI {operation}: median={summary['median_ms']}ms p95={summary['p95_ms']}ms")
-          for operation, summary in report["mcp_stdio"]["steady_state"].items():
-              print(f"PERF MCP {operation}: median={summary['median_ms']}ms p95={summary['p95_ms']}ms")
-          PY
+      - name: Check all four live access profiles on disposable registries
+        working-directory: experiments/core-rs
+        run: |
+          umask 077
+          export PARITY_RAW="$RUNNER_TEMP/parity-raw.json"
+          export PARITY_MATRIX="$RUNNER_TEMP/parity-matrix.json"
+          python3 tests/qualification/restart_checks.py
+          python3 tests/qualification/parity_harness.py
+          python3 tests/qualification/parity_classify.py
+          jq -e 'length == 89 and all(.[]; length == 4 and all(.[][]; . != "FAIL" and . != "UNIMPLEMENTED"))' "$PARITY_MATRIX"
+          diff -u tests/qualification/parity_matrix.json "$PARITY_MATRIX"
+
+  rust-stdio-smoke:
+    name: Rust release MCP stdio smoke (no Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install qualified Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Exercise inventory over stdio in all three fixture profiles
+        working-directory: experiments/core-rs
+        run: cargo +1.99.1 test --locked --release --test inventory_stdio
+      - name: Verify the offline experimental Rust package
+        env:
+          RUSTUP_TOOLCHAIN: "1.99.1"
+        run: bash scripts/ci/smoke_rust_package.sh
+
+  docker-e2e:
+    name: Compose-up Docker E2E (broker + worker round-trip)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Check native Beads isolation
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
+          bwrap --help | grep -- --tmp-overlay
+          # Ubuntu restricts user namespaces via AppArmor. Grant the standard
+          # launcher userns permission only in this ephemeral GitHub-hosted VM.
+          if ! unshare --user --map-current-user --net -- true; then
+            test "${{ runner.environment }}" = github-hosted
+            sudo apparmor_parser -a <<'PROFILE'
+          abi <abi/4.0>,
+          profile mcp-ci-unshare /usr/bin/unshare flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          fi
+          unshare --user --map-current-user --net -- bwrap --unshare-user --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true
+      - name: Run Compose-up Docker E2E
+        run: bash scripts/ci/docker_e2e.sh

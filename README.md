@@ -19,27 +19,42 @@ isolated verification and explicit operator approval.
 
 ## Quick start
 
-Requirements include Docker Engine with Compose and the pinned `uv` runtime.
+Use Git and Linux Docker Engine with Compose for this read-only Rust preview.
 Set `MCP_LAB_REPOSITORY_URL` to the URL of the repository or fork you trust.
 
 ```bash
 git clone "$MCP_LAB_REPOSITORY_URL" mcp-lab
 cd mcp-lab
 ./mcp-lab install
-./mcp-lab status
+docker compose ps
 ```
 
 Installation prepares local state, builds checksum-verified components and starts
-Core and Broker. Review the [installation guide](INSTALL.md) before installing.
+Core, Broker and the integration service. Review the [installation guide](INSTALL.md) before installing.
 For an existing deployment, follow the [upgrade guide](UPGRADE.md).
 
 Connect a trusted stdio MCP client to the following command.
 
 ```bash
-docker compose exec -T mcp mcp-lab server run
+docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
-## What it does
+The basic observer exposes `lab_status`, `workspace_list`, `project_list`, `infrastructure_targets` and `dev_test_profiles`. The last tool lists only operator-approved profile IDs and defaults; an absent or invalid profile configuration is rejected.
+`infrastructure_targets` lists typed registry grants, excludes disabled targets by default and never returns credential references.
+The [workspace observer](INSTALL.md#workspace-observer) also checks Beads and OpenSpec metadata, migration receipts and dependencies before unregistering a workspace.
+A fresh install creates a private SQLite registry. Both lists start empty.
+The application runs on Rust. Shell scripts bootstrap Docker. The shared CI checks run without Python.
+
+The [integration service](docs/mcp-workflow.md#automatic-project-integration-in-the-rust-preview)
+combines two to eight approved Worker results on a common project HEAD.
+It checks the proposed Git tree every 30 seconds. Running the project's
+test profile and approving the combined result remain separate steps.
+
+Use [AGENTS.md](AGENTS.md) for this repository or the
+[portable agent template](docs/templates/AGENTS.md) in other projects.
+The full workflow below remains a migration target.
+
+## Platform scope
 
 | Area | Capabilities |
 | --- | --- |

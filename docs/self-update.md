@@ -36,3 +36,20 @@ Install deploy/mcp-lab-update.socket and deploy/mcp-lab-update@.service in ~/.co
 5. For manual software rollback preview source rollback and confirm the exact old image with lab_update_rollback(plan_id, confirmed=true). The previous successful transaction must match the installed pair. Keep the rollback image. This retains current data. Failed upgrades use the existing automatic snapshot and image recovery. A destructive restore requires separate confirmation.
 
 The first update cannot bootstrap an older running catalog. Installing the owner helper and exposing the socket are explicit operator actions.
+
+## Stage a Rust registry from schema 10
+
+For an offline rehearsal, mount a private snapshot of the state parent read-only.
+Set `MCP_LAB_STATE_DIR` to its registry directory. The parent must include the
+existing registry maintenance lock. Mount a separate empty directory owned by
+the container user with mode 0700 at `/state`. Run the candidate image with
+arguments `registry stage-v10` and networking disabled.
+
+The command accepts a schema-10 registry up to 512 MiB. It checks the schema,
+copies the SQLite snapshot, adds the verified-event index and checks integrity
+and foreign keys before publishing `/state/registry/state.sqlite3` at schema 12.
+Keep the original mount untouched. To abandon a rehearsal, leave the original
+deployment selected. Never point the old writer at the staged copy.
+
+This command stages SQLite only. Beads, component stores, credentials, worker
+queues and service configuration require separate qualification before cutover.

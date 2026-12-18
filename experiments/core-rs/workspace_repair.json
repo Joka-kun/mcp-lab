@@ -1,0 +1,17 @@
+{
+  "description": "Reconnect the exact preview after confirmation. Unverified identity needs separate consent.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": { "title": "Workspace Id", "type": "string" },
+      "destination": { "title": "Destination", "type": "string" },
+      "preview_sha256": { "title": "Preview Sha256", "type": "string" },
+      "confirmed": { "default": false, "title": "Confirmed", "type": "boolean" },
+      "allow_unverified": { "default": false, "title": "Allow Unverified", "type": "boolean" }
+    },
+    "required": ["workspace_id", "destination", "preview_sha256"],
+    "type": "object",
+    "title": "workspace_repairArguments"
+  },
+  "name": "workspace_repair",
+  "outputSchema": { "type": "object", "additionalProperties": true, "title": "workspace_repairDictOutput" }
+}

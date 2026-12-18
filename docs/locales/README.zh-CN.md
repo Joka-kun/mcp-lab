@@ -7,20 +7,24 @@ MCP Lab 是独立的自托管 AI 开发与基础设施平台。它通过统一�
 
 ## 快速开始
 
-需要安装带 Compose 的 Docker Engine 和项目固定版本的 `uv`。将可信仓库或分支的地址
-设置为 `MCP_LAB_REPOSITORY_URL`。
+在 Linux 上安装 Git、Docker Engine 和 Compose v2。将可信仓库地址赋给 `MCP_LAB_REPOSITORY_URL`。
 
 ```bash
 git clone "$MCP_LAB_REPOSITORY_URL" mcp-lab
 cd mcp-lab
 ./mcp-lab install
-./mcp-lab status
+docker compose ps
+docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
-安装程序会准备状态目录、验证组件校验和并启动 Core 和 Broker。可信 MCP 客户端可通过
-stdio 使用 `docker compose exec -T mcp mcp-lab server run` 连接。
+安装程序会创建空的 SQLite 注册表并启动 Core、Broker 和集成服务。应用使用 Rust，共享 CI 检查无需 Python。
+只读模式支持 `lab_status`、`workspace_list`、`project_list`、`infrastructure_targets` 和 `dev_test_profiles`。后者仅返回操作员批准的配置标识符和默认配置；缺失或无效配置会被拒绝。
+`infrastructure_targets` 返回注册表中的类型化授权，默认排除已禁用的目标，不返回凭据引用。
+[`--live-workspace-read-only`](../../INSTALL.md#workspace-observer) 还可检查 Beads 和 OpenSpec 元数据、迁移记录及注销工作区前的依赖关系。
+集成服务每 30 秒检查一次，将同一项目的 2 至 8 个已批准结果合并为一个补丁。合并后仍需单独测试和审查。
+[通用 AGENTS.md 模板](../templates/AGENTS.md)。
 
-## 功能
+## 计划功能
 
 - 工作区上下文、任务依赖和经过验证的代码搜索。
 - 检查点及跨对话恢复。

@@ -74,3 +74,14 @@ errors, correct exit codes and idempotent re-runs.
 - **WHEN** `./mcp-lab uninstall` runs without `--purge`
 - **THEN** containers are removed and the state root survives; `--purge`
   requires `--confirm` and removes the state root
+
+### Requirement: Fresh Rust registry
+The standalone installer SHALL initialize an empty schema-12 registry and maintenance lock before starting the services. It SHALL refuse to replace existing operator data.
+
+#### Scenario: First installation
+- **WHEN** a new private state directory is provisioned
+- **THEN** the live observer can list empty workspaces and projects without a fixture or Python
+
+#### Scenario: Existing state
+- **WHEN** a registry or its maintenance lock is already present
+- **THEN** initialization fails without overwriting existing files

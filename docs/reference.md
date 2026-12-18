@@ -221,7 +221,7 @@ GitHub authentication stays with `gh` on the operator host. The offline MCP Comp
 ~~~sh
 mcp-lab workflow start --workspace-id <workspace-id> \
   --request "Improve the parser error message" \
-  --check /usr/bin/python3 -m unittest discover -s tests
+  --check /usr/bin/python3 -m unittest discover -s tests -t .
 mcp-lab workflow resume <run-id> --patch /path/to/candidate.patch
 mcp-lab workflow status <run-id>
 ~~~
