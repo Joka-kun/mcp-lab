@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
-    name: MCP Core and upstream contracts (Rust)
+    name: MCP Core and upstream contracts
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
