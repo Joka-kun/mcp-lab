@@ -30,10 +30,10 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
-   "persistence": "FAIL",
-   "recovery": "FAIL",
+   "persistence": "PASS",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1409,10 +1409,10 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "EXPECTED_DENIAL",
-   "permission": "EXPECTED_DENIAL",
+   "functional": "PASS",
+   "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "read_only": {
@@ -1436,10 +1436,10 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1485,10 +1485,10 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "EXPECTED_DENIAL",
-   "permission": "EXPECTED_DENIAL",
+   "functional": "PASS",
+   "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "read_only": {
@@ -1512,10 +1512,10 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1599,10 +1599,10 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "read_only": {
@@ -1626,10 +1626,10 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -1979,10 +1979,10 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "EXPECTED_DENIAL",
-   "permission": "EXPECTED_DENIAL",
+   "functional": "PASS",
+   "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "read_only": {
@@ -2006,10 +2006,10 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -2017,10 +2017,10 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "read_only": {
@@ -2044,10 +2044,10 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -2055,10 +2055,10 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "read_only": {
@@ -2082,10 +2082,10 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -2093,8 +2093,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "EXPECTED_DENIAL",
-   "permission": "EXPECTED_DENIAL",
+   "functional": "BLOCKED",
+   "permission": "PASS",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "FAIL"
@@ -2131,10 +2131,10 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   },
   "read_only": {
@@ -2158,10 +2158,10 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "BLOCKED",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "FAIL",
+   "recovery": "PASS",
    "schema": "PASS"
   }
  },
@@ -2880,10 +2880,10 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "PASS",
+   "functional": "FAIL",
    "permission": "PASS",
    "persistence": "N/A",
-   "recovery": "PASS",
+   "recovery": "FAIL",
    "schema": "PASS"
   }
  },

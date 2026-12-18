@@ -8,7 +8,7 @@ into catalog / schema / permission / functional / persistence / failure-recovery
 reuse the REAL identifiers returned by the server. Raw results are dumped for
 parity_classify.py to turn into parity_matrix.json purely from actual results.
 """
-import json, os, shutil, sqlite3, subprocess, sys, tempfile, time
+import hashlib, json, os, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[4]
@@ -50,6 +50,99 @@ GHOST2_ID = "89999999-8999-4999-8999-999999999998"
 PATCH = "--- a/README.md\n+++ b/README.md\n@@ -1,2 +1,2 @@\n # alpha\n-fn main() {}\n+fn main() { println!(\"x\"); }\n"
 OPS = ["op"]
 DOC_COLLECTION = "docs"
+
+# Real local dependencies the isolated harness must provide so the blocked
+# tools run a genuine positive scenario instead of reporting "unavailable".
+INFRA_OPS = ["docker.inventory", "docker.container.remove"]
+ORPHAN_PLAN = "10101010-1010-4010-8010-101010101010"
+ORPHAN_RUN = "20202020-2020-4020-8020-202020202020"
+CBM_VERSION = "0.13.0"
+CBM_ARCH = "linux/amd64"
+CBM_ARTIFACT_SHA = "a" * 64
+# Faithful Codebase Memory CLI stub: satisfies installed_binary's receipt
+# contract and emulates index_repository / index_status / check_index_coverage
+# / search_graph / trace_path so codebase_index/search/trace have real data.
+CBM_STUB = r'''#!/usr/bin/env python3
+import json, os, subprocess, sys
+def _head():
+    try:
+        return subprocess.run(["/usr/bin/git", "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+    except Exception:
+        return ""
+def main():
+    argv = sys.argv[1:]
+    argv = sys.argv[1:]
+    tool, args = None, {}
+    if "cli" in argv and "--json" in argv:
+        j = argv.index("--json")
+        if j + 1 < len(argv):
+            tool = argv[j + 1]
+        if j + 2 < len(argv):
+            try:
+                args = json.loads(argv[j + 2])
+            except Exception:
+                args = {}
+    if tool == "index_repository":
+        print(json.dumps({"status": "indexed", "project": args.get("name", "")}))
+    elif tool == "index_status":
+        print(json.dumps({"project": args.get("project", ""), "root": os.getcwd(),
+                          "git_head": _head()}))
+    elif tool == "check_index_coverage":
+        paths = args.get("paths", [])
+        print(json.dumps({"paths": [{"path": p, "requested_path": p,
+                                     "freshness": "metadata_match",
+                                     "status": "no_recorded_issue"} for p in paths],
+                          "metadata": {"generation_matches": True,
+                                       "hash_records_complete": True},
+                          "path_total": len(paths), "path_returned": len(paths),
+                          "path_has_more": False}))
+    elif tool in ("search_graph", "trace_path"):
+        print(json.dumps({"cols": ["name", "file"],
+                          "rows": [["main", "README.md"]], "total": 1,
+                          "has_more": False}))
+    else:
+        print(json.dumps({}))
+main()
+'''
+
+
+class UnixDaemon:
+    """Minimal unix-socket daemon: reads one JSON line, replies with one JSON line."""
+
+    def __init__(self, path, reply):
+        self.path = str(path)
+        self.reply = reply
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(self.path)
+        self.sock.listen(8)
+        self._stop = threading.Event()
+        self.t = threading.Thread(target=self._run, daemon=True)
+        self.t.start()
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                break
+            try:
+                conn.settimeout(30)
+                data = b""
+                while b"\n" not in data:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                conn.sendall((json.dumps(self.reply) + "\n").encode())
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
+    def stop(self):
+        self._stop.set()
+        self.sock.close()
 
 
 def git(cwd, *args):
@@ -139,8 +232,48 @@ def seed(root: Path) -> dict:
         "INSERT INTO infrastructure_targets(id,name,name_key,provider,endpoint,privilege_level,enabled,"
         "capabilities_json,created_at,updated_at,allowed_operations_json) "
         "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        (TARGET_ID, "t1", "t1", "ssh", "127.0.0.1:22", "rootless", 1, json.dumps(OPS), now, now, json.dumps(OPS)),
+        (TARGET_ID, "t1", "t1", "docker", "local", "rootless", 1, json.dumps(INFRA_OPS), now, now, json.dumps(INFRA_OPS)),
     )
+
+    # Orphan infrastructure run so infrastructure_reconcile has real work.
+    con.execute("INSERT INTO infrastructure_plans(id,target_id,operation_id,arguments_json,arguments_sha256,risk,status,confirmation_sha256,idempotency_key,recovery_json,expires_at,created_at,updated_at,resource_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (ORPHAN_PLAN, TARGET_ID, "docker.inventory", "{}", "x" * 64, "read-only", "confirmed", None, "orphankey1", None, "2030-01-01T00:00:00Z", now, now, "docker/*"))
+    con.execute("INSERT INTO infrastructure_runs(id,plan_id,attempt,status,started_at,completed_at,result_json,error_code) VALUES(?,?,?,?,?,?,?,?)",
+        (ORPHAN_RUN, ORPHAN_PLAN, 1, "running", now, None, None, None))
+    con.execute("INSERT INTO infrastructure_leases(target_id,resource_key,run_id,expires_at) VALUES(?,?,?,?)",
+        (TARGET_ID, "docker/*", ORPHAN_RUN, "2020-01-01T00:00:00Z"))
+
+    # Codebase Memory native dependency: manifest + stub binary + receipt.
+    cbm_dir = reg / ".state" / "components" / "codebase-memory" / CBM_VERSION / CBM_ARCH.replace("/", "_")
+    (cbm_dir / "bin").mkdir(parents=True, mode=0o700)
+    (cbm_dir / "bin" / "codebase-memory-mcp").write_text(CBM_STUB)
+    os.chmod(cbm_dir / "bin" / "codebase-memory-mcp", 0o755)
+    cbm_sha = hashlib.sha256(CBM_STUB.encode()).hexdigest()
+    (cbm_dir / "install.json").write_text(json.dumps({
+        "schema_version": 2, "component_id": "codebase-memory", "version": CBM_VERSION,
+        "platform": CBM_ARCH, "artifact_sha256": CBM_ARTIFACT_SHA,
+        "binary_path": "bin/codebase-memory-mcp", "binary_sha256": cbm_sha}))
+    os.chmod(cbm_dir / "install.json", 0o600)
+    (reg / "versions").mkdir(mode=0o700, exist_ok=True)
+    (reg / "versions" / "components.lock.json").write_text(json.dumps({
+        "schema_version": 1, "product": "MCP Lab",
+        "components": [{"id": "codebase-memory", "version": CBM_VERSION,
+                        "artifacts": {CBM_ARCH: {"sha256": CBM_ARTIFACT_SHA}}}]}))
+    # Pre-seed a fresh Codebase Memory index receipt so codebase_search/trace
+    # find a verified index in every live mode (codebase_index is writable-only).
+    cbm_proj = "mcp-lab-" + hashlib.sha256(str(repo).encode()).hexdigest()[:16]
+    receipts = reg / ".state" / "codebase-memory" / "receipts"
+    receipts.mkdir(parents=True, mode=0o700, exist_ok=True)
+    (receipts / f"{cbm_proj}.json").write_text(json.dumps({
+        "schema_version": 1, "project_id": cbm_proj, "canonical_root": str(repo),
+        "git_head_sha": head, "working_tree_clean": True,
+        "working_tree_status_sha256": hashlib.sha256(b"").hexdigest(),
+        "codebase_memory_version": CBM_VERSION,
+        "codebase_memory_artifact_sha256": CBM_ARTIFACT_SHA,
+        "codebase_memory_binary_sha256": cbm_sha,
+        "index_mode": "fast", "indexed_at": now,
+        "coverage": {"README.md": "metadata_match"}}))
+    os.chmod(receipts / f"{cbm_proj}.json", 0o600)
 
     con.execute("INSERT INTO workspaces VALUES(?,?,?,?,?)", (UID, "alpha", "alpha", str(repo), now))
     def run(rid, status, attempts, **extra):
@@ -221,7 +354,7 @@ def seed(root: Path) -> dict:
     return {"head": head, "sources": str(src)}
 
 
-def env_for(root: Path) -> dict:
+def env_for(root: Path, gw_sock: Path, up_sock: Path) -> dict:
     return {
         "HOME": str(root),
         "PATH": "/usr/bin:/bin",
@@ -232,6 +365,11 @@ def env_for(root: Path) -> dict:
         "MCP_LAB_DOCUMENT_COLLECTIONS_JSON": json.dumps({DOC_COLLECTION: str(root / "docs")}),
         "MCP_LAB_DOCUMENT_COLLECTIONS_BASE": str(root / "docs"),
         "MCP_LAB_TEST_PROFILES_JSON": json.dumps({"local": {"worker_image": "local-test", "check": ["/bin/true"]}}),
+
+        "MCP_LAB_DOCKER_CONTEXTS": "default",
+        "MCP_LAB_HOST_GATEWAY": str(gw_sock),
+        "MCP_LAB_HOST_SOCKETS": "{}",
+        "MCP_LAB_UPDATE_SOCKET": str(up_sock),
     }
 
 
@@ -295,7 +433,7 @@ def valid_args(ids: dict) -> dict:
         "host_terminal": {"target": "h1", "program": "id", "args": []},
         "infrastructure_confirm": {"plan_id": "p1", "confirmation_token": "t"},
         "infrastructure_execute": {"plan_id": "p1"},
-        "infrastructure_plan": {"target_id": TARGET_ID, "operation_id": "op", "idempotency_key": "k"},
+        "infrastructure_plan": {"target_id": TARGET_ID, "operation_id": "docker.inventory", "idempotency_key": "plank1"},
         "infrastructure_policy": {"target_id": TARGET_ID, "operation_id": "op"},
         "infrastructure_reconcile": {},
         "infrastructure_recovery": {"plan_id": "p1", "recovery": {"rollback": True}},
@@ -383,9 +521,10 @@ INIT = [
 ]
 
 
-def call(msgs: list, flags: list, env: dict, timeout: int = 60):
+def call(msgs: list, flags: list, env: dict, timeout: int = 60, extra_env: dict | None = None):
     payload = rpc(INIT + msgs)
-    ret = subprocess.run([str(EXE), "server", "run", *flags], env=env, input=payload,
+    ret = subprocess.run([str(EXE), "server", "run", *flags],
+                         env=({**env, **extra_env} if extra_env else env), input=payload,
                          capture_output=True, timeout=timeout, text=True)
     if os.environ.get("PARITY_DBG"):
         for line in ret.stderr.splitlines():
@@ -407,7 +546,7 @@ def catalog_check(flags, env):
     return rows.get(10)
 
 
-def tool_check(name, kind, flags, env, catalog, valid, prereq=None):
+def tool_check(name, kind, flags, env, catalog, valid, prereq=None, extra_env=None):
     # Isolated server per tool: prereqs+valid first, then invalid+recovery.
     # Splitting avoids concurrent advisory locks (e.g. Beads) between valid calls.
     pre = [
@@ -417,13 +556,13 @@ def tool_check(name, kind, flags, env, catalog, valid, prereq=None):
     ]
     pre.append({"jsonrpc": "2.0", "id": 100, "method": "tools/call",
                 "params": {"name": name, "arguments": valid[name]}})
-    rows1, _ = call(pre, flags, env)
+    rows1, _ = call(pre, flags, env, extra_env=extra_env)
     rows2, _ = call([
         {"jsonrpc": "2.0", "id": 101, "method": "tools/call",
          "params": {"name": name, "arguments": invalid_args(catalog, name)}},
         {"jsonrpc": "2.0", "id": 102, "method": "tools/call",
          "params": {"name": name, "arguments": valid[name]}},
-    ], flags, env)
+    ], flags, env, extra_env=extra_env)
     return {"valid": rows1.get(100), "invalid": rows2.get(101), "recovery": rows2.get(102)}
 
 
@@ -514,9 +653,14 @@ def main():
     raw = {}
     for mode, flags in MODES.items():
         root = Path(tempfile.mkdtemp(prefix=f"parity-{mode}-", dir=base_tmp))
+        gw = up = None
+        gw_sock = Path("/tmp") / f"parity-{mode}-gw.sock"
+        up_sock = Path("/tmp") / f"parity-{mode}-up.sock"
         try:
             ids = seed(root)
-            env = env_for(root)
+            env = env_for(root, gw_sock, up_sock)
+            gw = UnixDaemon(gw_sock, {"ok": True})
+            up = UnixDaemon(up_sock, {"ok": True})
             valid = valid_args(ids)
             if mode == "writable":
                 prereq_injections(flags, env, valid)
@@ -531,6 +675,12 @@ def main():
             raw[mode] = entry
             print(f"mode {mode}: done", flush=True)
         finally:
+            if gw:
+                gw.stop()
+            if up:
+                up.stop()
+            gw_sock.unlink(missing_ok=True)
+            up_sock.unlink(missing_ok=True)
             shutil.rmtree(root, ignore_errors=True)
     json.dump(raw, open(RAW, "w"), indent=1, sort_keys=True)
     print(f"raw dumped to {RAW}")

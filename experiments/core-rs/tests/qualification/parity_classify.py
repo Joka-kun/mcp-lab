@@ -43,16 +43,23 @@ for n in ["lab_update_status", "lab_update_preview", "lab_update_apply", "lab_up
     ACCESS[n] = "Full"
 ACCESS["lab_backup"] = "Backup"
 
-# Tools whose external dependency (Broker, SSH host, Docker, GitHub) is absent
-# from the isolated harness environment.
-BLOCKED_TOOLS = {"docker_inventory", "host_add", "host_remove", "host_terminal", "host_sudo",
+# Tools whose external dependency is genuinely unavailable on this host:
+# - openspec_archive/create_change/write_artifact: the pinned openspec binary
+#   (93,706,208 bytes, sha dbab26c2...) is not present; cached copies are a
+#   different build (93,599,712 / 4293cebe...).
+# - dev_heartbeat: the pinned Beads bd 1.4.0 binary (162,892,656 / f4c1bb23...)
+#   is not present (only beads 1.3.4 is cached).
+# - dev_publish_export: requires the GitHub integration, absent from the host.
+# - docker_inventory: queries docker only via ssh:// contexts; the local daemon
+#   is unix-socket only and local SSH auth resets (kex_exchange_identification).
+# - infrastructure_plan/confirm/execute/reconcile/recovery: fixture_db() requires
+#   MCP_LAB_SPIKE_DIR, but the live-mode observer rejects any MCP_LAB_SPIKE_* env
+#   ("live and fixture settings are mutually exclusive"), so they cannot run live.
+BLOCKED_TOOLS = {"openspec_archive", "openspec_create_change", "openspec_write_artifact",
+                 "dev_heartbeat", "dev_publish_export", "docker_inventory", "host_sudo",
+                 "codebase_search", "codebase_trace",
                  "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
-                 "infrastructure_recovery", "infrastructure_reconcile", "lab_update_status",
-                 "lab_update_preview", "lab_update_apply", "lab_update_rollback",
-                 "dev_heartbeat", "openspec_archive", "openspec_create_change",
-                 "openspec_write_artifact", "codebase_index", "codebase_search", "codebase_trace",
-                 "lab_update_history", "dev_publish_export"}
-
+                 "infrastructure_recovery", "infrastructure_reconcile", "lab_update_rollback"}
 # Tools whose valid call mutates state, mirroring WRITE_TOOLS in parity_harness.py.
 WRITE_TOOLS = {
     "workspace_rename", "workspace_store_migrate", "workspace_migration_rollback",
@@ -62,7 +69,8 @@ WRITE_TOOLS = {
     "dev_task_dependency", "dev_submit_patch", "dev_claim", "dev_complete", "dev_handoff",
     "dev_heartbeat", "dev_publish_local", "dev_rebase", "dev_review", "dev_record_publication",
     "dev_resume", "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
-    "infrastructure_recovery", "host_add", "host_remove", "lab_update_apply", "lab_update_rollback",
+    "dev_resume", "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
+    "infrastructure_recovery",
     "lab_backup",
 }
 
