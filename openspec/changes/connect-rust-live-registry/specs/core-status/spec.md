@@ -100,7 +100,7 @@ The workspace observer SHALL read only allowlisted OpenSpec artifacts from the r
 
 ### Requirement: Explicit Full observer does not authorize writes
 
-The operator MAY select `--live-full-read-only` to use the base observation tools and `host_targets` via the configured Host Gateway. The access profile SHALL be Full, but the live catalog SHALL NOT advertise mutation tools or fall through to disposable fixture dispatch. The separate `--live-writable` mode SHALL expose only explicitly implemented registry mutations, never fixture dispatch. Both existing ReadOnly modes SHALL retain their separate catalogs and MUST NOT access Full-only host targets.
+`--live-full-read-only` SHALL provide Full observation and `host_targets` via the Host Gateway. It SHALL NOT advertise mutations or use fixture dispatch. The separate `--live-writable` mode SHALL expose only explicitly implemented registry mutations, never fixture dispatch. Both existing ReadOnly modes SHALL retain their separate catalogs and MUST NOT access Full-only host targets.
 
 #### Scenario: Explicit Full observation
 

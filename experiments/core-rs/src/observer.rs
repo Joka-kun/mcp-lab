@@ -413,7 +413,10 @@ impl Observer {
     fn extra_tool(name: &str) -> bool {
         matches!(
             name,
-            "project_git_history"
+            "infrastructure_policy"
+                | "documents_read"
+                | "documents_list"
+                | "project_git_history"
                 | "project_git_compare"
                 | "project_discover"
                 | "lab_update_preview"
@@ -526,17 +529,6 @@ impl Observer {
         })
     }
 
-    // Product root (state root) is the parent of the registry directory; it
-    // holds _vendor/superpowers, .state/codebase-memory and versions/.
-    fn product(&self) -> Result<Directory, Failure> {
-        let root = self
-            .registry
-            .path
-            .parent()
-            .ok_or("missing registry parent")?;
-        operator_directory(root, true)
-    }
-
     // Resolve a registered workspace's OpenSpec store from live registry
     // state, mirroring the fixture selection without opening a Fixture.
     fn openspec_store(
@@ -582,7 +574,16 @@ impl Observer {
                 |r| r.get(0),
             )
             .map_err(|_| "unknown or unavailable registered workspace")?;
-        Ok(PathBuf::from(crate::fixture::checked_path(path)?))
+        let path = PathBuf::from(crate::fixture::checked_path(path)?);
+        let (base, pinned) = self.sources.as_ref().ok_or("missing source scope")?;
+        if !pinned.same_directory(&operator_directory(base, false)?)?
+            || !path.starts_with(base)
+            || path == *base
+        {
+            return Err("invalid source scope".into());
+        }
+        operator_directory(&path, false)?;
+        Ok(path)
     }
 
     fn openspec_list(
@@ -719,28 +720,6 @@ impl Observer {
         };
         let _ = id;
         Payload::object(serde_json::json!({ "artifact": artifact, "instructions": instructions }))
-    }
-
-    fn openspec_read_artifact(
-        &self,
-        id: &str,
-        args: &serde_json::Map<String, serde_json::Value>,
-    ) -> Result<Payload, Failure> {
-        let request = serde_json::from_value::<crate::openspec::ArtifactRequest>(serde_json::Value::Object(args.clone()))
-            .map_err(|_| "openspec_read_artifact requires workspace_id, change and artifact strings; capability is optional")?;
-        crate::observer::observation_args(
-            args,
-            &["workspace_id", "change", "artifact", "capability"],
-        )?;
-        if request.workspace_id != id {
-            return Err("workspace_id mismatch".into());
-        }
-        self.registry.read(|db, root| {
-            let store = self
-                .openspec_store(db, root, id)?
-                .ok_or("no OpenSpec store")?;
-            crate::openspec::read_artifact_in_store(store, &request)
-        })
     }
 
     fn openspec_validate(
@@ -894,9 +873,25 @@ impl Observer {
                 Some(id.as_str())
             });
         }
+        if Self::observation_tool(name) {
+            crate::fixture::check_workspace_id(&id)?;
+            return match name {
+                "openspec_list" => self.openspec_list(&id, args),
+                "openspec_show" => self.openspec_show(&id, args),
+                "openspec_instructions" => self.openspec_instructions(&id, args),
+                "openspec_validate" => self.openspec_validate(&id, args),
+                "codebase_status" | "codebase_search" | "codebase_trace" => {
+                    self.codebase(&id, args, &name["codebase_".len()..])
+                }
+                _ => Err("unsupported observation".into()),
+            };
+        }
         let scoped = Self::workspace_tool(name) || Self::source_tool(name);
         if !scoped && !Self::extra_tool(name) && !args.is_empty() {
             return Err("unexpected observation arguments".into());
+        }
+        if name == "developer_skill_read" {
+            return crate::skills::live_read(&id);
         }
         if !id.is_empty() {
             if Self::source_tool(name) {
@@ -905,6 +900,10 @@ impl Observer {
             return self.workspace(name, id.as_str(), None);
         }
         match name {
+            "developer_skills_list" => crate::skills::live_list(),
+            "developer_components" => {
+                crate::developer_components::developer_components_standalone()
+            }
             "project_git_compare" => self.git_compare(args),
             "project_discover" => self.git_discover(args),
             "lab_backup" => self.git_backup(args),

@@ -1532,7 +1532,10 @@ impl ServerHandler for Spike {
                 };
                 return Ok(result.into());
             }
-            let id = if observer::Observer::workspace_tool(&name) {
+            let id = if observer::Observer::workspace_tool(&name)
+                || observer::Observer::source_tool(&name)
+                || observer::Observer::observation_tool(&name)
+            {
                 let Some(serde_json::Value::String(id)) = args.remove("workspace_id") else {
                     return Err(ErrorData::invalid_params("expected workspace_id", None));
                 };
@@ -1625,6 +1628,7 @@ impl ServerHandler for Spike {
                 _ => serde_json::json!({}),
             };
             if !args.is_empty()
+                && !observer::Observer::observation_tool(&name)
                 && !observer::Observer::source_tool(&name)
                 && !observer::Observer::catalog_tool(&name)
                 && !observer::Observer::update_tool(&name)

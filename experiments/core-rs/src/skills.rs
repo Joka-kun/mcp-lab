@@ -144,11 +144,7 @@ fn skill_directory_in(root: &Directory) -> Result<Directory, Failure> {
 }
 
 fn skill_directory(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
-    fixture
-        .root()
-        .subdir("_vendor")?
-        .subdir("superpowers")?
-        .subdir("skills")
+    skill_directory_in(fixture.root())
 }
 
 pub(super) fn developer_skills_list(fixture: &Fixture<'_>) -> Result<Payload, Failure> {
@@ -203,12 +199,6 @@ fn list_from(dir: &Directory) -> Result<Payload, Failure> {
     })
 }
 
-// Live registry reuse: inventory the pinned, inert skill assets under a
-// product root already resolved by the caller.
-pub(super) fn developer_skills_list_in(root: &Directory) -> Result<Payload, Failure> {
-    list_from(&skill_directory_in(root)?)
-}
-
 #[derive(Serialize)]
 struct SkillBody<'a> {
     id: &'a str,
@@ -244,15 +234,6 @@ fn read_from(dir: &Directory, skill_id: &str) -> Result<Payload, Failure> {
         content,
         executable: false,
     })
-}
-
-// Live registry reuse: read one pinned skill body under a product root
-// already resolved by the caller. Only the validated manifest selects the path.
-pub(super) fn developer_skill_read_in(
-    root: &Directory,
-    skill_id: &str,
-) -> Result<Payload, Failure> {
-    read_from(&skill_directory_in(root)?, skill_id)
 }
 
 #[cfg(test)]

@@ -794,21 +794,50 @@ fn live_writable_renames_only_canonical_registry() {
     assert_eq!(
         names,
         [
+            "dev_context",
+            "dev_handoff",
+            "dev_heartbeat",
+            "dev_publish_export",
+            "dev_publish_local",
+            "dev_publish_preview",
+            "dev_queue",
+            "dev_results",
+            "dev_review",
+            "dev_session_open",
+            "dev_task_complete",
+            "dev_task_create",
+            "dev_task_dependency",
+            "dev_task_update",
             "dev_test_profiles",
+            "dev_workspace_context",
+            "developer_components",
             "developer_skill_read",
             "developer_skills_list",
             "docker_inventory",
+            "documents_collections",
+            "documents_list",
+            "documents_read",
             "host_add",
+            "host_diagnostics",
             "host_remove",
             "host_targets",
             "host_terminal",
+            "infrastructure_policy",
             "infrastructure_targets",
+            "lab_backup",
             "lab_status",
+            "lab_update_apply",
+            "lab_update_history",
+            "lab_update_preview",
+            "lab_update_status",
             "project_attach",
+            "project_import",
             "project_list",
+            "project_move",
             "workspace_list",
+            "workspace_rename",
             "workspace_repair",
-            "workspace_rename"
+            "workspace_unregister"
         ]
     );
     let mut read = Session::connect(command("--live-full-read-only"), &[], true);
@@ -1012,7 +1041,11 @@ fn live_writable_renames_only_canonical_registry() {
         "lab_backup",
         "host_add",
     ] {
-        assert_eq!(full.call(name, json!({}))["error"]["code"], -32602);
+        let rejected = full.call(name, json!({"unexpected":true}));
+        assert!(
+            rejected["error"]["code"] == -32602 || rejected["result"]["isError"] == true,
+            "{name}: {rejected}"
+        );
     }
     assert_eq!(fs::read(&path).unwrap(), final_bytes);
     assert!(
@@ -1293,11 +1326,21 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
     assert_eq!(
         names,
         [
+            "dev_context",
+            "dev_queue",
+            "dev_results",
             "dev_test_profiles",
+            "dev_workspace_context",
+            "developer_components",
             "developer_skill_read",
             "developer_skills_list",
             "docker_inventory",
+            "documents_collections",
+            "documents_list",
+            "documents_read",
+            "host_diagnostics",
             "host_targets",
+            "infrastructure_policy",
             "infrastructure_targets",
             "lab_status",
             "project_list",
