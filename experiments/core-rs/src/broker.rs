@@ -233,10 +233,30 @@ fn audit(
 /// repositories owned by another user resolve inside Core/Broker.
 fn git_command() -> Command {
     let mut command = Command::new("git");
-    for key in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] {
-        if let Ok(value) = std::env::var(key) {
-            command.env(key, value);
-        }
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "--git-dir=.git",
+            "--work-tree=.",
+        ]);
+    if std::env::var("GIT_CONFIG_KEY_0").as_deref() == Ok("safe.directory")
+        && let Ok(value) = std::env::var("GIT_CONFIG_VALUE_0")
+        && Path::new(&value).is_absolute()
+        && !value.contains('*')
+    {
+        command
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "safe.directory")
+            .env("GIT_CONFIG_VALUE_0", value);
     }
     command
 }
@@ -664,7 +684,13 @@ impl Broker {
                 .bytes()
                 .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
     }
-    fn git_workspace(&self, _operation: &str, request: &Value) -> Result<Value, Failure> {
+    fn git_workspace(&self, operation: &str, request: &Value) -> Result<Value, Failure> {
+        if operation != "workspace.git.publish" {
+            return Err(broker_error(
+                "denied",
+                "merge requires a reviewed integration",
+            ));
+        }
         if request.get("confirmed") != Some(&json!(true)) {
             return Err(broker_error(
                 "denied",
@@ -688,16 +714,21 @@ impl Broker {
             ));
         };
         let checkout = root.join(workspace_id);
-        if !checkout.is_dir() {
+        let git_dir = checkout.join(".git");
+        if !git_dir.is_dir()
+            || git_dir.canonicalize().ok().as_ref() != Some(&git_dir)
+            || git_dir.join("commondir").try_exists()?
+        {
             return Err(broker_error(
                 "not_found",
                 "workspace checkout is not registered",
             ));
         }
-        let branch = request
-            .get("branch")
-            .and_then(Value::as_str)
-            .unwrap_or("mcp-lab/publication");
+        let branch = match request.get("branch") {
+            None => "mcp-lab/publication",
+            Some(Value::String(name)) => name.as_str(),
+            _ => return Err(broker_error("invalid", "expected a branch name")),
+        };
         if !Self::valid_branch(branch) {
             return Err(broker_error("invalid", "branch name is not a safe git ref"));
         }
@@ -718,15 +749,36 @@ impl Broker {
             }
             _ => return Err(broker_error("error", "could not read workspace git status")),
         }
+        // Resolve once. A concurrent checkout cannot redirect publication.
+        let mut resolve = git_command();
+        resolve
+            .args(["rev-parse", "--verify", "HEAD^{commit}"])
+            .current_dir(&checkout);
+        let head =
+            native_process::bounded(&mut resolve, &[], GIT_COMMAND_TIMEOUT, GIT_OUTPUT_LIMIT)
+                .map_err(|_| broker_error("error", "could not resolve publication commit"))?;
+        let commit = head.stdout.trim();
+        if head.returncode != 0
+            || !crate::project_catalog::git_oid(commit)
+            || request
+                .get("base_commit")
+                .is_some_and(|expected| expected.as_str() != Some(commit))
+        {
+            return Err(broker_error(
+                "denied",
+                "publication base does not match HEAD",
+            ));
+        }
         let mut create_cmd = git_command();
         create_cmd
-            .args(["branch", "-f", "--", branch, "HEAD"])
+            .args(["branch", "--no-track", "--", branch, commit])
             .current_dir(&checkout);
         let create =
             native_process::bounded(&mut create_cmd, &[], GIT_COMMAND_TIMEOUT, GIT_OUTPUT_LIMIT);
         match create {
             Ok(output) if output.returncode == 0 => Ok(json!({
                 "status": "published",
+                "commit": commit,
                 "workspace_id": workspace_id,
                 "branch": branch,
             })),
@@ -1908,6 +1960,53 @@ mod tests {
             .output()
             .unwrap();
         assert!(out.status.success(), "publication branch missing");
+    }
+
+    #[test]
+    fn git_workspace_refuses_conflicts_merges_and_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let ws = root.path().join(&id);
+        std::fs::create_dir(&ws).unwrap();
+        init_git_repo(&ws);
+        let broker = git_workspace_broker(&root.path().join("b.sock"), root.path());
+        let mut args = json!({"workspace_id":id,"confirmed":true,"branch":"reviewed"});
+        assert!(broker.git_workspace("workspace.git.merge", &args).is_err());
+        args["base_commit"] = json!("0".repeat(40));
+        assert!(
+            broker
+                .git_workspace("workspace.git.publish", &args)
+                .is_err()
+        );
+        args.as_object_mut().unwrap().remove("base_commit");
+        let first = broker
+            .git_workspace("workspace.git.publish", &args)
+            .unwrap();
+        init_git_repo(&ws);
+        assert!(
+            broker
+                .git_workspace("workspace.git.publish", &args)
+                .is_err()
+        );
+        let unchanged = Command::new("git")
+            .args(["rev-parse", "refs/heads/reviewed"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(unchanged.stdout).unwrap().trim(),
+            first["commit"]
+        );
+        let alias = uuid::Uuid::new_v4().to_string();
+        std::os::unix::fs::symlink(&ws, root.path().join(&alias)).unwrap();
+        assert!(
+            broker
+                .git_workspace(
+                    "workspace.git.publish",
+                    &json!({"workspace_id":alias,"confirmed":true})
+                )
+                .is_err()
+        );
     }
 
     #[test]
