@@ -1,77 +1,194 @@
 #!/usr/bin/env python3
-"""Classify raw parity results into the deliverable matrix + summary."""
-import json, collections
+"""Classify raw parity results into the deliverable matrix + summary.
 
-RAW = json.load(open("/tmp/parity_raw.json"))
+Reads the raw harness dump and produces parity_matrix.json PURELY from actual
+results. Each tool/mode cell carries seven independent checks: catalog, schema,
+permission, functional, persistence, recovery, end_to_end. Statuses are
+PASS / FAIL / BLOCKED / UNIMPLEMENTED / EXPECTED_DENIAL / N/A.
+"""
+import json, collections, os
+from pathlib import Path
+
+RAW = Path(os.environ.get("PARITY_RAW", "/tmp/parity_raw.json"))
+CATALOG = json.load(open(Path(__file__).parent / "parity_catalog.json"))
+MATRIX = Path(__file__).parent / "parity_matrix.json"
 MODES = ["read_only", "full_read_only", "workspace_read_only", "writable"]
 
-FULL = {
-    "lab_update_status","lab_update_preview","lab_update_apply","lab_update_rollback","lab_update_history",
-    "host_targets","host_add","host_remove","host_terminal","host_sudo",
-    "documents_collections","documents_list","documents_read",
-    "infrastructure_plan","infrastructure_confirm","infrastructure_recovery","infrastructure_execute","infrastructure_reconcile",
-    "workspace_repair_preview","dev_read_file","dev_publish_preview","dev_publish_export","dev_publish_local",
-    "dev_session_open","dev_claim","dev_handoff","dev_submit_patch","dev_rebase","dev_review",
-    "dev_record_publication","dev_heartbeat","dev_resume","dev_complete",
+# Mode -> (profile, writable), mirroring src/main.rs live flag handling.
+MODE_PROFILE = {
+    "read_only": ("ReadOnly", False),
+    "full_read_only": ("Full", False),
+    "workspace_read_only": ("ReadOnly", False),
+    "writable": ("Full", True),
 }
-FIXTURE_WRITE = {
-    "workspace_rename","workspace_store_migration_preview","workspace_store_migrate","workspace_migration_rollback",
-    "openspec_archive","openspec_create_change","openspec_write_artifact","codebase_index","workspace_repair",
-    "workspace_unregister","project_import","project_move","project_git_merge_preview","project_git_merge_apply",
-    "dev_task_create","dev_task_update","dev_task_complete","dev_task_dependency",
-}
-PROJECT_ATTACH = {"project_attach"}
-BLOCKED = {
-    "docker_inventory","host_add","host_remove","host_sudo","host_terminal","host_diagnostics",
-    "infrastructure_plan","infrastructure_confirm","infrastructure_execute","infrastructure_recovery",
-    "infrastructure_reconcile","infrastructure_targets","infrastructure_policy",
-    "lab_update_apply","lab_update_preview","lab_update_rollback","lab_update_history","lab_update_status",
-}
+
+# Access class per tool, mirroring access_class() in src/main.rs.
+ACCESS = {n: "ReadOnly" for n in CATALOG}
+for n in ["project_attach"]:
+    ACCESS[n] = "ProjectAttach"
+for n in ["workspace_rename", "workspace_store_migration_preview", "workspace_store_migrate",
+          "workspace_migration_rollback", "openspec_archive", "openspec_create_change",
+          "openspec_write_artifact", "codebase_index", "workspace_repair", "workspace_unregister",
+          "project_import", "project_move", "project_git_merge_preview", "project_git_merge_apply",
+          "dev_task_create", "dev_task_update", "dev_task_complete", "dev_task_dependency"]:
+    ACCESS[n] = "FixtureWrite"
+for n in ["lab_update_status", "lab_update_preview", "lab_update_apply", "lab_update_rollback",
+          "lab_update_history", "host_targets", "host_add", "host_remove", "host_terminal",
+          "host_sudo", "documents_collections", "documents_list", "documents_read",
+          "infrastructure_plan", "infrastructure_confirm", "infrastructure_recovery",
+          "infrastructure_execute", "infrastructure_reconcile", "workspace_repair_preview",
+          "dev_read_file", "dev_publish_preview", "dev_publish_export", "dev_publish_local",
+          "dev_session_open", "dev_claim", "dev_handoff", "dev_submit_patch", "dev_rebase",
+          "dev_review", "dev_record_publication", "dev_heartbeat", "dev_resume", "dev_complete"]:
+    ACCESS[n] = "Full"
+ACCESS["lab_backup"] = "Backup"
+
+# Tools whose external dependency (Broker, SSH host, Docker, GitHub) is absent
+# from the isolated harness environment.
+BLOCKED_TOOLS = {"docker_inventory", "host_add", "host_remove", "host_terminal", "host_sudo",
+                 "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
+                 "infrastructure_recovery", "infrastructure_reconcile", "lab_update_status",
+                 "lab_update_preview", "lab_update_apply", "lab_update_rollback",
+                 "lab_update_history", "dev_publish_export"}
+
 
 def permitted(name, mode):
-    if name in FULL:
-        return mode in ("full_read_only", "writable")
-    if name in FIXTURE_WRITE or name in PROJECT_ATTACH:
-        return mode == "writable"
-    return True
+    access, (profile, writable) = ACCESS[name], MODE_PROFILE[mode]
+    if access == "ReadOnly":
+        return True
+    if access == "ProjectAttach":
+        return writable and profile != "ReadOnly"
+    if access == "FixtureWrite":
+        return writable and profile == "Full"
+    if access == "Full":
+        return profile == "Full"
+    if access == "Backup":
+        return True  # harness uses action=list
+    return False
 
-def valid_status(name, mode, msg):
-    if msg is None:
-        return "MISSING"
-    if "error" in msg:
-        return "FAIL"
-    r = msg["result"]
+
+DENIAL = "does not authorize"
+UNIMPL = "unavailable in Rust Core"
+BLOCK_HINTS = ("docker", "broker", "ssh", "github", "unavailable", "no broker", "network")
+
+
+def _text(msg):
+    if msg is None or "error" in msg:
+        return ""
+    r = msg.get("result", {})
     if r.get("isError"):
-        txt = r["content"][0]["text"] if r.get("content") else ""
-        if "does not authorize" in txt:
-            return "PASS" if not permitted(name, mode) else "FAIL"
-        if name in BLOCKED:
-            return "BLOCKED"
+        return (r.get("content") or [{}])[0].get("text", "")
+    return ""
+
+
+def is_denial(msg):
+    txt = _text(msg)
+    return DENIAL in txt or "writable fixture was not explicitly selected" in txt
+
+
+def is_unimpl(msg):
+    txt = _text(msg)
+    return UNIMPL in txt or "unsupported" in txt
+
+
+def is_blocked(msg):
+    if msg is None or "error" in msg:
+        return False
+    txt = _text(msg).lower()
+    if any(h in txt for h in BLOCK_HINTS):
+        return True
+    r = msg.get("result", {})
+    s = json.dumps(r.get("structured", r)).lower()
+    return '"available": false' in s or '"status": "unavailable"' in s
+
+
+def schema_ok(msg):
+    return msg is not None and not ("error" in msg and msg["error"].get("code") == -32602)
+
+
+def invalid_ok(msg):
+    if msg is None:
+        return False
+    if "error" in msg:
+        return msg["error"].get("code") == -32602
+    return msg.get("result", {}).get("isError", False)
+
+
+def functional_ok(msg, name):
+    if msg is None:
+        return "FAIL"
+    if is_denial(msg):
+        return "FAIL"
+    if is_unimpl(msg):
+        return "UNIMPLEMENTED"
+    errored = "error" in msg or msg.get("result", {}).get("isError")
+    if is_blocked(msg) or (name in BLOCKED_TOOLS and errored):
+        return "BLOCKED"
+    if errored:
         return "FAIL"
     return "PASS"
 
-def invalid_status(name, mode, msg):
-    if msg is None:
-        return "MISSING"
-    if "error" in msg and msg["error"].get("code") == -32602:
-        return "PASS"
-    if not permitted(name, mode):
-        return "PASS"
-    return "FAIL"
 
-matrix = {}
-counts = {m: collections.Counter() for m in MODES}
-for name in sorted(RAW["read_only"]):
-    matrix[name] = {}
+def catalog_ok(cat_msg):
+    if cat_msg is None or "result" not in cat_msg:
+        return "FAIL"
+    live = {t["name"]: t["inputSchema"] for t in cat_msg["result"].get("tools", [])}
+    if set(live) != set(CATALOG):
+        return "FAIL"
+    return "PASS" if all(live[n] == CATALOG[n] for n in CATALOG) else "FAIL"
+
+
+def classify_mode(mode, entry):
+    cells, counts = {}, collections.Counter()
+    cat = catalog_ok(entry["catalog"])
+    e2e = entry["e2e"]
+    e2e_ok = all(v is not None and not v.get("result", {}).get("isError") and "error" not in v
+                 for v in e2e.values())
+    for name in sorted(CATALOG):
+        t = entry["tools"][name]
+        valid, invalid, recovery = t["valid"], t["invalid"], t["recovery"]
+        perm = permitted(name, mode)
+        if perm:
+            permission = "FAIL" if is_denial(valid) else "PASS"
+        else:
+            permission = "EXPECTED_DENIAL" if is_denial(valid) else "FAIL"
+        cell = {
+            "catalog": cat,
+            "schema": "PASS" if schema_ok(valid) and invalid_ok(invalid) else "FAIL",
+            "permission": permission,
+            "functional": functional_ok(valid, name),
+            "recovery": "PASS" if (recovery is not None and not is_denial(recovery)
+                                   and not recovery.get("result", {}).get("isError")
+                                   and "error" not in recovery) else "FAIL",
+            "end_to_end": ("PASS" if e2e_ok else "FAIL") if mode == "writable" else "N/A",
+        }
+        pc = entry["persistence"].get(name)
+        if pc is None:
+            cell["persistence"] = "N/A"
+        else:
+            w, rb = pc["write"], pc["readback"]
+            cell["persistence"] = "PASS" if (w is not None and not w.get("result", {}).get("isError")
+                                             and rb is not None and not rb.get("result", {}).get("isError")) else "FAIL"
+        cells[name] = cell
+        for k, v in cell.items():
+            counts[f"{k}_{v}"] += 1
+    return cells, counts
+
+
+def main():
+    raw = json.load(open(RAW))
+    matrix, summaries = {}, {}
     for mode in MODES:
-        v = valid_status(name, mode, RAW[mode][name]["valid"])
-        i = invalid_status(name, mode, RAW[mode][name]["invalid"])
-        matrix[name][mode] = {"valid": v, "invalid": i}
-        counts[mode]["valid_" + v] += 1
-        counts[mode]["invalid_" + i] += 1
+        cells, counts = classify_mode(mode, raw[mode])
+        for name, cell in cells.items():
+            matrix.setdefault(name, {})[mode] = cell
+        summaries[mode] = dict(counts)
+    json.dump(matrix, open(MATRIX, "w"), indent=1, sort_keys=True)
+    for mode in MODES:
+        c = summaries[mode]
+        print(f"{mode:20} " + " ".join(f"{k}={v}" for k, v in sorted(c.items()) if not k.endswith("_N/A")))
+    print(f"matrix written to {MATRIX}")
 
-json.dump(matrix, open("/home/admin/AI/rust281-dec18/experiments/core-rs/tests/qualification/parity_matrix.json", "w"), indent=1, sort_keys=True)
 
-for mode in MODES:
-    c = counts[mode]
-    print(f"{mode:20} valid PASS={c['valid_PASS']} FAIL={c['valid_FAIL']} BLOCKED={c['valid_BLOCKED']} | invalid PASS={c['invalid_PASS']} FAIL={c['invalid_FAIL']}")
+if __name__ == "__main__":
+    main()

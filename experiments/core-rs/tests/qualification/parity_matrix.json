@@ -1,1604 +1,3384 @@
 {
  "codebase_index": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "codebase_search": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "codebase_status": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "codebase_trace": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_claim": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_complete": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_context": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_git_status": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_handoff": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_heartbeat": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_publish_export": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_publish_local": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_publish_preview": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_queue": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_read_file": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_rebase": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_record_publication": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_results": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_resume": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_review": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_session_open": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_submit_patch": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_task_complete": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_task_create": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "PASS",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_task_dependency": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_task_search": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_task_update": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_tasks": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "dev_test_profiles": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "dev_workspace_context": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "developer_components": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "developer_skill_read": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "developer_skills_list": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "docker_inventory": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "documents_collections": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "documents_list": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "documents_read": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "host_add": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "host_diagnostics": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "host_remove": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "host_sudo": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "host_targets": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "host_terminal": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "infrastructure_confirm": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "infrastructure_execute": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "infrastructure_plan": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "infrastructure_policy": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "infrastructure_reconcile": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "infrastructure_recovery": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "infrastructure_targets": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "lab_backup": {
   "full_read_only": {
-   "invalid": "FAIL",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "FAIL",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "FAIL",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "FAIL",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "lab_status": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "lab_update_apply": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "lab_update_history": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "lab_update_preview": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "lab_update_rollback": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   }
  },
  "lab_update_status": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "BLOCKED",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "BLOCKED"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "BLOCKED",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "openspec_archive": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "openspec_create_change": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "PASS",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "openspec_instructions": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "openspec_list": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "openspec_read_artifact": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "openspec_show": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "openspec_validate": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "openspec_write_artifact": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "project_attach": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "project_discover": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "project_git_branches": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "project_git_compare": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   }
  },
  "project_git_history": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "project_git_inspect": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "project_git_merge_apply": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "project_git_merge_preview": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "project_git_remotes": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "project_git_validate": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "project_import": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "project_list": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "project_move": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "workspace_list": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "workspace_metadata_status": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "workspace_migration_rollback": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   }
  },
  "workspace_migration_status": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  },
  "workspace_rename": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "workspace_repair": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "workspace_repair_preview": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "workspace_store_migrate": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "workspace_store_migration_preview": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "EXPECTED_DENIAL",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "FAIL",
+   "schema": "FAIL"
   }
  },
  "workspace_unregister": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "FAIL",
+   "permission": "FAIL",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "FAIL",
+   "permission": "PASS",
+   "persistence": "FAIL",
+   "recovery": "FAIL",
+   "schema": "PASS"
   }
  },
  "workspace_unregister_preview": {
   "full_read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "read_only": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "workspace_read_only": {
-   "invalid": "PASS",
-   "valid": "PASS"
+   "catalog": "PASS",
+   "end_to_end": "N/A",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   },
   "writable": {
-   "invalid": "PASS",
-   "valid": "FAIL"
+   "catalog": "PASS",
+   "end_to_end": "PASS",
+   "functional": "PASS",
+   "permission": "PASS",
+   "persistence": "N/A",
+   "recovery": "PASS",
+   "schema": "PASS"
   }
  }
 }
