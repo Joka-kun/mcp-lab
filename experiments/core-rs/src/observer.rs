@@ -124,7 +124,7 @@ impl Registry {
         self.transaction(false, f)
     }
 
-    fn write<T>(
+    pub(super) fn write<T>(
         &self,
         f: impl FnOnce(&Connection, &Directory) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
@@ -326,6 +326,7 @@ impl Observer {
         })
     }
 
+    #[allow(dead_code)]
     pub(super) fn supports(name: &str) -> bool {
         matches!(
             name,
@@ -429,6 +430,7 @@ impl Observer {
     }
 
     // Never advertise a disposable fixture handler on an operator registry.
+    #[allow(dead_code)]
     pub(super) fn live_writable(name: &str) -> bool {
         matches!(name, "dev_session_open" | "workspace_rename" | "lab_backup")
     }
@@ -444,6 +446,7 @@ impl Observer {
     }
     // Read-only subset: advertised in every LIVE mode. The mutation subset is
     // advertised only under --live-writable, mirroring the access matrix.
+    #[allow(dead_code)]
     pub(super) fn live_dev_read_only(name: &str) -> bool {
         matches!(
             name,

@@ -198,6 +198,36 @@ fn validate_inputs(inputs: &Value, root: &Path) -> Result<Vec<PathBuf>, Failure>
     Ok(out)
 }
 
+/// Stage validated inputs into a per-worker attempt directory under the
+/// execution root, mirroring Python's attempt_dir file passing. The worker
+/// reads them via the `MCP_LAB_ATTEMPT_DIR` environment variable.
+fn stage_inputs(
+    execution_root: &Path,
+    worker_id: &str,
+    inputs: &[PathBuf],
+) -> Result<PathBuf, Failure> {
+    let attempt_dir = execution_root.join(".worker-attempts").join(worker_id);
+    if inputs.is_empty() {
+        return Ok(attempt_dir);
+    }
+    std::fs::create_dir_all(&attempt_dir)
+        .map_err(|e| broker_error("launch", format!("could not stage worker inputs: {e}")))?;
+    for input in inputs {
+        // Preserve the relative layout under the execution root so collisions
+        // between same-basename inputs cannot overwrite each other.
+        let relative = input.strip_prefix(execution_root).unwrap_or(input);
+        let dest = attempt_dir.join(relative);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                broker_error("launch", format!("could not stage worker inputs: {e}"))
+            })?;
+        }
+        std::fs::copy(input, &dest)
+            .map_err(|e| broker_error("launch", format!("could not stage worker inputs: {e}")))?;
+    }
+    Ok(attempt_dir)
+}
+
 fn digest(request: &Value) -> String {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
@@ -399,7 +429,7 @@ impl Broker {
             .ok_or_else(|| broker_error("invalid", "worker.start requires an image"))?;
         validate_image(image, &self.config.image_allowlist)?;
         let argv = validate_argv(request.get("argv").unwrap_or(&json!([])))?;
-        let _inputs = validate_inputs(
+        let inputs = validate_inputs(
             request.get("inputs").unwrap_or(&json!([])),
             &self.config.execution_root,
         )?;
@@ -472,8 +502,10 @@ impl Broker {
             return Err(broker_error("resource_impossible", "pid budget exhausted"));
         }
         let worker_id = uuid::Uuid::new_v4().to_string().replace('-', "");
+        let attempt_dir = stage_inputs(&self.config.execution_root, &worker_id, &inputs)?;
         let mut command = self.worker_command(&worker_id, image, &argv);
         command.current_dir(&self.config.execution_root);
+        command.env("MCP_LAB_ATTEMPT_DIR", &attempt_dir);
         command.stdout(std::process::Stdio::piped());
         command.stderr(std::process::Stdio::piped());
         match command.spawn() {
@@ -499,6 +531,7 @@ impl Broker {
                 drop(workers);
                 let workers = Arc::clone(&self.workers);
                 let reaper_id = worker_id.clone();
+                let attempt_dir = attempt_dir.clone();
                 thread::spawn(move || {
                     // Drain both pipes concurrently, including discarded bytes,
                     // so hitting the capture ceiling cannot deadlock the worker.
@@ -509,6 +542,7 @@ impl Broker {
                         (capture_worker_stream(stdout), error.join())
                     });
                     let status = child.wait();
+                    let _ = std::fs::remove_dir_all(&attempt_dir);
                     let mut workers = workers.lock().unwrap();
                     let Some(worker) = workers.get_mut(&reaper_id) else {
                         return;
@@ -1816,6 +1850,57 @@ mod tests {
             thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(broker.workers.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn stage_inputs_copies_files_and_preserves_relative_layout() {
+        let root = scratch("stage");
+        std::fs::create_dir_all(root.join("runs/abc")).unwrap();
+        std::fs::write(root.join("runs/abc/input"), b"payload").unwrap();
+        let dir = stage_inputs(&root, "w1", &[root.join("runs/abc/input")]).unwrap();
+        assert_eq!(dir, root.join(".worker-attempts/w1"));
+        assert_eq!(
+            std::fs::read(dir.join("runs/abc/input")).unwrap(),
+            b"payload"
+        );
+        // Empty inputs never create the directory.
+        let dir = stage_inputs(&root, "w2", &[]).unwrap();
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn worker_reads_staged_inputs_via_attempt_dir_env() {
+        let broker = test_broker(Path::new("/tmp/x.sock"), 1, 8.0, 8 << 30, 256, 0);
+        std::fs::create_dir_all(broker.config.execution_root.join("runs/abc")).unwrap();
+        std::fs::write(broker.config.execution_root.join("runs/abc/input"), b"seed").unwrap();
+        let mut request = start_request(
+            "abc",
+            &["-c", "cat \"$MCP_LAB_ATTEMPT_DIR/runs/abc/input\""],
+        );
+        request["inputs"] = json!(["runs/abc/input"]);
+        let started = broker.handle(&request, None);
+        assert_eq!(started["ok"], true, "{started}");
+        let id = &started["result"]["worker_id"];
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let reply = broker.handle(&json!({"operation":"worker.result","worker_id":id}), None);
+            if reply["result"]["state"] != "running" {
+                assert_eq!(reply["result"]["state"], "done");
+                assert_eq!(reply["result"]["stdout"], "seed");
+                break;
+            }
+            assert!(Instant::now() < deadline, "{reply}");
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // The attempt directory is cleaned up after the worker exits.
+        assert!(
+            !broker
+                .config
+                .execution_root
+                .join(".worker-attempts")
+                .join(id.as_str().unwrap())
+                .exists()
+        );
     }
 
     #[test]

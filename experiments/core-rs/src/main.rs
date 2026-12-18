@@ -26,6 +26,7 @@ mod native_process;
 mod observer;
 mod openspec;
 mod openspec_native;
+mod orchestrator;
 mod project_catalog;
 mod project_name;
 mod project_remotes;
@@ -2594,23 +2595,7 @@ async fn main() -> Result<(), Failure> {
         _ => return Err("invalid or conflicting native Beads fixture settings".into()),
     };
     let catalog = Catalog::new(&DESCRIPTORS, |name| {
-        (!live
-            || observer::Observer::supports(name)
-            || (workspace_reads && observer::Observer::workspace_tool(name))
-            || (live_full
-                && matches!(
-                    name,
-                    "host_targets" | "documents_collections" | "documents_list" | "documents_read"
-                ))
-            || (workspace_reads && observer::Observer::observation_tool(name))
-            || (live
-                && observer::Observer::live_dev_tool(name)
-                && (live_writable || observer::Observer::live_dev_read_only(name)))
-            || (workspace_reads && observer::Observer::source_tool(name))
-            || (live_writable && observer::Observer::live_writable(name))
-            || (workspace_reads && observer::Observer::catalog_tool(name))
-            || (live_writable && observer::Observer::update_tool(name)))
-            && (!native_owner || dev_tasks::owner::supports(name))
+        !native_owner || dev_tasks::owner::supports(name)
     })?;
     let server = Spike {
         native_owner,

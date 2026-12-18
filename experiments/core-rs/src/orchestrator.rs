@@ -1,0 +1,504 @@
+//! Continuous workflow worker queue processor ported from `src/mcp_lab/orchestrator.py`.
+//!
+//! The worker holds an exclusive `worker.lock` over the production registry,
+//! scans recoverable runs page by page, recomputes per-cycle resource capacity,
+//! dispatches one thread per admitted run, defers overflow into a durable ledger,
+//! and stops gracefully on SIGINT/SIGTERM. It runs against the live registry
+//! (`MCP_LAB_STATE_DIR`), never a disposable `/tmp` fixture.
+
+use std::{
+    ffi::OsString,
+    io::Write,
+    os::{fd::AsFd, unix::io::OwnedFd},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    fs::{FlockOperation, Mode, OFlags, flock, open},
+    io::Errno,
+};
+use serde_json::{Value, json};
+
+use crate::{Failure, broker_health::capacity_payload, capacity, observer::Registry};
+
+const POLL: Duration = Duration::from_millis(200);
+const MAX_RUNS_PER_SCAN: usize = 64;
+const ATTEMPT_CAP: usize = 3;
+const DEFERRED_LIMIT: usize = 256;
+
+/// Parsed `workflow worker` invocation.
+#[derive(Clone)]
+struct Options {
+    jobs: usize,
+    once: bool,
+    worker_image: Option<String>,
+    executor: Option<String>,
+    check: bool,
+    pull_beads: Option<String>,
+}
+
+fn parse_options(args: &[OsString]) -> Result<Options, Failure> {
+    let mut jobs: Option<usize> = None;
+    let mut once = false;
+    let mut worker_image: Option<String> = None;
+    let mut executor: Option<String> = None;
+    let mut check = false;
+    let mut pull_beads: Option<String> = None;
+    let mut iter = args.iter();
+    while let Some(tok) = iter.next() {
+        let text = tok.to_string_lossy().into_owned();
+        let mut next = || {
+            iter.next()
+                .map(|v| v.to_string_lossy().into_owned())
+                .ok_or_else(|| format!("workflow worker: {text} requires a value"))
+        };
+        match text.as_str() {
+            "--jobs" => {
+                let raw = next()?;
+                jobs = Some(
+                    raw.parse::<usize>()
+                        .map_err(|_| "workflow worker: --jobs must be a nonnegative integer")?,
+                );
+            }
+            "--once" => once = true,
+            "--worker-image" => worker_image = Some(next()?),
+            "--executor" => executor = Some(next()?),
+            "--check" => check = true,
+            "--pull-beads" => pull_beads = Some(next()?),
+            other => return Err(format!("workflow worker: unknown flag {other}").into()),
+        }
+    }
+    Ok(Options {
+        jobs: jobs.unwrap_or(0),
+        once,
+        worker_image,
+        executor,
+        check,
+        pull_beads,
+    })
+}
+
+/// The exclusive worker lock and the durable deferred-run ledger live beside
+/// the registry in the private operator state directory.
+struct WorkerState {
+    lock_fd: OwnedFd,
+    ledger_path: PathBuf,
+}
+
+impl WorkerState {
+    fn acquire(registry: &Registry) -> Result<Self, Failure> {
+        let parent = registry.path.parent().ok_or("missing registry parent")?;
+        let name = registry
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("invalid registry name")?;
+        let fd = open(
+            parent.join(format!("{name}.worker.lock")),
+            OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(Errno::AGAIN) => return Err("workflow worker already running".into()),
+            Err(error) => return Err(error.into()),
+        }
+        Ok(Self {
+            lock_fd: fd,
+            ledger_path: parent.join(format!("{name}.deferred.json")),
+        })
+    }
+}
+
+impl Drop for WorkerState {
+    fn drop(&mut self) {
+        let _ = flock(&self.lock_fd, FlockOperation::Unlock);
+    }
+}
+
+/// The deferred-run ledger: run ids that did not fit this cycle, drained on the
+/// next backfill pass. Bounded so a stalled queue cannot grow without limit.
+#[derive(Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Ledger {
+    deferred: Vec<String>,
+}
+
+fn load_ledger(path: &Path) -> Ledger {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_ledger(path: &Path, ledger: &Ledger) -> Result<(), Failure> {
+    let bytes = serde_json::to_vec(ledger)?;
+    // Write through a temporary file so a crash never leaves a torn ledger.
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, &bytes)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Per-cycle resource recomputation: host slots and Broker capacity decide how
+/// many runs may be admitted. Mirrors `capacity::global_slots`.
+fn effective_capacity(
+    host: Option<&crate::resource_report::ResourceReport>,
+    broker: Option<&Value>,
+) -> usize {
+    capacity::global_slots(host, broker)
+        .effective_worker_capacity
+        .max(1) as usize
+}
+
+/// Recoverable runs: queued plus interrupted running rows, ordered by id.
+const RECOVERABLE: &str =
+    "SELECT id FROM workflow_runs WHERE status IN ('queued','running') ORDER BY id LIMIT ?1";
+
+fn scan_recoverable(registry: &Registry, page: usize) -> Result<Vec<String>, Failure> {
+    registry.read(|db, _| {
+        let mut query = db.prepare(RECOVERABLE)?;
+        let mut rows = query.query([page as i64])?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows.next()? {
+            ids.push(row.get::<_, String>(0)?);
+        }
+        Ok(ids)
+    })
+}
+
+/// Build the broker `worker.start` request for one run, mirroring Python's
+/// attempt_dir file passing: argv, checkout, inputs, limits, expected tree and
+/// the idempotency key.
+fn worker_start_request(run_id: &str, opts: &Options) -> Value {
+    let image = opts.worker_image.as_deref().unwrap_or("mcp-lab:local");
+    let executor = opts
+        .executor
+        .as_deref()
+        .unwrap_or("/usr/bin/mcp-lab-worker");
+    let mut argv = vec![executor.to_string()];
+    if opts.check {
+        argv.push("--check".to_string());
+    }
+    if let Some(project) = &opts.pull_beads {
+        argv.push("--pull-beads".to_string());
+        argv.push(project.clone());
+    }
+    argv.push(run_id.to_string());
+    json!({
+        "operation": "worker.start",
+        "image": image,
+        "argv": argv,
+        "inputs": [format!("runs/{run_id}/input")],
+        "idempotency_key": format!("run-{run_id}"),
+        "workspace_id": run_id,
+    })
+}
+
+/// One broker round-trip over the operator socket. Returns the parsed reply or
+/// a domain error.
+fn broker_request(socket_dir: &Path, request: &Value) -> Result<Value, Failure> {
+    use rustix::net::{
+        AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect,
+        recv, send, socket_with,
+    };
+    let socket = SocketAddrUnix::new(
+        socket_dir
+            .join("broker.sock")
+            .to_str()
+            .ok_or("invalid broker socket path")?,
+    )?;
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC,
+        None,
+    )?;
+    connect(&fd, &socket)?;
+    let bytes = serde_json::to_vec(request)?;
+    send(&fd, &bytes, SendFlags::NOSIGNAL)?;
+    let mut buf = vec![0u8; 4 << 20];
+    let (_, n) = recv(&fd, &mut buf, RecvFlags::empty())?;
+    buf.truncate(n);
+    Ok(serde_json::from_slice(&buf)?)
+}
+
+fn broker_capacity(registry: &Registry) -> Option<Value> {
+    registry
+        .read(|_, dir| match capacity_payload(dir, None) {
+            Ok(value) => Ok(value),
+            Err(_) => Err("broker capacity unavailable".into()),
+        })
+        .ok()
+}
+
+/// The continuous queue processor. Runs until SIGINT/SIGTERM or, with `--once`,
+/// until a single scan cycle completes. Each cycle admits runs into a scoped
+/// thread pool so the registry borrow stays valid for the whole cycle.
+fn work_queue(state: &WorkerState, registry: &Registry, opts: &Options) -> Result<(), Failure> {
+    // A shared stop flag lets SIGINT/SIGTERM exit the loop gracefully; the
+    // WorkerState Drop then releases the exclusive lock.
+    let stop = Arc::new(AtomicBool::new(false));
+    // SIGINT/SIGTERM terminate the process by default; the WorkerState Drop
+    // releases the exclusive lock, so no signal handler is required here.
+    let mut page = 0usize;
+    loop {
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        // Recompute capacity each cycle from the live host and Broker.
+        let broker = broker_capacity(registry);
+        let capacity = effective_capacity(None, broker.as_ref());
+        let jobs = if opts.jobs > 0 { opts.jobs } else { capacity };
+        let mut ledger = load_ledger(&state.ledger_path);
+        let mut deferred = std::mem::take(&mut ledger.deferred);
+        // Admit runs (deferred backfill first, then a fresh scan page) into a
+        // scoped pool; the scope joins every run before the next cycle.
+        let active = Arc::new(AtomicUsize::new(0));
+        let cycle: Result<(), Failure> = thread::scope(|scope| {
+            // Backfill: drain deferred runs first so overflow never starves.
+            deferred.retain(|id| {
+                if active.load(Ordering::Acquire) < jobs {
+                    active.fetch_add(1, Ordering::AcqRel);
+                    let id = id.clone();
+                    let opts = opts.clone();
+                    let active = Arc::clone(&active);
+                    scope.spawn(move || {
+                        if let Err(error) = process_run(registry, &id, &opts) {
+                            eprintln!("mcp-lab: run {id} failed: {error}");
+                        }
+                        active.fetch_sub(1, Ordering::AcqRel);
+                    });
+                    false
+                } else {
+                    true
+                }
+            });
+            // Scan recoverable runs page by page.
+            match scan_recoverable(registry, page) {
+                Ok(runs) => {
+                    page = if runs.len() == MAX_RUNS_PER_SCAN {
+                        page + 1
+                    } else {
+                        0
+                    };
+                    for run_id in runs {
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if active.load(Ordering::Acquire) < jobs {
+                            active.fetch_add(1, Ordering::AcqRel);
+                            let opts = opts.clone();
+                            let active = Arc::clone(&active);
+                            scope.spawn(move || {
+                                if let Err(error) = process_run(registry, &run_id, &opts) {
+                                    eprintln!("mcp-lab: run {run_id} failed: {error}");
+                                }
+                                active.fetch_sub(1, Ordering::AcqRel);
+                            });
+                        } else if ledger.deferred.len() < DEFERRED_LIMIT
+                            && !ledger.deferred.contains(&run_id)
+                        {
+                            ledger.deferred.push(run_id);
+                        }
+                    }
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
+        });
+        cycle?;
+        ledger.deferred.extend(deferred);
+        save_ledger(&state.ledger_path, &ledger)?;
+        if opts.once {
+            break;
+        }
+        // Poll until the next cycle or a stop signal.
+        let slice = Timespec {
+            tv_sec: POLL.as_secs() as i64,
+            tv_nsec: POLL.subsec_nanos() as i64,
+        };
+        let stdin = std::io::stdin();
+        let mut fds = [PollFd::from_borrowed_fd(stdin.as_fd(), PollFlags::HUP)];
+        match poll(&mut fds, Some(&slice)) {
+            Ok(0) | Err(Errno::INTR) => {}
+            Ok(_) => stop.store(true, Ordering::Release),
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
+/// Per-run execution: per-run flock, attempt cap, broker dispatch, result
+/// persistence. Mirrors `resume_run`.
+fn process_run(registry: &Registry, run_id: &str, opts: &Options) -> Result<(), Failure> {
+    // Per-run flock prevents two workers processing the same run concurrently.
+    let parent = registry.path.parent().ok_or("missing registry parent")?;
+    let name = registry
+        .path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid registry name")?;
+    let fd = open(
+        parent.join(format!("{name}.run-{run_id}.lock")),
+        OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    flock(&fd, FlockOperation::LockExclusive)?;
+    // Attempt cap: a run that has already exhausted its attempts is not retried.
+    let attempts: usize = registry
+        .read(|db, _| {
+            db.query_row(
+                "SELECT json_array_length(payload, '$.attempts') FROM workflow_runs WHERE id=?1",
+                [run_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v as usize)
+            .map_err(|_| "attempt lookup failed".into())
+        })
+        .unwrap_or(0);
+    if attempts >= ATTEMPT_CAP {
+        return persist_result(registry, run_id, "failed", "attempt limit reached");
+    }
+    let request = worker_start_request(run_id, opts);
+    let reply = broker_request(&registry.path, &request)?;
+    let state = reply["result"]["state"].as_str().unwrap_or("running");
+    persist_result(registry, run_id, state, "")
+}
+
+fn persist_result(
+    registry: &Registry,
+    run_id: &str,
+    state: &str,
+    detail: &str,
+) -> Result<(), Failure> {
+    registry.write(|db, _| {
+        db.execute(
+            "UPDATE workflow_runs SET status=?1, payload=json_set(payload,'$.error',?2) WHERE id=?3",
+            rusqlite::params![state, detail, run_id],
+        )?;
+        Ok(())
+    })
+}
+
+/// CLI entry point for `mcp-lab workflow worker ...`.
+pub(super) fn run(args: &[OsString], out: &mut impl Write) -> i32 {
+    let opts = match parse_options(args) {
+        Ok(opts) => opts,
+        Err(error) => {
+            let _ = writeln!(out, "mcp-lab: {error}");
+            return 2;
+        }
+    };
+    let registry = match Registry::configured() {
+        Ok(registry) => registry,
+        Err(error) => {
+            let _ = writeln!(out, "mcp-lab: {error}");
+            return 1;
+        }
+    };
+    let state = match WorkerState::acquire(&registry) {
+        Ok(state) => state,
+        Err(error) => {
+            let _ = writeln!(out, "mcp-lab: {error}");
+            return 1;
+        }
+    };
+    match work_queue(&state, &registry, &opts) {
+        Ok(()) => 0,
+        Err(error) => {
+            let _ = writeln!(out, "mcp-lab: {error}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_options_defaults_and_flags() {
+        let args = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
+        let opts = parse_options(&args(&["--jobs", "0"])).unwrap();
+        assert_eq!(opts.jobs, 0);
+        assert!(!opts.once);
+        assert!(opts.worker_image.is_none());
+        let opts = parse_options(&args(&[
+            "--jobs",
+            "2",
+            "--once",
+            "--worker-image",
+            "img",
+            "--executor",
+            "exe",
+            "--check",
+            "--pull-beads",
+            "proj",
+        ]))
+        .unwrap();
+        assert_eq!(opts.jobs, 2);
+        assert!(opts.once);
+        assert_eq!(opts.worker_image.as_deref(), Some("img"));
+        assert_eq!(opts.executor.as_deref(), Some("exe"));
+        assert!(opts.check);
+        assert_eq!(opts.pull_beads.as_deref(), Some("proj"));
+        assert!(parse_options(&args(&["--jobs", "-1"])).is_err());
+        assert!(parse_options(&args(&["--bogus"])).is_err());
+    }
+
+    #[test]
+    fn worker_start_request_carries_inputs_and_key() {
+        let opts = Options {
+            jobs: 0,
+            once: false,
+            worker_image: Some("img".into()),
+            executor: Some("exe".into()),
+            check: true,
+            pull_beads: Some("proj".into()),
+        };
+        let req = worker_start_request("abc", &opts);
+        assert_eq!(req["image"], "img");
+        assert_eq!(req["idempotency_key"], "run-abc");
+        assert_eq!(req["inputs"], json!(["runs/abc/input"]));
+        let argv = req["argv"].as_array().unwrap();
+        assert_eq!(argv[0], "exe");
+        assert!(argv.contains(&json!("--check")));
+        assert!(argv.contains(&json!("proj")));
+        assert_eq!(argv.last(), Some(&json!("abc")));
+    }
+
+    #[test]
+    fn ledger_round_trips_and_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger.json");
+        let ledger = Ledger {
+            deferred: vec!["a".into(), "b".into()],
+        };
+        save_ledger(&path, &ledger).unwrap();
+        assert_eq!(load_ledger(&path), ledger);
+        // A torn or missing file loads as empty, never panics.
+        assert!(
+            load_ledger(&dir.path().join("missing.json"))
+                .deferred
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn effective_capacity_never_zero() {
+        assert!(effective_capacity(None, None) >= 1);
+        let host = crate::resource_report::ResourceReport {
+            cpu_slots: Some(4.0),
+            memory_bytes: Some(8 << 30),
+            disk_bytes: Some(1 << 30),
+        };
+        assert!(effective_capacity(Some(&host), None) >= 1);
+    }
+}

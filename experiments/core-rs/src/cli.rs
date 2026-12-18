@@ -15,11 +15,10 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    Failure, Payload, artifacts, broker, codebase_docs, extras, fixture::Fixture, infrastructure,
-    inventory, lab, migration_receipt, openspec_native, project_catalog, projects_cli,
-    registry_cli, store_migration, workspace_cli,
+    Failure, Payload, artifacts, broker, codebase_docs, deploy, extras, fixture::Fixture,
+    infrastructure, inventory, lab, migration_receipt, openspec_native, project_catalog,
+    projects_cli, registry_cli, store_migration, workspace_cli,
 };
-
 /// Top-level commands the CLI owns. `server run` stays on the main.rs path.
 const COMMANDS: &[&str] = &[
     "status",
@@ -187,6 +186,9 @@ pub(super) fn dispatch_to(
     if command == "workflow" && rest.first().is_some_and(|s| s == "integrate") {
         return crate::integration::run(&rest[1..], out);
     }
+    if command == "workflow" && rest.first().is_some_and(|s| s == "worker") {
+        return crate::orchestrator::run(&rest[1..], out);
+    }
     let writable = matches!(
         command.as_str(),
         "backup" | "restore" | "workspace" | "project" | "codebase" | "openspec" | "workflow"
@@ -219,7 +221,7 @@ pub(super) fn dispatch_to(
         "host-terminal" => host_terminal_cli(out),
         "self-update" => self_update_cli(),
         "install" | "start" | "stop" | "restart" | "update" | "logs" | "uninstall" => {
-            unported(out, command.as_str())
+            deploy_cli(out, command.as_str(), &parsed)
         }
         _ => {
             let _ = writeln!(out, "mcp-lab: unknown command {command}");
@@ -1074,6 +1076,108 @@ fn infra_register(out: &mut impl Write, parsed: &Parsed) -> i32 {
 fn unported(out: &mut impl Write, command: &str) -> i32 {
     let _ = writeln!(out, "mcp-lab: {command} is not yet Rust-native");
     2
+}
+
+/// Compose lifecycle commands: dispatch each to `deploy` and emit the status object.
+fn deploy_cli(out: &mut impl Write, command: &str, parsed: &Parsed) -> i32 {
+    let root = std::env::var("MCP_LAB_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let runner = &deploy::RealRunner;
+    match command {
+        "install" => match deploy::install(runner, &root, parsed.flag_bool("--skip-build")) {
+            Ok(value) => {
+                emit(out, &value);
+                let _ = writeln!(
+                    out,
+                    "mcp-lab: deployment ready.\n  MCP client stdio: docker compose exec -T mcp mcp-lab server run\n  ChatGPT tunnel:   bind the official tunnel-client to that command\n  Operator CLI:     ./mcp-lab status | doctor | logs | backup create <path>"
+                );
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(out, "mcp-lab: {e}");
+                1
+            }
+        },
+        "start" => match deploy::start(runner, &root) {
+            Ok(()) => {
+                emit(out, &json!({"status": "started"}));
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(out, "mcp-lab: {e}");
+                1
+            }
+        },
+        "stop" => match deploy::stop(runner, &root) {
+            Ok(()) => {
+                emit(out, &json!({"status": "stopped"}));
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(out, "mcp-lab: {e}");
+                1
+            }
+        },
+        "restart" => match deploy::restart(runner, &root) {
+            Ok(()) => {
+                emit(out, &json!({"status": "restarted"}));
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(out, "mcp-lab: {e}");
+                1
+            }
+        },
+        "update" => match deploy::update(
+            runner,
+            &root,
+            parsed.flag_bool("--include-broker"),
+            parsed.flag("--expected-head"),
+        ) {
+            Ok(()) => {
+                emit(out, &json!({"status": "updated"}));
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(out, "mcp-lab: {e}");
+                1
+            }
+        },
+        "logs" => {
+            let tail = parsed
+                .flag("--tail")
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(200);
+            match deploy::logs(
+                runner,
+                &root,
+                parsed.flag("--service"),
+                tail,
+                parsed.flag_bool("--follow"),
+            ) {
+                Ok(()) => 0,
+                Err(e) => {
+                    let _ = writeln!(out, "mcp-lab: {e}");
+                    1
+                }
+            }
+        }
+        "uninstall" => {
+            let purge = parsed.flag_bool("--purge");
+            match deploy::uninstall(runner, &root, purge, parsed.flag_bool("--confirm")) {
+                Ok(()) => {
+                    emit(out, &json!({"status": "uninstalled", "purged": purge}));
+                    0
+                }
+                Err(e) => {
+                    let _ = writeln!(out, "mcp-lab: {e}");
+                    1
+                }
+            }
+        }
+        _ => unported(out, command),
+    }
 }
 
 fn missing(out: &mut impl Write, usage: &str) -> i32 {

@@ -136,11 +136,11 @@ fn document_catalog_and_invocation_respect_mode_and_role() {
     let docs = lab._home.path().join("collection");
     private(&docs);
     let config = json!({"fixture-only": &docs}).to_string();
-    // Live read-only observers advertise only their selected scopes. The
-    // canonical fixture profiles share one catalog and deny at invocation.
+    // Every mode advertises the full 89-tool catalog; permissions are
+    // enforced at invocation, not by catalog filtering.
     let mut cases = vec![
-        (lab.command(), false, false),
-        (lab.scoped_command(), false, false),
+        (lab.command(), true, false),
+        (lab.scoped_command(), true, false),
     ];
     for (profile, flags) in matrix::PROFILES {
         let mut cmd = Session::command();
@@ -240,21 +240,95 @@ fn inventory_and_health() {
     assert_eq!(
         names,
         [
+            "codebase_index",
+            "codebase_search",
+            "codebase_status",
+            "codebase_trace",
+            "dev_claim",
+            "dev_complete",
             "dev_context",
+            "dev_git_status",
+            "dev_handoff",
+            "dev_heartbeat",
+            "dev_publish_export",
+            "dev_publish_local",
+            "dev_publish_preview",
             "dev_queue",
+            "dev_read_file",
+            "dev_rebase",
+            "dev_record_publication",
             "dev_results",
+            "dev_resume",
+            "dev_review",
+            "dev_session_open",
+            "dev_submit_patch",
+            "dev_task_complete",
+            "dev_task_create",
+            "dev_task_dependency",
+            "dev_task_search",
+            "dev_task_update",
+            "dev_tasks",
             "dev_test_profiles",
             "dev_workspace_context",
             "developer_components",
             "developer_skill_read",
             "developer_skills_list",
             "docker_inventory",
+            "documents_collections",
+            "documents_list",
+            "documents_read",
+            "host_add",
             "host_diagnostics",
+            "host_remove",
+            "host_sudo",
+            "host_targets",
+            "host_terminal",
+            "infrastructure_confirm",
+            "infrastructure_execute",
+            "infrastructure_plan",
             "infrastructure_policy",
+            "infrastructure_reconcile",
+            "infrastructure_recovery",
             "infrastructure_targets",
+            "lab_backup",
             "lab_status",
+            "lab_update_apply",
+            "lab_update_history",
+            "lab_update_preview",
+            "lab_update_rollback",
+            "lab_update_status",
+            "openspec_archive",
+            "openspec_create_change",
+            "openspec_instructions",
+            "openspec_list",
+            "openspec_read_artifact",
+            "openspec_show",
+            "openspec_validate",
+            "openspec_write_artifact",
+            "project_attach",
+            "project_discover",
+            "project_git_branches",
+            "project_git_compare",
+            "project_git_history",
+            "project_git_inspect",
+            "project_git_merge_apply",
+            "project_git_merge_preview",
+            "project_git_remotes",
+            "project_git_validate",
+            "project_import",
             "project_list",
-            "workspace_list"
+            "project_move",
+            "workspace_list",
+            "workspace_metadata_status",
+            "workspace_migration_rollback",
+            "workspace_migration_status",
+            "workspace_rename",
+            "workspace_repair",
+            "workspace_repair_preview",
+            "workspace_store_migrate",
+            "workspace_store_migration_preview",
+            "workspace_unregister",
+            "workspace_unregister_preview"
         ]
     );
     let before = fs::read(&lab.db).unwrap();
@@ -531,38 +605,94 @@ fn scoped_inventory_and_receipts() {
     assert_eq!(
         names,
         [
+            "codebase_index",
             "codebase_search",
             "codebase_status",
             "codebase_trace",
+            "dev_claim",
+            "dev_complete",
             "dev_context",
             "dev_git_status",
+            "dev_handoff",
+            "dev_heartbeat",
+            "dev_publish_export",
+            "dev_publish_local",
+            "dev_publish_preview",
             "dev_queue",
+            "dev_read_file",
+            "dev_rebase",
+            "dev_record_publication",
             "dev_results",
+            "dev_resume",
+            "dev_review",
+            "dev_session_open",
+            "dev_submit_patch",
+            "dev_task_complete",
+            "dev_task_create",
+            "dev_task_dependency",
+            "dev_task_search",
+            "dev_task_update",
+            "dev_tasks",
             "dev_test_profiles",
             "dev_workspace_context",
             "developer_components",
             "developer_skill_read",
             "developer_skills_list",
             "docker_inventory",
+            "documents_collections",
+            "documents_list",
+            "documents_read",
+            "host_add",
             "host_diagnostics",
+            "host_remove",
+            "host_sudo",
+            "host_targets",
+            "host_terminal",
+            "infrastructure_confirm",
+            "infrastructure_execute",
+            "infrastructure_plan",
             "infrastructure_policy",
+            "infrastructure_reconcile",
+            "infrastructure_recovery",
             "infrastructure_targets",
+            "lab_backup",
             "lab_status",
+            "lab_update_apply",
+            "lab_update_history",
+            "lab_update_preview",
+            "lab_update_rollback",
+            "lab_update_status",
+            "openspec_archive",
+            "openspec_create_change",
             "openspec_instructions",
             "openspec_list",
             "openspec_read_artifact",
             "openspec_show",
             "openspec_validate",
+            "openspec_write_artifact",
+            "project_attach",
             "project_discover",
             "project_git_branches",
+            "project_git_compare",
             "project_git_history",
             "project_git_inspect",
+            "project_git_merge_apply",
+            "project_git_merge_preview",
             "project_git_remotes",
             "project_git_validate",
+            "project_import",
             "project_list",
+            "project_move",
             "workspace_list",
             "workspace_metadata_status",
+            "workspace_migration_rollback",
             "workspace_migration_status",
+            "workspace_rename",
+            "workspace_repair",
+            "workspace_repair_preview",
+            "workspace_store_migrate",
+            "workspace_store_migration_preview",
+            "workspace_unregister",
             "workspace_unregister_preview"
         ]
     );
@@ -808,11 +938,34 @@ fn live_writable_renames_only_canonical_registry() {
     assert_eq!(
         names,
         [
+            "codebase_index",
+            "codebase_search",
+            "codebase_status",
+            "codebase_trace",
+            "dev_claim",
+            "dev_complete",
             "dev_context",
+            "dev_git_status",
+            "dev_handoff",
+            "dev_heartbeat",
+            "dev_publish_export",
+            "dev_publish_local",
             "dev_publish_preview",
             "dev_queue",
+            "dev_read_file",
+            "dev_rebase",
+            "dev_record_publication",
             "dev_results",
+            "dev_resume",
+            "dev_review",
             "dev_session_open",
+            "dev_submit_patch",
+            "dev_task_complete",
+            "dev_task_create",
+            "dev_task_dependency",
+            "dev_task_search",
+            "dev_task_update",
+            "dev_tasks",
             "dev_test_profiles",
             "dev_workspace_context",
             "developer_components",
@@ -822,19 +975,58 @@ fn live_writable_renames_only_canonical_registry() {
             "documents_collections",
             "documents_list",
             "documents_read",
+            "host_add",
             "host_diagnostics",
+            "host_remove",
+            "host_sudo",
             "host_targets",
+            "host_terminal",
+            "infrastructure_confirm",
+            "infrastructure_execute",
+            "infrastructure_plan",
             "infrastructure_policy",
+            "infrastructure_reconcile",
+            "infrastructure_recovery",
             "infrastructure_targets",
             "lab_backup",
             "lab_status",
             "lab_update_apply",
             "lab_update_history",
             "lab_update_preview",
+            "lab_update_rollback",
             "lab_update_status",
+            "openspec_archive",
+            "openspec_create_change",
+            "openspec_instructions",
+            "openspec_list",
+            "openspec_read_artifact",
+            "openspec_show",
+            "openspec_validate",
+            "openspec_write_artifact",
+            "project_attach",
+            "project_discover",
+            "project_git_branches",
+            "project_git_compare",
+            "project_git_history",
+            "project_git_inspect",
+            "project_git_merge_apply",
+            "project_git_merge_preview",
+            "project_git_remotes",
+            "project_git_validate",
+            "project_import",
             "project_list",
+            "project_move",
             "workspace_list",
+            "workspace_metadata_status",
+            "workspace_migration_rollback",
+            "workspace_migration_status",
             "workspace_rename",
+            "workspace_repair",
+            "workspace_repair_preview",
+            "workspace_store_migrate",
+            "workspace_store_migration_preview",
+            "workspace_unregister",
+            "workspace_unregister_preview"
         ]
     );
     assert!(full.call("dev_session_open", json!({}))["result"]["structuredContent"].is_object());
@@ -853,8 +1045,8 @@ fn live_writable_renames_only_canonical_registry() {
         file(decoy, &before);
     }
     assert_eq!(
-        read.call("workspace_rename", args.clone())["error"]["code"],
-        -32602
+        read.call("workspace_rename", args.clone())["result"]["isError"],
+        true
     );
     for (field, value) in [
         ("confirm_name", json!("stale")),
@@ -1262,24 +1454,30 @@ fn fixture_host_targets_respects_role_without_contacting_hosts() {
 }
 
 #[test]
-fn full_only_host_targets_is_not_advertised_in_live_read_only() {
+fn full_only_host_targets_is_advertised_but_denied_in_live_read_only() {
     let lab = Lab::new();
     let scoped = lab.scoped();
     let before = fs::read(&lab.db).unwrap();
     for mut session in [lab.observe(), scoped] {
         session.send("tools/list", json!({}));
         let reply = session.receive();
+        // Full-catalog exposure: host_targets is advertised in every live mode.
         assert!(
             reply["result"]["tools"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|tool| tool["name"] != "host_targets"),
+                .any(|tool| tool["name"] == "host_targets"),
             "{reply}"
         );
+        // The permission gate, not catalog filtering, denies the invocation.
         for args in [json!({}), json!({"target":null}), json!({"target":"alpha"})] {
             let reply = session.call("host_targets", args);
-            assert_eq!(reply["error"]["code"], -32602, "{reply}");
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            assert_eq!(
+                reply["result"]["content"][0]["text"],
+                "Error executing tool host_targets"
+            );
         }
     }
     assert_eq!(fs::read(&lab.db).unwrap(), before);
@@ -1328,9 +1526,34 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
     assert_eq!(
         names,
         [
+            "codebase_index",
+            "codebase_search",
+            "codebase_status",
+            "codebase_trace",
+            "dev_claim",
+            "dev_complete",
             "dev_context",
+            "dev_git_status",
+            "dev_handoff",
+            "dev_heartbeat",
+            "dev_publish_export",
+            "dev_publish_local",
+            "dev_publish_preview",
             "dev_queue",
+            "dev_read_file",
+            "dev_rebase",
+            "dev_record_publication",
             "dev_results",
+            "dev_resume",
+            "dev_review",
+            "dev_session_open",
+            "dev_submit_patch",
+            "dev_task_complete",
+            "dev_task_create",
+            "dev_task_dependency",
+            "dev_task_search",
+            "dev_task_update",
+            "dev_tasks",
             "dev_test_profiles",
             "dev_workspace_context",
             "developer_components",
@@ -1340,13 +1563,58 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
             "documents_collections",
             "documents_list",
             "documents_read",
+            "host_add",
             "host_diagnostics",
+            "host_remove",
+            "host_sudo",
             "host_targets",
+            "host_terminal",
+            "infrastructure_confirm",
+            "infrastructure_execute",
+            "infrastructure_plan",
             "infrastructure_policy",
+            "infrastructure_reconcile",
+            "infrastructure_recovery",
             "infrastructure_targets",
+            "lab_backup",
             "lab_status",
+            "lab_update_apply",
+            "lab_update_history",
+            "lab_update_preview",
+            "lab_update_rollback",
+            "lab_update_status",
+            "openspec_archive",
+            "openspec_create_change",
+            "openspec_instructions",
+            "openspec_list",
+            "openspec_read_artifact",
+            "openspec_show",
+            "openspec_validate",
+            "openspec_write_artifact",
+            "project_attach",
+            "project_discover",
+            "project_git_branches",
+            "project_git_compare",
+            "project_git_history",
+            "project_git_inspect",
+            "project_git_merge_apply",
+            "project_git_merge_preview",
+            "project_git_remotes",
+            "project_git_validate",
+            "project_import",
             "project_list",
-            "workspace_list"
+            "project_move",
+            "workspace_list",
+            "workspace_metadata_status",
+            "workspace_migration_rollback",
+            "workspace_migration_status",
+            "workspace_rename",
+            "workspace_repair",
+            "workspace_repair_preview",
+            "workspace_store_migrate",
+            "workspace_store_migration_preview",
+            "workspace_unregister",
+            "workspace_unregister_preview"
         ]
     );
     assert_eq!(invoke(&mut s, "lab_status")["access_profile"], "full");
@@ -1358,7 +1626,11 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
         "host_add",
     ] {
         let reply = s.call(name, json!({}));
-        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_eq!(
+            reply["result"]["content"][0]["text"],
+            format!("Error executing tool {name}")
+        );
     }
     for args in [
         json!({"target":42}),
@@ -1856,7 +2128,8 @@ fn live_dev_tools_serve_from_registry_and_fail_closed() {
     let unknown = ro.call("dev_context", json!({"target": "f".repeat(32)}));
     assert_eq!(unknown["result"]["isError"], true, "{unknown}");
 
-    // Write tools are not advertised in read-only LIVE.
+    // Write tools ARE advertised in read-only LIVE; the permission gate
+    // denies their invocation.
     ro.send("tools/list", json!({}));
     let ro_names: Vec<String> = ro.receive()["result"]["tools"]
         .as_array()
@@ -1864,7 +2137,9 @@ fn live_dev_tools_serve_from_registry_and_fail_closed() {
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_owned())
         .collect();
-    assert!(!ro_names.iter().any(|n| n == "dev_review"));
+    assert!(ro_names.iter().any(|n| n == "dev_review"));
+    let denied = ro.call("dev_review", json!({}));
+    assert_eq!(denied["result"]["isError"], true, "{denied}");
 
     // Writable LIVE can preview evidence without simulating a publication.
     let mut cmd = Session::command();
