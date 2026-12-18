@@ -1,4 +1,4 @@
-//! Operator-selected, non-provisioning reads. Never open live state as a Fixture.
+//! Operator-selected registry access. Never open live state as a Fixture.
 use crate::{
     Failure, Payload, broker_health,
     fixture::{Directory, checked_path},
@@ -84,6 +84,21 @@ impl Registry {
         &self,
         f: impl FnOnce(&Connection, &Directory) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
+        self.transaction(false, f)
+    }
+
+    fn write<T>(
+        &self,
+        f: impl FnOnce(&Connection, &Directory) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        self.transaction(true, f)
+    }
+
+    fn transaction<T>(
+        &self,
+        write: bool,
+        f: impl FnOnce(&Connection, &Directory) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         let _reader = self
             .reader
             .lock()
@@ -97,7 +112,11 @@ impl Registry {
             .ok_or("invalid registry name")?;
         let lock_name = format!("{name}.maintenance.lock");
         let lock = private_file(&parent, &lock_name)?;
-        lock.try_lock_shared()?;
+        if write {
+            lock.try_lock()?;
+        } else {
+            lock.try_lock_shared()?;
+        }
         if parent.lexists(&format!("{name}.restore-pending"))? {
             return Err("restore pending".into());
         }
@@ -108,6 +127,9 @@ impl Registry {
             return Err("unexpected registry sidecar".into());
         }
         if root.lexists("state.sqlite3-journal")? {
+            if write {
+                return Err("registry journal requires separate recovery".into());
+            }
             // A concurrent writer may have a normal rollback journal. SQLite
             // itself must refuse any hot journal requiring write recovery.
             private_file(&root, "state.sqlite3-journal")?;
@@ -121,41 +143,73 @@ impl Registry {
         // Keep SQLite's own NOFOLLOW protection on the canonical path. Compare
         // both names against the pre-opened descriptors before returning data.
         let path = self.path.join("state.sqlite3");
-        let mut db = Connection::open_with_flags(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
+        let check_identity = || -> Result<(), Failure> {
+            if !parent.same_directory(&operator_directory(parent_path, false)?)?
+                || !root.same_directory(&operator_directory(&self.path, true)?)?
+                || parent.lexists(&format!("{name}.restore-pending"))?
+            {
+                return Err("registry directory changed during transaction".into());
+            }
+            for (opened, current) in [(&lock, parent_path.join(&lock_name)), (&file, path.clone())]
+            {
+                let m = opened.metadata()?;
+                let now = fs::symlink_metadata(current)?;
+                if (m.dev(), m.ino()) != (now.dev(), now.ino())
+                    || now.nlink() != 1
+                    || !is_private_file(&now)
+                {
+                    return Err("registry changed during transaction".into());
+                }
+            }
+            Ok(())
+        };
+        if write {
+            check_identity()?;
+        }
+        let mode = if write {
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+        };
+        let mut db = Connection::open_with_flags(&path, mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
         let deadline = Instant::now() + Duration::from_secs(2);
         db.progress_handler(512, Some(move || Instant::now() >= deadline))?;
         db.busy_timeout(Duration::from_millis(500))?;
-        db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; BEGIN DEFERRED;")?;
+        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;")?;
+        if write {
+            db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
+            if db.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))?
+                != "delete"
+            {
+                return Err("expected DELETE journal mode".into());
+            }
+            db.execute_batch("BEGIN IMMEDIATE;")?;
+        } else {
+            db.execute_batch("PRAGMA query_only=ON; BEGIN DEFERRED;")?;
+        }
         if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != LIVE_SCHEMA {
             return Err("invalid live registry".into());
         }
-        let result = f(&db, &root)?;
-        // Matching file inodes alone does not detect replacement of an
-        // ancestor by a symlink to the original directory. Reopen the
-        // directory paths without following symlinks before returning data.
-        if !parent.same_directory(&operator_directory(parent_path, false)?)?
-            || !root.same_directory(&operator_directory(&self.path, true)?)?
-        {
-            return Err("registry directory changed during read".into());
+        if write {
+            check_identity()?;
         }
-        for (opened, current) in [(&lock, parent_path.join(lock_name)), (&file, path)] {
-            let m = opened.metadata()?;
-            let now = fs::symlink_metadata(current)?;
-            if (m.dev(), m.ino()) != (now.dev(), now.ino())
-                || now.nlink() != 1
-                || !is_private_file(&now)
-            {
-                return Err("registry changed during read".into());
-            }
+        let result = f(&db, &root)?;
+        check_identity()?;
+        if write {
+            db.execute_batch("COMMIT;")?;
         }
         Ok(result)
     }
 }
 
 impl Observer {
+    pub(super) fn rename_workspace(&self, request: &inventory::Rename) -> Result<Payload, Failure> {
+        if !crate::fixture::is_lowercase_canonical_uuid(&request.workspace_id) {
+            return Err("invalid workspace".into());
+        }
+        self.registry
+            .write(|db, _| inventory::workspace_rename_in(db, request))
+    }
     pub(super) fn configured(workspace_reads: bool) -> Result<Self, Failure> {
         let registry = Registry::configured()?;
         let socket = PathBuf::from(checked_path(

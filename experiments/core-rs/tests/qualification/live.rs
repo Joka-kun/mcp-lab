@@ -618,24 +618,181 @@ fn live_test_profiles_use_operator_policy_only() {
 }
 
 #[test]
-fn live_writable_fails_before_opening_disposable_or_operational_state() {
-    let lab = Lab::new();
-    let before = fs::read(&lab.db).unwrap();
-    let mut cmd = Session::command();
-    let output = cmd
-        .env("HOME", lab._home.path())
-        .env("MCP_LAB_STATE_DIR", &lab.root)
-        .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
-        .args(["server", "run", "--live-writable"])
-        .output()
+fn live_writable_renames_only_canonical_registry() {
+    let home = tempfile::tempdir_in("/tmp").unwrap();
+    private(home.path());
+    let root = home.path().join("registry");
+    private(&root);
+    let path = root.join("state.sqlite3");
+    file(&path, []);
+    let lock_path = home.path().join("registry.maintenance.lock");
+    file(&lock_path, []);
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../src/registry.sql"))
         .unwrap();
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("live writable mode requires a qualified operational backend")
+    db.execute(
+        "INSERT INTO workspaces VALUES (?1,'Alpha','alpha','/workspace/alpha','2026-01-01')",
+        [ID],
+    )
+    .unwrap();
+    db.execute("INSERT INTO workspaces VALUES ('00000001-0000-4000-8000-000000000001','Beta','beta','/workspace/beta','2026-01-01')", []).unwrap();
+    db.execute(
+        "INSERT INTO projects(id,name,workspace_id) VALUES ('project','Alpha',?1)",
+        [ID],
+    )
+    .unwrap();
+    drop(db);
+    let command = |mode: &str| {
+        let mut cmd = Session::command();
+        cmd.env("HOME", home.path())
+            .env("MCP_LAB_STATE_DIR", &root)
+            .env("MCP_LAB_BROKER_SOCKET", home.path().join("broker.sock"))
+            .args(["server", "run", mode]);
+        cmd
+    };
+    let mut full = Session::connect(command("--live-writable"), &[], true);
+    full.send("tools/list", json!({}));
+    let reply = full.receive();
+    let mut names = reply["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "dev_test_profiles",
+            "host_targets",
+            "infrastructure_targets",
+            "lab_status",
+            "project_list",
+            "workspace_list",
+            "workspace_rename"
+        ]
     );
-    assert!(output.stdout.is_empty());
-    assert_eq!(fs::read(&lab.db).unwrap(), before);
+    let mut read = Session::connect(command("--live-full-read-only"), &[], true);
+    let args = json!({"workspace_id":ID,"name":"Gamma","confirm_name":"Alpha"});
+    let before = fs::read(&path).unwrap();
+    assert_eq!(
+        read.call("workspace_rename", args.clone())["error"]["code"],
+        -32602
+    );
+    for (field, value) in [
+        ("confirm_name", json!("stale")),
+        ("name", json!("Beta")),
+        ("workspace_id", json!("../alpha")),
+        ("access_profile", json!("full")),
+    ] {
+        let mut invalid = args.clone();
+        invalid[field] = value;
+        let r = full.call("workspace_rename", invalid);
+        assert!(
+            r.get("error").is_some() || r["result"]["isError"] == true,
+            "{r}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+    let lock = fs::File::open(&lock_path).unwrap();
+    lock.try_lock_shared().unwrap();
+    assert_eq!(
+        full.call("workspace_rename", args.clone())["result"]["isError"],
+        true
+    );
+    drop(lock);
+    let pending = home.path().join("registry.restore-pending");
+    file(&pending, []);
+    assert_eq!(
+        full.call("workspace_rename", args.clone())["result"]["isError"],
+        true
+    );
+    fs::remove_file(pending).unwrap();
+    let journal = root.join("state.sqlite3-journal");
+    file(&journal, []);
+    assert_eq!(
+        full.call("workspace_rename", args.clone())["result"]["isError"],
+        true
+    );
+    assert!(journal.exists());
+    fs::remove_file(journal).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), before);
+    // The project label is updated before the workspace. A late SQL error
+    // must roll both changes back, not leave a partially renamed project.
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_rename BEFORE UPDATE ON workspaces
+         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+    )
+    .unwrap();
+    drop(db);
+    let rejected = fs::read(&path).unwrap();
+    assert_eq!(
+        full.call("workspace_rename", args.clone())["result"]["isError"],
+        true
+    );
+    assert_eq!(fs::read(&path).unwrap(), rejected);
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row("SELECT name FROM projects WHERE id='project'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "Alpha"
+    );
+    db.execute_batch("DROP TRIGGER reject_rename;").unwrap();
+    drop(db);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    let unchanged = fs::read(&path).unwrap();
+    assert_eq!(
+        full.call("workspace_rename", args.clone())["result"]["isError"],
+        true
+    );
+    assert_eq!(fs::read(&path).unwrap(), unchanged);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let reply = full.call("workspace_rename", args.clone());
+    assert_eq!(
+        reply["result"]["structuredContent"]["name"], "Gamma",
+        "{reply}"
+    );
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT name,name_key FROM workspaces WHERE id=?1",
+            [ID],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        )
+        .unwrap(),
+        ("Gamma".into(), "gamma".into())
+    );
+    assert_eq!(
+        db.query_row("SELECT name FROM projects WHERE id='project'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "Gamma"
+    );
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    drop(db);
+    let after = fs::read(&path).unwrap();
+    assert_eq!(
+        full.call("workspace_rename", args)["result"]["structuredContent"]["name"],
+        "Gamma"
+    );
+    assert_eq!(fs::read(&path).unwrap(), after);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    assert!(
+        !command("--live-writable")
+            .env("MCP_LAB_SPIKE_DIR", &root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
 }
 
 #[test]

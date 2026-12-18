@@ -86,14 +86,21 @@ The workspace observer SHALL read only allowlisted OpenSpec artifacts from the r
 
 ### Requirement: Explicit Full observer does not authorize writes
 
-The operator MAY select `--live-full-read-only` to use the four base observation tools and `host_targets` via the configured Host Gateway. The access profile SHALL be Full, but the live catalog SHALL NOT advertise mutation tools or fall through to disposable fixture dispatch. The unqualified `--live-writable` flag SHALL fail before opening state. Both existing ReadOnly modes SHALL retain their separate catalogs and MUST NOT access Full-only host targets.
+The operator MAY select `--live-full-read-only` to use the base observation tools and `host_targets` via the configured Host Gateway. The access profile SHALL be Full, but the live catalog SHALL NOT advertise mutation tools or fall through to disposable fixture dispatch. The separate `--live-writable` mode SHALL expose only explicitly implemented registry mutations, never fixture dispatch. Both existing ReadOnly modes SHALL retain their separate catalogs and MUST NOT access Full-only host targets.
 
 #### Scenario: Explicit Full observation
 
 - **WHEN** the operator selects `--live-full-read-only`
 - **THEN** `lab_status` reports `full` and `host_targets` uses the configured gateway; registry and task writes are unavailable.
 
-#### Scenario: Unqualified writable mode
+### Requirement: Explicit canonical workspace rename
 
-- **WHEN** the operator selects `--live-writable`
-- **THEN** startup fails without modifying state.
+The operator MAY select `--live-writable` to add only `workspace_rename` to the Full observation catalog. The writer SHALL use the existing private schema-12 registry, its exclusive maintenance barrier and an immediate SQLite transaction with foreign keys and FULL synchronization. It SHALL NOT create, migrate or repair state or expose other unqualified mutations.
+
+#### Scenario: Atomic confirmed rename
+- **WHEN** a caller supplies a canonical registered workspace UUID, valid new name and exact confirmation of its old name
+- **THEN** the workspace name and matching project label are updated atomically; an identical retry is a no-op.
+
+#### Scenario: Unsafe or failed write
+- **WHEN** a request conflicts with an existing name, confirmation, maintenance lock, pending restore, unsafe file, pre-existing journal or database error
+- **THEN** the writer refuses or rolls back without committing either name change.

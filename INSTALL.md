@@ -83,4 +83,4 @@ Missing or invalid policy fails closed.
 
 For inventory and profile discovery alone, keep `--live-read-only`. Neither mode enables writes.
 
-An explicitly trusted operator may select `--live-full-read-only` instead. It retains the four base tools and adds only `host_targets` via the configured Host Gateway (Full role, no mutations). `--live-writable` is rejected until an operational writer is qualified; no live mode dispatches through disposable fixtures.
+An explicitly trusted operator may select `--live-full-read-only` instead. It retains the base observation tools and adds only `host_targets` via the configured Host Gateway (Full role, no mutations). The explicit `--live-writable` mode adds only `workspace_rename` to the Full observer. It updates the existing private schema-12 SQLite registry and a matching project label in one transaction. Other write tools remain unavailable; no live mode dispatches through disposable fixtures. Existing journal files, maintenance contention and pending restore cause refusal. This preview is not a production migration path.

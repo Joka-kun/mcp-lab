@@ -268,7 +268,7 @@ pub(super) const RENAME_ARGUMENTS: [&str; 3] = ["workspace_id", "name", "confirm
 
 #[derive(Deserialize)]
 pub(super) struct Rename {
-    workspace_id: String,
+    pub(super) workspace_id: String,
     name: String,
     confirm_name: String,
 }
@@ -277,64 +277,66 @@ pub(super) fn workspace_rename(
     fixture: &Fixture<'_>,
     request: &Rename,
 ) -> Result<Payload, Failure> {
+    fixture.write(|tx| workspace_rename_in(tx, request))
+}
+
+pub(super) fn workspace_rename_in(tx: &Connection, request: &Rename) -> Result<Payload, Failure> {
     let (label, name_key) = name(&request.name)?;
     if request.confirm_name.is_empty() {
         return Err("exact workspace name confirmation is required".into());
     }
-    fixture.write(|tx| {
-        let mut workspace = {
-            let mut query =
-                tx.prepare("SELECT id, name, root_path, created_at FROM workspaces WHERE id = ?1")?;
-            let mut rows = query.query([&request.workspace_id])?;
-            workspace_row(rows.next()?.ok_or("workspace is not registered")?)?
-        };
-        // This is the Python ordering: a normalized no-op requires a nonempty
-        // confirmation but does not compare it, and never edits a project label.
-        if workspace.name == label {
-            return Payload::object(workspace);
-        }
-        if workspace.name != request.confirm_name {
-            return Err("workspace confirmation name does not match exactly".into());
-        }
-        if tx
-            .query_row(
-                "SELECT 1 FROM workspaces WHERE name_key = ?1 AND id != ?2",
-                params![name_key, workspace.id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some()
-        {
-            return Err("workspace name is already in use".into());
-        }
-        let project_id: Option<String> = tx
-            .query_row(
-                "SELECT id FROM projects WHERE workspace_id = ?1 AND name = ?2",
-                params![workspace.id, workspace.name],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(project_id) = project_id {
-            let mut query = tx.prepare("SELECT name FROM projects WHERE id != ?1")?;
-            let mut other = query.query([&project_id])?;
-            while let Some(row) = other.next()? {
-                if fold(&row.get::<_, String>(0)?) == name_key {
-                    return Err("project name is already in use".into());
-                }
+    let mut workspace = {
+        let mut query =
+            tx.prepare("SELECT id, name, root_path, created_at FROM workspaces WHERE id = ?1")?;
+        let mut rows = query.query([&request.workspace_id])?;
+        workspace_row(rows.next()?.ok_or("workspace is not registered")?)?
+    };
+    // This is the Python ordering: a normalized no-op requires a nonempty
+    // confirmation but does not compare it, and never edits a project label.
+    if workspace.name == label {
+        return Payload::object(workspace);
+    }
+    if workspace.name != request.confirm_name {
+        return Err("workspace confirmation name does not match exactly".into());
+    }
+    if tx
+        .query_row(
+            "SELECT 1 FROM workspaces WHERE name_key = ?1 AND id != ?2",
+            params![name_key, workspace.id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some()
+    {
+        return Err("workspace name is already in use".into());
+    }
+    let project_id: Option<String> = tx
+        .query_row(
+            "SELECT id FROM projects WHERE workspace_id = ?1 AND name = ?2",
+            params![workspace.id, workspace.name],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(project_id) = project_id {
+        let mut query = tx.prepare("SELECT name FROM projects WHERE id != ?1")?;
+        let mut other = query.query([&project_id])?;
+        while let Some(row) = other.next()? {
+            if fold(&row.get::<_, String>(0)?) == name_key {
+                return Err("project name is already in use".into());
             }
-            tx.execute(
-                "UPDATE projects SET name = ?1 WHERE id = ?2",
-                params![label, project_id],
-            )?;
         }
         tx.execute(
-            "UPDATE workspaces SET name = ?1, name_key = ?2 WHERE id = ?3",
-            params![label, name_key, workspace.id],
+            "UPDATE projects SET name = ?1 WHERE id = ?2",
+            params![label, project_id],
         )?;
-        workspace.label = workspace_label(&workspace.id, &label);
-        workspace.name = label;
-        Payload::object(workspace)
-    })
+    }
+    tx.execute(
+        "UPDATE workspaces SET name = ?1, name_key = ?2 WHERE id = ?3",
+        params![label, name_key, workspace.id],
+    )?;
+    workspace.label = workspace_label(&workspace.id, &label);
+    workspace.name = label;
+    Payload::object(workspace)
 }
 
 #[derive(Default, Serialize)]

@@ -1469,6 +1469,20 @@ impl ServerHandler for Spike {
         if let Some(obs) = self.observer.clone() {
             let name = params.name;
             let mut args = params.arguments.unwrap_or_default();
+            if name == "workspace_rename" && self.profile == Profile::Full && writable {
+                reject_undeclared(
+                    &args,
+                    &inventory::RENAME_ARGUMENTS,
+                    "unexpected rename arguments",
+                )?;
+                let request = serde_json::from_value(serde_json::Value::Object(args))
+                    .map_err(|_| ErrorData::invalid_params("invalid rename arguments", None))?;
+                let result = match blocking!(move || obs.rename_workspace(&request)) {
+                    Some(Ok(payload)) => payload.into_result(),
+                    _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
+                };
+                return Ok(result.into());
+            }
             if name == "host_targets" && self.profile == Profile::Full {
                 reject_undeclared(&args, &["target"], "unexpected host arguments")?;
                 let target = arg_opt_string(&args, "target")?;
@@ -2401,13 +2415,12 @@ async fn main() -> Result<(), Failure> {
         }
         flag => flag,
     };
-    if flag.as_deref() == Some(std::ffi::OsStr::new("--live-writable")) {
-        return Err("live writable mode requires a qualified operational backend".into());
-    }
+    let live_writable = flag.as_deref() == Some(std::ffi::OsStr::new("--live-writable"));
     let workspace_reads =
         flag.as_deref() == Some(std::ffi::OsStr::new("--live-workspace-read-only"));
     let live_read_only = flag.as_deref() == Some(std::ffi::OsStr::new("--live-read-only"));
-    let live_full = flag.as_deref() == Some(std::ffi::OsStr::new("--live-full-read-only"));
+    let live_full =
+        live_writable || flag.as_deref() == Some(std::ffi::OsStr::new("--live-full-read-only"));
     let live = workspace_reads || live_read_only || live_full;
     let scope = local_transport::Scope::select(flag.as_deref())?;
     let profile = match flag {
@@ -2426,7 +2439,7 @@ async fn main() -> Result<(), Failure> {
         .transpose()?
         .map(Arc::new);
     let writable = if live {
-        false
+        live_writable
     } else {
         match env::var_os("MCP_LAB_SPIKE_WRITABLE") {
             None => false,
@@ -2452,6 +2465,7 @@ async fn main() -> Result<(), Failure> {
         (!live
             || observer::Observer::supports(name)
             || (workspace_reads && observer::Observer::workspace_tool(name))
+            || (live_writable && name == "workspace_rename")
             || (live_full && name == "host_targets"))
             && (!native_owner || dev_tasks::owner::supports(name))
     })?;
