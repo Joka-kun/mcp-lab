@@ -1480,7 +1480,7 @@ impl ServerHandler for Spike {
             return Ok(result.into());
         }
         if let Some(obs) = self.observer.clone()
-            && (!self.live_writable || !observer::Observer::live_writable(&params.name))
+            && (self.live_writable || !observer::Observer::live_writable(&params.name))
         {
             let name = params.name;
             let mut args = params.arguments.unwrap_or_default();
