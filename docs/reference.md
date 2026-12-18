@@ -189,8 +189,8 @@ The local path may be the root of any Git repository. The GitHub connection uses
 Ask the operator to choose local or GitHub CI when the request is ambiguous. Use the reviewed run ID, its base commit, the published head and the approved tree. Supply full object IDs from the same Git object format.
 
 ```sh
-python scripts/release-reviewed.py --ci local --run-id "$RUN" --base "$BASE" --head "$HEAD_SHA" --tree "$TREE"
-python scripts/release-reviewed.py --ci github --run-id "$RUN" --base "$BASE" --head "$HEAD_SHA" --tree "$TREE"
+experiments/core-rs/target/debug/release-reviewed --ci local --run-id "$RUN" --base "$BASE" --head "$HEAD_SHA" --tree "$TREE"
+experiments/core-rs/target/debug/release-reviewed --ci github --run-id "$RUN" --base "$BASE" --head "$HEAD_SHA" --tree "$TREE"
 ```
 
 Local mode checks a trusted, clean checkout before and after unittest discovery. The published head must match the supplied tree and have the supplied base as its only parent. At least one test must succeed. Tests use temporary state and run with the current user's permissions. Use an isolated Worker for untrusted candidates. Local success covers the test suite only. Packaging, Docker acceptance and secret scanning remain separate checks.

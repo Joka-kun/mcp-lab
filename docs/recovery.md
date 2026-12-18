@@ -294,7 +294,7 @@ mounted read-only inside Core needs three more owner-only paths prepared by the 
 mapped writable: the backup directory, the backup lock and the Dolt backup pointer
 (`.beads/backup`, `.beads/backup.lock`, `.beads/dolt-backup.json`). The store root itself stays
 read-only, so Core cannot rewrite repo metadata; native backup is the only writer inside it.
-`scripts/plan_beads_access.py` plans those mounts and refuses a store whose artifacts are only
+`experiments/core-rs/target/debug/plan-beads-access` plans those mounts and refuses a store whose artifacts are only
 partly prepared. The bundle records stores without an initialized store as skipped; a store
 with a store but the wrong remote aborts the backup instead of shipping a partial snapshot.
 

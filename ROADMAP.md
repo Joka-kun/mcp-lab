@@ -1,5 +1,13 @@
 # MCP Lab roadmap
 
+## Rust tooling migration
+
+The CI parity harness and classifier now run in Rust. The generated matrix
+matches the existing four-profile reference. Operator tools have Rust
+implementations for Beads mount planning, rootless Broker setup and reviewed
+releases. Privileged setup and live release operations still require
+qualification on a designated operator host before production use.
+
 ## Стратегическая цель · Rust-only runtime
 
 **PR #281 · 2026-12-18.** База `e217b56`. На `8622404` прошли [четыре задания CI](https://github.com/Joka-kun/mcp-lab/actions/runs/50343484411) и [Gitleaks](https://github.com/Joka-kun/mcp-lab/actions/runs/50343484404). Docker E2E проверяет патчи в изолированном Git-дереве с реальным Worker. Все семь сценариев прошли. В [матрице четырёх режимов](experiments/core-rs/tests/qualification/parity_matrix.json) для writable 84 PASS и 5 BLOCKED. Продление аренды проверено отдельно с Beads, создание и архивирование — с закреплённым OpenSpec во временном проекте. SSH-инвентаризация Docker и интерактивный sudo остаются вне изолированной проверки. Для слияния восстановлено обязательное имя проверки GitHub. Релиз требует повторной проверки main и отдельного подтверждения оператора перед переключением production.

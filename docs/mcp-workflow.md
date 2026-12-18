@@ -109,7 +109,7 @@ and obtain a new review on the resulting tree.
 For this repository only, use the operator checkout with an authenticated GitHub CLI after the Draft PR receipt exists. Run the following without flags for a read-only plan.
 
 ```sh
-python3 scripts/release-reviewed.py --run-id "$run" --base "$base" --head "$published" --tree "$verified_tree"
+experiments/core-rs/target/debug/release-reviewed --run-id "$run" --base "$base" --head "$published" --tree "$verified_tree"
 ```
 
 With approval, append `--confirm-merge` to mark a green draft ready and request a merge. Retry the read-only plan until both CI and Secret scan on the exact merge commit succeed. A changed main or different tree requires reconciliation. Append `--confirm-sync` on each authorized checkout to fast-forward a clean main. Verify the merged branch is removed after delivery. This helper requires GitHub merge commits with the approved base and PR head as parents.

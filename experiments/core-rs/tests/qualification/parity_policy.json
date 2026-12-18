@@ -1,0 +1,447 @@
+{
+  "codebase_index": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "codebase_search": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "codebase_status": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "codebase_trace": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "dev_claim": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_complete": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_context": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "dev_git_status": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "dev_handoff": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_heartbeat": {
+    "access": "Full",
+    "dependency": "bd",
+    "write": true
+  },
+  "dev_publish_export": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_publish_local": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_publish_preview": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "dev_queue": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "dev_read_file": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "dev_rebase": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_record_publication": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_results": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "dev_resume": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_review": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_session_open": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "dev_submit_patch": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "dev_task_complete": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "dev_task_create": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "dev_task_dependency": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "dev_task_search": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "dev_task_update": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "dev_tasks": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "dev_test_profiles": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "dev_workspace_context": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "developer_components": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "developer_skill_read": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "developer_skills_list": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "docker_inventory": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "documents_collections": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "documents_list": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "documents_read": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "host_add": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "host_diagnostics": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "host_remove": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "host_sudo": {
+    "access": "Full",
+    "dependency": "interactive_sudo",
+    "write": true
+  },
+  "host_targets": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "host_terminal": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "infrastructure_confirm": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "infrastructure_execute": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "infrastructure_plan": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "infrastructure_policy": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "infrastructure_reconcile": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "infrastructure_recovery": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "infrastructure_targets": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "lab_backup": {
+    "access": "Backup",
+    "dependency": null,
+    "write": true
+  },
+  "lab_status": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "lab_update_apply": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "lab_update_history": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "lab_update_preview": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "lab_update_rollback": {
+    "access": "Full",
+    "dependency": null,
+    "write": true
+  },
+  "lab_update_status": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "openspec_archive": {
+    "access": "FixtureWrite",
+    "dependency": "openspec",
+    "write": true
+  },
+  "openspec_create_change": {
+    "access": "FixtureWrite",
+    "dependency": "openspec",
+    "write": true
+  },
+  "openspec_instructions": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "openspec_list": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "openspec_read_artifact": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "openspec_show": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "openspec_validate": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "openspec_write_artifact": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "project_attach": {
+    "access": "ProjectAttach",
+    "dependency": null,
+    "write": false
+  },
+  "project_discover": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "project_git_branches": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "project_git_compare": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "project_git_history": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "project_git_inspect": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "project_git_merge_apply": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "project_git_merge_preview": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": false
+  },
+  "project_git_remotes": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "project_git_validate": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "project_import": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "project_list": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "project_move": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "workspace_list": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "workspace_metadata_status": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "workspace_migration_rollback": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "workspace_migration_status": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  },
+  "workspace_rename": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "workspace_repair": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "workspace_repair_preview": {
+    "access": "Full",
+    "dependency": null,
+    "write": false
+  },
+  "workspace_store_migrate": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "workspace_store_migration_preview": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": false
+  },
+  "workspace_unregister": {
+    "access": "FixtureWrite",
+    "dependency": null,
+    "write": true
+  },
+  "workspace_unregister_preview": {
+    "access": "ReadOnly",
+    "dependency": null,
+    "write": false
+  }
+}
