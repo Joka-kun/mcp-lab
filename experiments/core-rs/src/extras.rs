@@ -849,6 +849,9 @@ pub(super) fn openspec_archive(
         &["archive".into(), request.change.clone(), "--yes".into()],
         true,
     )?;
+    if output.returncode != 0 {
+        return Err("OpenSpec archive failed".into());
+    }
     Payload::object(output)
 }
 
@@ -881,8 +884,9 @@ pub(super) fn openspec_create_change(
     let selected = select(fixture, &request.workspace_id)
         .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
         .ok_or("OpenSpec is not initialized")?;
-    let change_dir = selected.openspec.subdir("changes")?.subdir(&request.change);
-    if change_dir.is_ok() {
+    let changes = selected.openspec.subdir("changes")?;
+    if let Some(existing) = changes.optional_subdir(&request.change)? {
+        existing.read_file(".openspec.yaml", MAX_ARTIFACT)?;
         return Payload::object(serde_json::json!({
             "created": false, "change": request.change, "path": format!("openspec/changes/{}", request.change),
         }));
@@ -919,7 +923,7 @@ pub(super) fn openspec_create_change(
         )
         .into());
     }
-    if !change_dir?.lexists(".openspec.yaml")? {
+    if !changes.subdir(&request.change)?.lexists(".openspec.yaml")? {
         return Err("OpenSpec did not create the requested change directory".into());
     }
     let stdout: String = output

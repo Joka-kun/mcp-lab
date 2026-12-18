@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: mcp-lab-ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     name: MCP Core and upstream contracts (Rust)
@@ -126,6 +126,17 @@ jobs:
           fi
           bwrap --version
           bwrap --help | grep -- --tmp-overlay
+          # Ubuntu restricts user namespaces via AppArmor. Grant the standard
+          # launcher userns permission only in this ephemeral GitHub-hosted VM.
+          if ! unshare --user --map-current-user --net -- true; then
+            test "${{ runner.environment }}" = github-hosted
+            sudo apparmor_parser -a <<'PROFILE'
+          abi <abi/4.0>,
+          profile mcp-ci-unshare /usr/bin/unshare flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          fi
           unshare --user --map-current-user --net -- bwrap --unshare-user --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true
       - name: Run Compose-up Docker E2E
         run: bash scripts/ci/docker_e2e.sh

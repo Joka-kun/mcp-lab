@@ -34,6 +34,11 @@ export FIXTURE_IMAGE_ID="sha256:$(printf '%064x' 1)"
 cat > "$tmp/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+# Only the image-selection scenario stubs the preceding Cargo checks.
+if [[ "$CARGO_CASE/$1" == image/test && -n "${MCP_LAB_PARITY_REPORT:-}" ]]; then
+    jq -n '{tool_count:89,summary:{total:89,failed:0},
+        tools:([range(89) | {key:tostring,value:{passed:true}}] | from_entries)}' > "$MCP_LAB_PARITY_REPORT"
+fi
 case "$CARGO_CASE/$1" in image/fmt|image/clippy|image/test) exit 0;; esac
 [[ "$1" == build && " $* " == *" --message-format=json-render-diagnostics "* ]]
 if [[ "$CARGO_CASE" == failure ]]; then exit 23; fi
