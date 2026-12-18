@@ -1447,6 +1447,44 @@ impl ServerHandler for Spike {
                 }
             }
         }
+        // A live full-read-only connection must reject writes before opening any state.
+        if self.observer.is_some()
+            && !writable
+            && (matches!(
+                params.name.as_ref(),
+                "dev_claim"
+                    | "dev_complete"
+                    | "dev_heartbeat"
+                    | "dev_publish_local"
+                    | "dev_publish_export"
+                    | "dev_rebase"
+                    | "dev_record_publication"
+                    | "dev_resume"
+                    | "dev_review"
+                    | "dev_submit_patch"
+                    | "infrastructure_plan"
+                    | "infrastructure_confirm"
+                    | "infrastructure_execute"
+                    | "infrastructure_recovery"
+                    | "infrastructure_reconcile"
+                    | "host_add"
+                    | "host_remove"
+                    | "host_sudo"
+                    | "lab_update_apply"
+                    | "lab_update_rollback"
+            ) || (params.name == "dev_handoff"
+                && params
+                    .arguments
+                    .as_ref()
+                    .and_then(|a| a.get("action"))
+                    .and_then(|v| v.as_str())
+                    != Some("read")))
+        {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "{unavailable}: this connection does not authorize the requested operation"
+            ))])
+            .into());
+        }
         if self
             .scope
             .as_ref()

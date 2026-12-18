@@ -188,11 +188,9 @@ fn validate_inputs(inputs: &Value, root: &Path) -> Result<Vec<PathBuf>, Failure>
             ));
         };
         let path = root.join(text);
-        if !Path::new(text)
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)))
-            || !path.starts_with(root)
-            || path.canonicalize().is_ok_and(|p| p != path)
+        let parts: Vec<_> = text.split('/').collect();
+        if !matches!(parts.as_slice(),["runs",id,"input"|"pack"|"job"] if !id.is_empty() && id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'))
+            || root.as_os_str().as_encoded_bytes().contains(&b',')
         {
             return Err(broker_error(
                 "denied",
@@ -228,8 +226,21 @@ fn stage_inputs(
                 broker_error("launch", format!("could not stage worker inputs: {e}"))
             })?;
         }
-        std::fs::copy(input, &dest)
-            .map_err(|e| broker_error("launch", format!("could not stage worker inputs: {e}")))?;
+        use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+        let fd = openat2(
+            CWD,
+            input,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+            ResolveFlags::NO_SYMLINKS,
+        )?;
+        let mut source = std::fs::File::from(fd);
+        let meta = source.metadata()?;
+        if !meta.is_file() || meta.len() > 128 * 1024 * 1024 {
+            return Err(broker_error("invalid", "invalid worker input"));
+        }
+        let mut dest = std::fs::File::create_new(dest)?;
+        std::io::copy(&mut source, &mut dest)?;
     }
     Ok(attempt_dir)
 }
@@ -1879,6 +1890,19 @@ mod tests {
             thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(broker.workers.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn restrict_worker_mount_to_run_artifacts() {
+        for name in [
+            "registry/registry.sqlite3",
+            "runs/../input",
+            "runs/id/secret",
+            "/runs/id/input",
+            "runs/id/../../job",
+        ] {
+            assert!(validate_inputs(&json!([name]), Path::new("/state")).is_err());
+        }
     }
 
     #[test]

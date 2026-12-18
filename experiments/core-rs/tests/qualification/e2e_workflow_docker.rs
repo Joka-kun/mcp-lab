@@ -68,29 +68,6 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// Build a self-contained Docker Worker image that prints the expected verified
-/// tree as its final `tree=<40 hex>` line, optionally sleeps and exits with the
-/// given code. The Broker runs it with `--pull=never`, so the base must be local.
-fn build_worker_image(tree: &str, sleep: u32, exit: u32, tag: &str) {
-    let dir = std::env::temp_dir().join(format!("mcp-lab-wf-image-{tag}"));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let dockerfile = format!(
-        "FROM alpine:3.20\nRUN printf '%s\\n' '#!/bin/sh' 'printf \"tree=%s\\n\" \"{tree}\"' 'if [ {sleep} -gt 0 ]; then sleep {sleep}; fi' 'exit {exit}' > /usr/bin/mcp-lab-worker && chmod 755 /usr/bin/mcp-lab-worker\n"
-    );
-    file(&dir.join("Dockerfile"), dockerfile);
-    let output = Command::new("docker")
-        .args(["build", "-q", "-t", tag, "-f", dir.join("Dockerfile").to_str().unwrap(), "."])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "worker image build failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 /// A disposable stack: private home, live registry, source repo, pinned bd,
 /// provisioned Beads store, real Broker and (optionally) the continuous worker.
 struct Stack {
@@ -104,10 +81,11 @@ struct Stack {
     broker: Option<Child>,
     worker: Option<Child>,
     image: String,
+    check: Value,
 }
 
 impl Stack {
-    fn new(worker: bool, tree: &str, sleep: u32, exit: u32) -> Self {
+    fn new(sleep: u32, exit: u32) -> Self {
         let home = tempfile::tempdir_in("/tmp").unwrap();
         private(home.path());
         let registry = home.path().join("registry");
@@ -118,7 +96,8 @@ impl Stack {
         // Live registry: schema v12 plus one registered workspace and project.
         let db_path = registry.join("state.sqlite3");
         let db = Connection::open(&db_path).unwrap();
-        db.execute_batch(include_str!("../../src/registry.sql")).unwrap();
+        db.execute_batch(include_str!("../../src/registry.sql"))
+            .unwrap();
         db.pragma_update(None, "user_version", 12).unwrap();
         let workspace_id = uuid::Uuid::new_v4().to_string();
         let project_id = uuid::Uuid::new_v4().to_string();
@@ -127,7 +106,19 @@ impl Stack {
         file(&repo.join("README.md"), "# Demo\nline one\nline two\n");
         git(&repo, &["init", "-q"]);
         git(&repo, &["add", "README.md"]);
-        git(&repo, &["-c", "user.name=E2E", "-c", "user.email=e2e@example.invalid", "commit", "-q", "-m", "base"]);
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.name=E2E",
+                "-c",
+                "user.email=e2e@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "base",
+            ],
+        );
         db.execute(
             "INSERT INTO workspaces(id,name,name_key,root_path,created_at) VALUES (?1,'Demo','demo',?2,'2026-01-01')",
             rusqlite::params![workspace_id, repo.to_str().unwrap()],
@@ -155,8 +146,15 @@ impl Stack {
         fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
         let init = Command::new(&bd_dst)
             .args([
-                "init", "--quiet", "--stealth", "--skip-agents", "--skip-hooks",
-                "--non-interactive", "--init-if-missing", "--prefix", "ml",
+                "init",
+                "--quiet",
+                "--stealth",
+                "--skip-agents",
+                "--skip-hooks",
+                "--non-interactive",
+                "--init-if-missing",
+                "--prefix",
+                "ml",
             ])
             .env("BEADS_DIR", &store)
             .current_dir(&store)
@@ -169,15 +167,23 @@ impl Stack {
         );
         // bd 1.4.0 does not persist --prefix; declare it like the owner path.
         let cfg = fs::read_to_string(store.join("config.yaml")).unwrap();
-        if !cfg.lines().any(|l| l.trim_start().starts_with("issue-prefix:")) {
-            fs::write(store.join("config.yaml"), format!("{cfg}\nissue-prefix: \"ml\"\n")).unwrap();
+        if !cfg
+            .lines()
+            .any(|l| l.trim_start().starts_with("issue-prefix:"))
+        {
+            fs::write(
+                store.join("config.yaml"),
+                format!("{cfg}\nissue-prefix: \"ml\"\n"),
+            )
+            .unwrap();
         }
-        let image = if worker {
-            let tag = format!("mcp-lab-wf-e2e-{}", uuid::Uuid::new_v4().simple());
-            build_worker_image(tree, sleep, exit, &tag);
-            tag
+        let image = std::env::var("MCP_LAB_E2E_IMAGE").expect("missing production image");
+        let check = if sleep > 0 {
+            json!(["/usr/bin/sleep", sleep.to_string()])
+        } else if exit != 0 {
+            json!(["/usr/bin/false"])
         } else {
-            "alpine:3.20".to_string()
+            json!(["/usr/bin/grep", "-q", "E2E PATCH", "README.md"])
         };
         Self {
             home,
@@ -190,18 +196,25 @@ impl Stack {
             broker: None,
             worker: None,
             image,
+            check,
         }
     }
 
     fn start_broker(&mut self) {
         let child = Command::new(env!("CARGO_BIN_EXE_mcp-lab-core-spike"))
             .args([
-                "broker", "run",
-                "--socket", self.socket.to_str().unwrap(),
-                "--execution-root", self.exec.to_str().unwrap(),
-                "--data-dir", self.data.to_str().unwrap(),
-                "--max-concurrent-workers", "1",
-                "--image", &self.image,
+                "broker",
+                "run",
+                "--socket",
+                self.socket.to_str().unwrap(),
+                "--execution-root",
+                self.exec.to_str().unwrap(),
+                "--data-dir",
+                self.data.to_str().unwrap(),
+                "--max-concurrent-workers",
+                "1",
+                "--image",
+                &self.image,
             ])
             .env("MCP_LAB_EXECUTION_MODE", "broker")
             .env("PATH", "/usr/bin:/bin")
@@ -220,10 +233,19 @@ impl Stack {
     fn start_worker(&mut self, stdin: bool) {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcp-lab-core-spike"));
         cmd.args([
-            "workflow", "worker", "--jobs", "0",
-            "--worker-image", &self.image,
-            "--executor", "/usr/bin/mcp-lab-worker",
+            "workflow",
+            "worker",
+            "--jobs",
+            "0",
+            "--worker-image",
+            &self.image,
         ])
+        .env("MCP_LAB_PROJECTS_ROOT", self.home.path().join("sources"))
+        .env("MCP_LAB_DEFAULT_TEST_PROFILE", "e2e")
+        .env(
+            "MCP_LAB_TEST_PROFILES_JSON",
+            json!({"e2e":{"worker_image":self.image,"check":self.check}}).to_string(),
+        )
         .env("MCP_LAB_STATE_DIR", &self.registry)
         .env("MCP_LAB_BROKER_SOCKET", &self.socket)
         .env("MCP_LAB_EXECUTION_ROOT", &self.exec)
@@ -248,7 +270,6 @@ impl Stack {
         Session::connect(cmd, &[], true)
     }
 
-
     /// Create a task in the native store and return its deterministic id.
     fn create_task(&self, s: &mut Session, key: &str) -> String {
         let created = self.call(
@@ -262,10 +283,7 @@ impl Stack {
     fn call(&self, s: &mut Session, name: &str, args: Value) -> Value {
         let reply = s.call(name, args);
         let result = &reply["result"];
-        assert!(
-            result["isError"] != true,
-            "{name} refused: {reply}"
-        );
+        assert!(result["isError"] != true, "{name} refused: {reply}");
         result["structuredContent"].clone()
     }
 
@@ -321,14 +339,31 @@ impl Stack {
             .unwrap();
         assert!(seed.status.success(), "index seed failed");
         let apply = Command::new("git")
-            .args(["-C", self.repo.to_str().unwrap(), "apply", "--cached", "-p1", "-"])
+            .args([
+                "-C",
+                self.repo.to_str().unwrap(),
+                "apply",
+                "--cached",
+                "-p1",
+                "-",
+            ])
             .env("GIT_INDEX_FILE", &index)
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
-        apply.stdin.as_ref().unwrap().write_all(patch.as_bytes()).unwrap();
+        apply
+            .stdin
+            .as_ref()
+            .unwrap()
+            .write_all(patch.as_bytes())
+            .unwrap();
         let out = apply.wait_with_output().unwrap();
-        assert!(out.status.success(), "patch apply failed: stdout={} stderr={}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "patch apply failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
         let tree = Command::new("git")
             .args(["-C", self.repo.to_str().unwrap(), "write-tree"])
             .env("GIT_INDEX_FILE", &index)
@@ -356,26 +391,25 @@ fn wait_for_status(stack: &Stack, run_id: &str, wanted: &[&str]) -> String {
         if wanted.contains(&status.as_str()) {
             return status;
         }
-        assert!(Instant::now() < deadline, "run never reached {wanted:?}: {status}");
+        assert!(
+            Instant::now() < deadline,
+            "run never reached {wanted:?}: {status}"
+        );
         thread::sleep(Duration::from_millis(100));
     }
 }
 
 /// The full 22-step TRUE-DOCKER happy path.
 #[test]
+#[ignore = "requires the Docker E2E job"]
 fn e2e_true_docker_workflow() {
     let _guard = docker_e2e_guard();
-    if !docker_ready() {
-        eprintln!("skipping TRUE-DOCKER e2e: docker unavailable");
-        return;
-    }
-    // Step 9-10 need the tree before dispatch, so compute it on a throwaway stack.
-    let probe = Stack::new(false, "", 0, 0);
-    let patch = probe.prepare_patch();
-    let tree = probe.expected_tree(&patch);
-    drop(probe);
+    assert!(docker_ready());
+    // Independently compute the expected tree. Only the patch reaches the worker.
+    let mut stack = Stack::new(0, 0);
+    let patch = stack.prepare_patch();
+    let tree = stack.expected_tree(&patch);
 
-    let mut stack = Stack::new(true, &tree, 0, 0);
     let mut s = stack.session();
     // Step 1-3: repo, workspace and project already registered by Stack::new.
     // Step 4: real Beads store provisioned by Stack::new.
@@ -404,10 +438,16 @@ fn e2e_true_docker_workflow() {
         "dev_read_file",
         json!({"workspace_id": stack.workspace_id, "path": "README.md"}),
     );
-    assert!(read["content"].as_str().unwrap().contains("line one"), "{read}");
-    // Step 9-10: submit the real unified diff prepared from the probe stack.
-    stack.call(&mut s, "dev_submit_patch",
-        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": patch}));
+    assert!(
+        read["content"].as_str().unwrap().contains("line one"),
+        "{read}"
+    );
+    // Step 9-10: submit the real unified diff prepared from the source repository.
+    stack.call(
+        &mut s,
+        "dev_submit_patch",
+        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": patch}),
+    );
     // Step 11: verify the run exists in SQLite after patch submission.
     assert_eq!(stack.run_status(&run_id), "submitted");
     // Step 12-14: continuous queue handler dispatches to the real Broker, which
@@ -427,11 +467,7 @@ fn e2e_true_docker_workflow() {
     assert_eq!(review["decision"], "approved", "{review}");
     assert_eq!(review["verified_tree"], tree, "{review}");
     // Step 17: publish preview.
-    let preview = stack.call(
-        &mut s,
-        "dev_publish_preview",
-        json!({"run_id": run_id}),
-    );
+    let preview = stack.call(&mut s, "dev_publish_preview", json!({"run_id": run_id}));
     assert_eq!(preview["preview"], true, "{preview}");
     // Step 18: publish to the throwaway repo (candidate branch on the workspace).
     let published = stack.call(
@@ -461,7 +497,11 @@ fn e2e_true_docker_workflow() {
     assert!(results.is_object(), "{results}");
     let db = Connection::open(stack.registry.join("state.sqlite3")).unwrap();
     let status: String = db
-        .query_row("SELECT status FROM workflow_runs WHERE id=?1", [&run_id], |r| r.get(0))
+        .query_row(
+            "SELECT status FROM workflow_runs WHERE id=?1",
+            [&run_id],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(status, "completed");
     let events: i64 = db
@@ -476,98 +516,114 @@ fn e2e_true_docker_workflow() {
 
 /// Bad patch: the worker verifies, review approves, but local publish fails.
 #[test]
+#[ignore = "requires the Docker E2E job"]
 fn e2e_true_docker_bad_patch() {
     let _guard = docker_e2e_guard();
-    if !docker_ready() {
-        return;
-    }
-    let probe = Stack::new(false, "", 0, 0);
-    let good = probe.prepare_patch();
-    let tree = probe.expected_tree(&good);
+    assert!(docker_ready());
     let bad = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n-MISSING CONTEXT LINE\n+added line\n";
-    drop(probe);
 
-    let mut stack = Stack::new(true, &tree, 0, 0);
+    let mut stack = Stack::new(0, 0);
     let mut s = stack.session();
     let task_id = stack.create_task(&mut s, "e2e-bad-0001");
     stack.call(&mut s, "dev_session_open", json!({}));
-    let claimed = stack.call(&mut s, "dev_claim",
-        json!({"task_id": task_id, "workspace_id": stack.workspace_id}));
+    let claimed = stack.call(
+        &mut s,
+        "dev_claim",
+        json!({"task_id": task_id, "workspace_id": stack.workspace_id}),
+    );
     let run_id = claimed["run_id"].as_str().unwrap().to_owned();
-    stack.call(&mut s, "dev_submit_patch",
-        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": bad}));
+    stack.call(
+        &mut s,
+        "dev_submit_patch",
+        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": bad}),
+    );
     stack.start_broker();
     stack.start_worker(false);
     let status = wait_for_status(&stack, &run_id, &["verified", "failed"]);
-    assert_eq!(status, "verified");
+    assert_eq!(status, "failed");
     let attempt = stack.current_attempt(&run_id);
-    let review = stack.call(&mut s, "dev_review",
-        json!({"run_id": run_id, "attempt_id": attempt}));
-    assert_eq!(review["decision"], "approved");
-    let reply = s.call("dev_publish_local",
-        json!({"run_id": run_id, "attempt_id": attempt, "confirmed": true}));
-    assert_eq!(reply["result"]["isError"], true, "bad patch published: {reply}");
+    let reply = s.call(
+        "dev_publish_local",
+        json!({"run_id": run_id, "attempt_id": attempt, "confirmed": true}),
+    );
+    assert_eq!(
+        reply["result"]["isError"], true,
+        "bad patch published: {reply}"
+    );
 }
 
 /// Failing tests: the worker exits non-zero, so the run fails and review refuses.
 #[test]
+#[ignore = "requires the Docker E2E job"]
 fn e2e_true_docker_failing_tests() {
     let _guard = docker_e2e_guard();
-    if !docker_ready() {
-        return;
-    }
-    let probe = Stack::new(false, "", 0, 0);
-    let patch = probe.prepare_patch();
-    let tree = probe.expected_tree(&patch);
-    drop(probe);
+    assert!(docker_ready());
+    let mut stack = Stack::new(0, 1);
+    let patch = stack.prepare_patch();
 
-    let mut stack = Stack::new(true, &tree, 0, 1);
     let mut s = stack.session();
     let task_id = stack.create_task(&mut s, "e2e-fail-0001");
     stack.call(&mut s, "dev_session_open", json!({}));
-    let claimed = stack.call(&mut s, "dev_claim",
-        json!({"task_id": task_id, "workspace_id": stack.workspace_id}));
+    let claimed = stack.call(
+        &mut s,
+        "dev_claim",
+        json!({"task_id": task_id, "workspace_id": stack.workspace_id}),
+    );
     let run_id = claimed["run_id"].as_str().unwrap().to_owned();
-    stack.call(&mut s, "dev_submit_patch",
-        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": patch}));
+    stack.call(
+        &mut s,
+        "dev_submit_patch",
+        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": patch}),
+    );
     stack.start_broker();
     stack.start_worker(false);
     let status = wait_for_status(&stack, &run_id, &["failed", "verified"]);
     assert_eq!(status, "failed");
     let attempt = stack.current_attempt(&run_id);
-    let reply = s.call("dev_review", json!({"run_id": run_id, "attempt_id": attempt}));
-    assert_eq!(reply["result"]["isError"], true, "review accepted a failed run: {reply}");
+    let reply = s.call(
+        "dev_review",
+        json!({"run_id": run_id, "attempt_id": attempt}),
+    );
+    assert_eq!(
+        reply["result"]["isError"], true,
+        "review accepted a failed run: {reply}"
+    );
 }
 
 /// Unavailable Broker: the worker's transport dispatch fails and the run is failed.
 #[test]
+#[ignore = "requires the Docker E2E job"]
 fn e2e_true_docker_unavailable_broker() {
     let _guard = docker_e2e_guard();
-    if !docker_ready() {
-        return;
-    }
-    let probe = Stack::new(false, "", 0, 0);
-    let patch = probe.prepare_patch();
-    let tree = probe.expected_tree(&patch);
-    drop(probe);
+    assert!(docker_ready());
+    let mut stack = Stack::new(0, 0);
+    let patch = stack.prepare_patch();
 
-    let mut stack = Stack::new(true, &tree, 0, 0);
     // No broker started.
     let mut s = stack.session();
     let task_id = stack.create_task(&mut s, "e2e-nb-0001");
     stack.call(&mut s, "dev_session_open", json!({}));
-    let claimed = stack.call(&mut s, "dev_claim",
-        json!({"task_id": task_id, "workspace_id": stack.workspace_id}));
+    let claimed = stack.call(
+        &mut s,
+        "dev_claim",
+        json!({"task_id": task_id, "workspace_id": stack.workspace_id}),
+    );
     let run_id = claimed["run_id"].as_str().unwrap().to_owned();
-    stack.call(&mut s, "dev_submit_patch",
-        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": patch}));
+    stack.call(
+        &mut s,
+        "dev_submit_patch",
+        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": patch}),
+    );
     stack.start_worker(false);
     let status = wait_for_status(&stack, &run_id, &["failed", "verified"]);
     assert_eq!(status, "failed");
     let db = Connection::open(stack.registry.join("state.sqlite3")).unwrap();
     let error: String = db
-        .query_row("SELECT json_extract(payload,'$.error') FROM workflow_runs WHERE id=?1",
-            [&run_id], |r| r.get(0))
+        .query_row(
+            "SELECT json_extract(payload,'$.error') FROM workflow_runs WHERE id=?1",
+            [&run_id],
+            |r| r.get(0),
+        )
         .unwrap();
     assert!(
         error.contains("No such file") || error.contains("broker") || error.contains("connection"),
@@ -575,35 +631,56 @@ fn e2e_true_docker_unavailable_broker() {
     );
 }
 
+fn wait_for_container(id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let out = Command::new("docker")
+            .args([
+                "ps",
+                "--no-trunc",
+                "--filter",
+                "name=mcp-lab-worker-",
+                "--format",
+                "{{.Command}}",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        if String::from_utf8_lossy(&out.stdout).contains(id) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no Docker worker for {id}");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
 /// Cancellation: SIGINT-equivalent stdin close stops the worker mid-run.
 #[test]
+#[ignore = "requires the Docker E2E job"]
 fn e2e_true_docker_cancellation() {
     let _guard = docker_e2e_guard();
-    if !docker_ready() {
-        return;
-    }
-    let probe = Stack::new(false, "", 0, 0);
-    let patch = probe.prepare_patch();
-    let tree = probe.expected_tree(&patch);
-    drop(probe);
+    assert!(docker_ready());
+    let mut stack = Stack::new(30, 0);
+    let patch = stack.prepare_patch();
 
-    let mut stack = Stack::new(true, &tree, 30, 0);
     let mut s = stack.session();
     let task_id = stack.create_task(&mut s, "e2e-cancel-0001");
     stack.call(&mut s, "dev_session_open", json!({}));
-    let claimed = stack.call(&mut s, "dev_claim",
-        json!({"task_id": task_id, "workspace_id": stack.workspace_id}));
+    let claimed = stack.call(
+        &mut s,
+        "dev_claim",
+        json!({"task_id": task_id, "workspace_id": stack.workspace_id}),
+    );
     let run_id = claimed["run_id"].as_str().unwrap().to_owned();
-    stack.call(&mut s, "dev_submit_patch",
-        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": patch}));
+    stack.call(
+        &mut s,
+        "dev_submit_patch",
+        json!({"run_id": run_id, "attempt_id": claimed["attempt_id"], "patch": patch}),
+    );
     stack.start_broker();
     stack.start_worker(true);
     // Wait until the worker is dispatched and sleeping, then close its stdin
     // to signal the coordinator to stop and cancel the in-flight worker.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while stack.run_status(&run_id) != "running" && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(50));
-    }
+    wait_for_container(&run_id);
     if let Some(child) = stack.worker.as_mut() {
         child.stdin.take();
     }
@@ -613,29 +690,31 @@ fn e2e_true_docker_cancellation() {
 
 /// Mid-run restart: kill the worker mid-run; the restarted worker recovers it.
 #[test]
+#[ignore = "requires the Docker E2E job"]
 fn e2e_true_docker_midrun_restart() {
     let _guard = docker_e2e_guard();
-    if !docker_ready() {
-        return;
-    }
-    let probe = Stack::new(false, "", 0, 0);
-    let tree = probe.expected_tree(&probe.prepare_patch());
-    drop(probe);
+    assert!(docker_ready());
 
-    let mut stack = Stack::new(true, &tree, 5, 0);
+    let mut stack = Stack::new(5, 0);
     let mut s = stack.session();
     let task_id = stack.create_task(&mut s, "e2e-restart-0001");
     stack.call(&mut s, "dev_session_open", json!({}));
-    let claimed = stack.call(&mut s, "dev_claim",
-        json!({"task_id": task_id, "workspace_id": stack.workspace_id}));
+    let claimed = stack.call(
+        &mut s,
+        "dev_claim",
+        json!({"task_id": task_id, "workspace_id": stack.workspace_id}),
+    );
     let run_id = claimed["run_id"].as_str().unwrap().to_owned();
+    let patch = stack.prepare_patch();
+    stack.call(
+        &mut s,
+        "dev_submit_patch",
+        json!({"run_id":run_id,"attempt_id":claimed["attempt_id"],"patch":patch}),
+    );
     stack.start_broker();
     stack.start_worker(false);
     // Kill the coordinator once the worker is dispatched and sleeping.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while stack.run_status(&run_id) != "running" && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(50));
-    }
+    wait_for_container(&run_id);
     if let Some(child) = stack.worker.as_mut() {
         let _ = child.kill();
         let _ = child.wait();
@@ -644,25 +723,51 @@ fn e2e_true_docker_midrun_restart() {
     // Restart the continuous worker; it must recover the running run.
     stack.start_worker(false);
     let status = wait_for_status(&stack, &run_id, &["verified", "failed"]);
-    assert_eq!(status, "verified");
-    assert!(stack.attempt_count(&run_id) >= 2, "restart did not add an attempt");
+    assert_eq!(
+        status,
+        "verified",
+        "{}",
+        Connection::open(stack.registry.join("state.sqlite3"))
+            .unwrap()
+            .query_row(
+                "SELECT payload FROM workflow_runs WHERE id=?1",
+                [&run_id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap()
+    );
+    assert!(
+        stack.attempt_count(&run_id) >= 4,
+        "restart did not add an attempt"
+    );
 }
 
 /// Concurrent claim of one task: exactly one agent wins the native Beads lease.
 #[test]
+#[ignore = "requires the Docker E2E job"]
 fn e2e_true_docker_concurrent_claim() {
     let _guard = docker_e2e_guard();
-    if !docker_ready() {
-        return;
-    }
-    let stack = Stack::new(false, "", 0, 0);
+    assert!(docker_ready());
+    let stack = Stack::new(0, 0);
     let mut a = stack.session();
     let mut b = stack.session();
     let task_id = stack.create_task(&mut a, "e2e-race-0001");
     let barrier = std::sync::Barrier::new(2);
     let (ra, rb) = thread::scope(|scope| {
-        let ha = scope.spawn(|| { barrier.wait(); a.call("dev_claim", json!({"task_id": task_id, "workspace_id": stack.workspace_id})) });
-        let hb = scope.spawn(|| { barrier.wait(); b.call("dev_claim", json!({"task_id": task_id, "workspace_id": stack.workspace_id})) });
+        let ha = scope.spawn(|| {
+            barrier.wait();
+            a.call(
+                "dev_claim",
+                json!({"task_id": task_id, "workspace_id": stack.workspace_id}),
+            )
+        });
+        let hb = scope.spawn(|| {
+            barrier.wait();
+            b.call(
+                "dev_claim",
+                json!({"task_id": task_id, "workspace_id": stack.workspace_id}),
+            )
+        });
         (ha.join().unwrap(), hb.join().unwrap())
     });
     let ok = |v: &Value| v["result"]["isError"] != true;

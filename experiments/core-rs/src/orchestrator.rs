@@ -548,18 +548,17 @@ fn process_run(
         LOCK_MODE,
     )?;
     flock(&fd, FlockOperation::LockExclusive)?;
-    // Attempt cap: a run that has already exhausted its attempts is not retried.
+    // Claim and patch revisions are not worker dispatch attempts.
     let attempts: usize = registry
         .read(|db, _| {
             db.query_row(
-                "SELECT json_array_length(payload, '$.attempts') FROM workflow_runs WHERE id=?1",
+                "SELECT count(*) FROM workflow_runs r, json_each(r.payload, '$.attempts') a WHERE r.id=?1 AND json_extract(a.value,'$.revision') IS NULL",
                 [run_id],
                 |r| r.get::<_, i64>(0),
             )
             .map(|v| v as usize)
             .map_err(|_| "attempt lookup failed".into())
-        })
-        .unwrap_or(0);
+        })?;
     if attempts >= ATTEMPT_CAP {
         return persist_result(registry, run_id, "failed", "attempt limit reached", None);
     }

@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const RUN_ID: &str = "abcdef0123456789abcdef0123456789";
 const WORKSPACE_ID: &str = "12345678-1234-4234-8234-123456789012";
@@ -85,15 +85,23 @@ impl Fixture {
         .unwrap();
         // The registry contract requires owner-private state and a maintenance
         // lock beside it, exactly as the qualification harness seeds them.
-        std::fs::set_permissions(state.join("state.sqlite3"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(
+            state.join("state.sqlite3"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
         std::fs::write(root.join("registry.maintenance.lock"), []).unwrap();
-        std::fs::set_permissions(root.join("registry.maintenance.lock"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(
+            root.join("registry.maintenance.lock"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
         drop(db);
         // Test double enforcing the Docker launch contract before exec'ing argv.
         let docker = bin.join("docker");
         std::fs::write(
             &docker,
-            "#!/bin/sh\nfor expected in run --rm --pull=never --network=none --cap-drop=ALL --security-opt=no-new-privileges; do\n  [ \"$1\" = \"$expected\" ] || exit 78\n  shift\ndone\ncase \"$1\" in --env=MCP_LAB_ATTEMPT_DIR=*) shift ;; *) exit 78 ;; esac\nfor expected in --cpus=1 --memory=2147483648 --pids-limit=64 --user=65532:65532; do\n  [ \"$1\" = \"$expected\" ] || exit 78\n  shift\ndone\ncase \"$1\" in --name=mcp-lab-worker-*) ;; *) exit 78 ;; esac\nshift\n[ \"$1\" = mcp-lab:local ] || exit 78\nshift\nexec \"$@\"\n",
+            "#!/bin/sh\nfor expected in run --rm --pull=never --network=none --cap-drop=ALL --security-opt=no-new-privileges; do\n  [ \"$1\" = \"$expected\" ] || exit 78\n  shift\ndone\ncase \"$1\" in --env=MCP_LAB_ATTEMPT_DIR=*) shift ;; *) exit 78 ;; esac\nfor expected in --cpus=1 --memory=2147483648 --pids-limit=64 --user=65532:65532; do\n  [ \"$1\" = \"$expected\" ] || exit 78\n  shift\ndone\ncase \"$1\" in --name=mcp-lab-worker-*) ;; *) exit 78 ;; esac\nshift\ncase \"$1\" in --mount=type=bind,src=*,dst=/attempt,readonly) shift ;; esac\n[ \"$1\" = mcp-lab:local ] || exit 78\nshift\nexec \"$@\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -203,7 +211,7 @@ fn raw_listener(fixture: &Fixture, respond: impl FnOnce(&mut UnixStream) + Send 
 #[test]
 fn run_reaches_terminal_state_over_real_broker() {
     let fixture = Fixture::new(true);
-    // Executor echoes the run id: worker exits 0 → broker 'done' → run 'verified'.
+    // Exit zero without a verified tree must fail closed.
     let output = fixture.run_worker(Some("/bin/echo"));
     assert!(
         output.status.success(),
@@ -212,8 +220,8 @@ fn run_reaches_terminal_state_over_real_broker() {
         String::from_utf8_lossy(&output.stderr)
     );
     let (status, payload) = fixture.run_state();
-    assert_eq!(status, "verified", "run stuck or failed: {payload}");
-    assert_eq!(payload["status"], "verified");
+    assert_eq!(status, "failed", "run stuck or failed: {payload}");
+    assert_eq!(payload["status"], "failed");
     // The broker audit must record the real workspace_id, not the run id.
     let db = Connection::open(fixture.tmp.path().join("data").join("broker.sqlite3")).unwrap();
     let workspace: String = db
@@ -252,9 +260,13 @@ fn fragmented_broker_response_is_reassembled() {
         .unwrap();
     assert!(output.status.success(), "{:?}", output.status);
     let (status, payload) = fixture.run_state();
-    assert_eq!(status, "verified", "run stuck or failed: {payload}");
+    assert_eq!(status, "failed", "run stuck or failed: {payload}");
     let stdout = payload["result"]["stdout"].as_str().unwrap();
-    assert_eq!(stdout.len(), BIG_OUTPUT, "fragmented response was truncated");
+    assert_eq!(
+        stdout.len(),
+        BIG_OUTPUT,
+        "fragmented response was truncated"
+    );
 }
 
 #[test]
@@ -262,7 +274,7 @@ fn unavailable_broker_fails_the_run_fast() {
     // No broker spawned: the socket path does not exist.
     let fixture = Fixture::new(false);
     let started = Instant::now();
-    let _output = fixture.run_worker(None);
+    let _output = fixture.run_worker(Some("/bin/echo"));
     assert!(
         started.elapsed() < Duration::from_secs(10),
         "worker blocked on an unavailable broker"
@@ -282,7 +294,7 @@ fn corrupt_frame_fails_the_run_without_hanging() {
         stream.write_all(b"not-json\n").unwrap();
     });
     let started = Instant::now();
-    let _output = fixture.run_worker(None);
+    let _output = fixture.run_worker(Some("/bin/echo"));
     assert!(started.elapsed() < Duration::from_secs(10));
     let (status, payload) = fixture.run_state();
     assert_eq!(status, "failed", "run stuck: {payload}");
@@ -301,7 +313,7 @@ fn silent_broker_triggers_the_client_deadline() {
     // not a premature close, is what fails the run.
     raw_listener(&fixture, |_stream| thread::sleep(Duration::from_secs(8)));
     let started = Instant::now();
-    let _output = fixture.run_worker(None);
+    let _output = fixture.run_worker(Some("/bin/echo"));
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(10),

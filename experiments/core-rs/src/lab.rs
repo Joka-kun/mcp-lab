@@ -835,6 +835,7 @@ pub(super) async fn lab_update_live(
         "lab_update_status" => lab_update_status().await,
         "lab_update_preview" => lab_update_preview(args.clone()).await,
         "lab_update_apply" => lab_update_apply(args.clone()).await,
+        "lab_update_rollback" => lab_update_rollback(args.clone()).await,
         "lab_update_history" => lab_update_history(args.clone()).await,
         _ => Err(LabError("unsupported update action").into()),
     }

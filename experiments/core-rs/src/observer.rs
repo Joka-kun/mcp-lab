@@ -343,10 +343,6 @@ impl Observer {
         } else {
             None
         };
-        eprintln!(
-            "mcp-lab debug: configured workspace_reads={workspace_reads} sources={:?}",
-            sources.is_some()
-        );
         Ok(Self {
             sources,
             registry,
@@ -453,7 +449,11 @@ impl Observer {
     pub(super) fn update_tool(name: &str) -> bool {
         matches!(
             name,
-            "lab_update_status" | "lab_update_preview" | "lab_update_apply" | "lab_update_history"
+            "lab_update_status"
+                | "lab_update_preview"
+                | "lab_update_apply"
+                | "lab_update_rollback"
+                | "lab_update_history"
         )
     }
 
@@ -469,6 +469,7 @@ impl Observer {
                 | "project_discover"
                 | "lab_update_preview"
                 | "lab_update_apply"
+                | "lab_update_rollback"
                 | "lab_update_history"
                 | "lab_backup"
         )
@@ -998,7 +999,10 @@ impl Observer {
                     version.unwrap_or(0),
                 )
             }
-            "lab_update_status" | "lab_update_preview" | "lab_update_apply"
+            "lab_update_status"
+            | "lab_update_preview"
+            | "lab_update_apply"
+            | "lab_update_rollback"
             | "lab_update_history" => {
                 tokio::runtime::Handle::current().block_on(lab::lab_update_live(name, args))
             }

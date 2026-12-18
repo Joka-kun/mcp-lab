@@ -35,6 +35,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+mkdir -p "$state/native-dl"
+docker run --rm --network none --entrypoint cat "$image" /opt/mcp-lab/components/beads/1.4.0/linux_amd64/bin/bd > "$state/native-dl/bd"
+PI_SCRATCH_DIR="$state" MCP_LAB_E2E_IMAGE="$image" cargo +1.99.1 test --locked --manifest-path experiments/core-rs/Cargo.toml --test qualification e2e_workflow_docker:: -- --ignored --test-threads=1
+rm -f "$state/native-dl/bd"
+rmdir "$state/native-dl"
+
 docker run --rm --network none --read-only --cap-drop ALL --user "$(id -u):$(id -g)" \
     -v "$state:/state" "$image" registry init
 # Two independent approved Beads attempts on the same registered HEAD.

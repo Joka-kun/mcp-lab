@@ -501,8 +501,11 @@ pub(super) fn dev_publish_local(
         &patch,
         &branch,
         &verified_tree,
-        receipt["base_commit"]
-            .as_str()
+        receipt["attempts"]
+            .as_array()
+            .and_then(|a| a.last())
+            .and_then(|a| a["base_commit"].as_str())
+            .or_else(|| receipt["base_commit"].as_str())
             .ok_or("missing verified base")?,
     )?;
     update_run(fixture, run_id, "published", |value| {
@@ -774,6 +777,7 @@ pub(super) fn dev_submit_patch(
     let _ = opt_str(args, "session_token")?;
     let run = load_run(fixture, run_id)?;
     require_status(&run, "running")?;
+    require_attempt(&run, attempt_id)?;
     let revision = run.attempts().len() as i64 + 1;
     update_run(fixture, run_id, "submitted", |value| {
         let mut attempts = value["attempts"].as_array().cloned().unwrap_or_default();

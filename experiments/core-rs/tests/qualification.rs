@@ -13,12 +13,12 @@ use std::{
 
 #[path = "qualification/beads.rs"]
 mod beads;
+#[path = "qualification/e2e_workflow_docker.rs"]
+mod e2e_workflow_docker;
 #[path = "qualification/live.rs"]
 mod live;
 #[path = "qualification/matrix.rs"]
 mod matrix;
-#[path = "qualification/e2e_workflow_docker.rs"]
-mod e2e_workflow_docker;
 
 fn private(path: &Path) {
     fs::create_dir_all(path).unwrap();
