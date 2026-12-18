@@ -1477,6 +1477,377 @@ impl ServerHandler for Spike {
             };
             return Ok(result.into());
         }
+        // Live dispatch for the tools the observer does not special-case. Reach
+        // the same handlers as the fixture path, backed by the live registry and
+        // source scope instead of a disposable fixture.
+        if let Some(obs) = self.observer.clone() {
+            let writable = self.writable;
+            let fixture = match obs.live_fixture(writable) {
+                Ok(fixture) => fixture,
+                Err(_) => {
+                    return Ok(
+                        CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                    )
+                }
+            };
+            let args = params.arguments.clone().unwrap_or_default();
+            // LIVE never mutates the registry: the unqualified dev-workflow
+            // mutations are rejected with invalid_params, mirroring the live
+            // rejection rather than dispatching to a fixture-only handler.
+            if matches!(
+                read,
+                FixtureTool::DevHandoff
+                    | FixtureTool::DevHeartbeat
+                    | FixtureTool::DevReview
+                    | FixtureTool::DevPublishLocal
+                    | FixtureTool::DevPublishExport
+            ) {
+                return Err(ErrorData::invalid_params(
+                    "unexpected observation arguments",
+                    None,
+                ));
+            }
+            let task: Option<Result<Payload, Failure>> = match read {
+                FixtureTool::DevSessionOpen => {
+                    if params.arguments.as_ref().is_some_and(|args| !args.is_empty()) {
+                        return Err(ErrorData::invalid_params(
+                            "dev_session_open takes no arguments",
+                            None,
+                        ));
+                    }
+                    None
+                }
+                FixtureTool::DevReadFile => blocking!(move || {
+                    let workspace_id = workspace_argument(&args)?;
+                    let query = workspace_files::Query::parse(&args)?;
+                    workspace_files::read(&fixture, workspace_id, query)
+                }),
+                FixtureTool::DevClaim => {
+                    blocking!(move || dev_workflow::dev_claim(&fixture, &args))
+                }
+                FixtureTool::DevComplete => {
+                    blocking!(move || dev_workflow::dev_complete(&fixture, &args))
+                }
+                FixtureTool::DevHandoff => {
+                    blocking!(move || dev_workflow::dev_handoff(&fixture, &args))
+                }
+                FixtureTool::DevHeartbeat => {
+                    blocking!(move || dev_workflow::dev_heartbeat(&fixture, &args))
+                }
+                FixtureTool::DevPublishExport => {
+                    blocking!(move || dev_workflow::dev_publish_export(&fixture, &args))
+                }
+                FixtureTool::DevPublishLocal => {
+                    blocking!(move || dev_workflow::dev_publish_local(&fixture, &args))
+                }
+                FixtureTool::DevRebase => {
+                    blocking!(move || dev_workflow::dev_rebase(&fixture, &args))
+                }
+                FixtureTool::DevRecordPublication => blocking!(move || {
+                    dev_workflow::dev_record_publication(&fixture, &args)
+                }),
+                FixtureTool::DevResume => {
+                    blocking!(move || dev_workflow::dev_resume(&fixture, &args))
+                }
+                FixtureTool::DevReview => {
+                    blocking!(move || dev_workflow::dev_review(&fixture, &args))
+                }
+                FixtureTool::DevSubmitPatch => {
+                    blocking!(move || dev_workflow::dev_submit_patch(&fixture, &args))
+                }
+                FixtureTool::DevTasks => blocking!(move || dev_tasks::dev_tasks(&fixture, args)),
+                FixtureTool::DevTaskSearch => {
+                    blocking!(move || dev_tasks::dev_task_search(&fixture, args))
+                }
+                FixtureTool::DevTaskCreate => {
+                    blocking!(move || dev_tasks::dev_task_create(&fixture, args))
+                }
+                FixtureTool::DevTaskUpdate => {
+                    blocking!(move || dev_tasks::dev_task_update(&fixture, args))
+                }
+                FixtureTool::DevTaskComplete => {
+                    blocking!(move || dev_tasks::dev_task_complete(&fixture, args))
+                }
+                FixtureTool::DevTaskDependency => {
+                    blocking!(move || dev_tasks::dev_task_dependency(&fixture, args))
+                }
+                FixtureTool::HostAdd => {
+                    let Ok(target) = arg_string(&args, "target") else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    let Ok(ssh) = arg_string(&args, "ssh") else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || infrastructure::host_add(&target, &ssh))
+                }
+                FixtureTool::HostRemove => {
+                    let Ok(target) = arg_string(&args, "target") else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    let Ok(confirmed) = arg_bool(&args, "confirmed", false) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || infrastructure::host_remove(&target, confirmed))
+                }
+                FixtureTool::HostTerminal => {
+                    let Ok(request) = serde_json::from_value::<infrastructure::TerminalRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || infrastructure::host_terminal(&request))
+                }
+                FixtureTool::HostSudo => {
+                    let Ok(request) = serde_json::from_value::<infrastructure::SudoRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || infrastructure::host_sudo(&request))
+                }
+                FixtureTool::InfrastructurePlan => {
+                    let Ok(request) = serde_json::from_value::<infrastructure::PlanRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || infrastructure::infrastructure_plan(&request))
+                }
+                FixtureTool::InfrastructureConfirm => {
+                    let Ok(request) = serde_json::from_value::<infrastructure::ConfirmRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || infrastructure::infrastructure_confirm(&request))
+                }
+                FixtureTool::InfrastructureRecovery => {
+                    let Ok(request) = serde_json::from_value::<infrastructure::RecoveryRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || infrastructure::infrastructure_recovery(&request))
+                }
+                FixtureTool::InfrastructureExecute => {
+                    let plan_id = arg_string(&args, "plan_id")?;
+                    blocking!(move || infrastructure::infrastructure_execute(&plan_id))
+                }
+                FixtureTool::InfrastructureReconcile => {
+                    blocking!(infrastructure::infrastructure_reconcile)
+                }
+                FixtureTool::OpenspecArchive => {
+                    let Ok(request) = serde_json::from_value::<extras::ArchiveRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || extras::openspec_archive(&fixture, &request))
+                }
+                FixtureTool::OpenspecCreateChange => {
+                    let Ok(request) = serde_json::from_value::<extras::CreateChangeRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || extras::openspec_create_change(&fixture, &request))
+                }
+                FixtureTool::OpenspecWriteArtifact => {
+                    let Ok(request) = serde_json::from_value::<extras::WriteArtifactRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || extras::openspec_write_artifact(&fixture, &request))
+                }
+                FixtureTool::ProjectAttach => {
+                    reject_undeclared(
+                        &args,
+                        &["name", "path"],
+                        "project tool accepts only declared arguments",
+                    )?;
+                    let Ok(request) = serde_json::from_value::<project_catalog::Attach>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || project_catalog::attach(&fixture, &request))
+                }
+                FixtureTool::ProjectGitMergePreview => {
+                    let Ok(request) = serde_json::from_value::<extras::MergePreviewRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || {
+                        extras::project_git_merge_preview(&fixture, &request)
+                    })
+                }
+                FixtureTool::ProjectGitMergeApply => {
+                    let plan_id = arg_string(&args, "plan_id")?;
+                    let confirmed = arg_bool(&args, "confirmed", false)?;
+                    blocking!(move || {
+                        extras::project_git_merge_apply(&fixture, &plan_id, confirmed)
+                    })
+                }
+                FixtureTool::ProjectImport => {
+                    let Ok(request) = serde_json::from_value::<extras::ImportRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || extras::project_import(&fixture, &request))
+                }
+                FixtureTool::ProjectMove => {
+                    let Ok(request) = serde_json::from_value::<extras::MoveRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || extras::project_move(&fixture, &request))
+                }
+                FixtureTool::WorkspaceRepairPreview => {
+                    let Ok(request) = serde_json::from_value::<extras::RepairPreviewRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || {
+                        extras::workspace_repair_preview(&fixture, &request)
+                    })
+                }
+                FixtureTool::WorkspaceRepair => {
+                    let Ok(request) = serde_json::from_value::<extras::RepairRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || extras::workspace_repair(&fixture, &request))
+                }
+                FixtureTool::WorkspaceStoreMigrate => {
+                    reject_undeclared(
+                        &args,
+                        &["workspace_id", "preview_sha256", "confirmed"],
+                        "workspace_store_migrate accepts only declared arguments",
+                    )?;
+                    reject_missing_required(
+                        &args,
+                        &["workspace_id", "preview_sha256"],
+                        "workspace_store_migrate requires workspace_id and preview_sha256",
+                    )?;
+                    let Ok(request) = serde_json::from_value::<extras::StoreMigrateRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || extras::workspace_store_migrate(&fixture, &request))
+                }
+                FixtureTool::WorkspaceMigrationRollback => {
+                    reject_undeclared(
+                        &args,
+                        &["workspace_id", "confirmed"],
+                        "workspace_migration_rollback accepts only declared arguments",
+                    )?;
+                    reject_missing_required(
+                        &args,
+                        &["workspace_id"],
+                        "workspace_migration_rollback requires workspace_id",
+                    )?;
+                    let workspace_id = arg_string(&args, "workspace_id")?;
+                    let confirmed = arg_bool(&args, "confirmed", false)?;
+                    blocking!(move || {
+                        extras::workspace_migration_rollback(&fixture, &workspace_id, confirmed)
+                    })
+                }
+                FixtureTool::WorkspaceUnregister => {
+                    let Ok(request) = serde_json::from_value::<extras::UnregisterRequest>(
+                        serde_json::Value::Object(args),
+                    ) else {
+                        return Ok(
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)]).into(),
+                        );
+                    };
+                    blocking!(move || extras::workspace_unregister(&fixture, &request))
+                }
+                FixtureTool::CodebaseIndex => blocking!(move || {
+                    let workspace_id = arg_string(&args, "workspace_id")?;
+                    let expected_head_sha = arg_string(&args, "expected_head_sha")?;
+                    let coverage_paths = arg_string_list(&args, "coverage_paths")?;
+                    let mode = codebase_docs::defaulted(&args, codebase_docs::INDEX_MODE)?;
+                    let reuse_fresh = arg_bool(&args, "reuse_fresh", false)?;
+                    codebase_docs::codebase_index(
+                        &fixture,
+                        &workspace_id,
+                        &expected_head_sha,
+                        coverage_paths,
+                        mode,
+                        reuse_fresh,
+                    )
+                }),
+                _ => None,
+            };
+            if let Some(task) = task {
+                let result = match task {
+                    Ok(payload) => payload.into_result(),
+                    Err(error) => {
+                        if error.downcast_ref::<extras::ReceiptAbsent>().is_some() {
+                            return Err(ErrorData::invalid_params(
+                                "workspace_migration_rollback requires a recorded migration",
+                                None,
+                            ));
+                        }
+                        if let Some(domain) = error.downcast_ref::<extras::OptInRequired>() {
+                            CallToolResult::error(vec![ContentBlock::text(format!(
+                                "{unavailable}: {domain}"
+                            ))])
+                        } else {
+                            // Match the fixture path: handler failures surface the
+                            // bare tool error, never the validator detail suffix.
+                            CallToolResult::error(vec![ContentBlock::text(unavailable)])
+                        }
+                    }
+                };
+                return Ok(result.into());
+            }
+        }
         if let Some(obs) = self.observer.clone()
             && !matches!(read, FixtureTool::DevSessionOpen)
         {

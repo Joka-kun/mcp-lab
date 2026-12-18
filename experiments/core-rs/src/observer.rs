@@ -1,7 +1,7 @@
 //! Operator-selected registry access. Never open live state as a Fixture.
 use crate::{
     Failure, Payload, broker_health,
-    fixture::{Directory, checked_path},
+    fixture::{Directory, Fixture, Live, checked_path},
     inventory, lab,
     resource_report::observe_registry,
 };
@@ -323,6 +323,23 @@ impl Observer {
             sources,
             registry,
             socket_dir: socket.parent().ok_or("missing socket directory")?.into(),
+        })
+    }
+
+    /// Build a live-backed Fixture for the fall-through live dispatch. The
+    /// registry root and source scope are pinned from the observer; no
+    /// disposable directory is opened.
+    pub(super) fn live_fixture(&self, writable: bool) -> Result<Fixture<'static>, Failure> {
+        let root = operator_directory(&self.registry.path, true)?;
+        let sources = self
+            .sources
+            .as_ref()
+            .map(|(base, dir)| (base.clone(), dir.clone()));
+        Fixture::live(Live {
+            registry_path: self.registry.path.clone(),
+            root,
+            writable,
+            sources,
         })
     }
 

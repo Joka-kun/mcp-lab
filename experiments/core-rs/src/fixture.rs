@@ -62,6 +62,20 @@ pub(super) struct Fixture<'a> {
     root: Directory,
     writable: bool,
     rollback_snapshot: bool,
+    // Live-mode backing. When present, database()/write()/root()/path() and the
+    // workspace resolvers operate on the observer's live registry and sources
+    // instead of a disposable fixture directory.
+    live: Option<Live>,
+}
+
+/// Owned live-state backing for a Fixture. The registry directory and the
+/// operator-selected source scope are pinned at construction so every live
+/// handler read/write targets the SAME live state the observer guards.
+pub(super) struct Live {
+    pub(super) registry_path: PathBuf,
+    pub(super) root: Directory,
+    pub(super) writable: bool,
+    pub(super) sources: Option<(PathBuf, Directory)>,
 }
 
 impl<'a> Fixture<'a> {
@@ -81,6 +95,19 @@ impl<'a> Fixture<'a> {
         Ok(fixture)
     }
 
+    /// Construct a live-backed Fixture from the observer's pinned registry and
+    /// source scope. The returned Fixture never opens a disposable directory.
+    /// `path` is a placeholder: live dispatch reads the registry path through
+    /// `path()`/`root()` and the workspace resolvers branch on `live`.
+    pub(super) fn live(live: Live) -> Result<Self, Failure> {
+        Ok(Self {
+            path: Path::new(""),
+            root: live.root.clone(),
+            writable: live.writable,
+            rollback_snapshot: false,
+            live: Some(live),
+        })
+    }
     fn open_scoped(path: &'a Path, writable: bool, under_tmp: bool) -> Result<Self, Failure> {
         if !path.is_absolute() || path == Path::new("/") {
             return Err("expected a private fixture directory".into());
@@ -119,15 +146,22 @@ impl<'a> Fixture<'a> {
             root,
             writable,
             rollback_snapshot: false,
+            live: None,
         })
     }
 
     pub(super) fn path(&self) -> &Path {
-        self.path
+        match &self.live {
+            Some(live) => &live.registry_path,
+            None => self.path,
+        }
     }
 
     pub(super) fn root(&self) -> &Directory {
-        &self.root
+        match &self.live {
+            Some(live) => &live.root,
+            None => &self.root,
+        }
     }
 
     pub(super) fn workspace_is_dir(&self, path: &Path) -> Result<bool, Failure> {
@@ -137,6 +171,42 @@ impl<'a> Fixture<'a> {
     // Open exactly one registered child path by descriptor, never scan or walk
     // through a link. O_PATH does not read a directory or block on a FIFO.
     pub(super) fn workspace_directory(&self, path: &Path) -> Result<Option<Directory>, Failure> {
+        if let Some(live) = &self.live {
+            let (base, sources) = live
+                .sources
+                .as_ref()
+                .ok_or("missing live source scope")?;
+            let relative = path
+                .strip_prefix(base)
+                .map_err(|_| "workspace path is outside the live source scope")?;
+            let mut parts = relative.components().peekable();
+            let mut parent = None;
+            if parts.peek().is_none() {
+                return Err("expected a registered workspace below the live source root".into());
+            }
+            while let Some(part) = parts.next() {
+                let Component::Normal(part) = part else {
+                    return Err("invalid registered workspace path".into());
+                };
+                let at = parent.as_ref().unwrap_or(sources);
+                let Ok(fd) = openat(
+                    &at.0,
+                    part,
+                    OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                ) else {
+                    return Ok(None);
+                };
+                match FileType::from_raw_mode(fstat(&fd)?.st_mode) {
+                    FileType::Directory => parent = Some(Directory(fd)),
+                    FileType::Symlink if parts.peek().is_some() => {
+                        return Err("workspace path contains an intermediate link".into());
+                    }
+                    _ => return Ok(None),
+                }
+            }
+            return Ok(parent);
+        }
         let relative = path
             .strip_prefix(self.path)
             .map_err(|_| "workspace path is outside the private fixture")?;
@@ -289,6 +359,9 @@ impl<'a> Fixture<'a> {
     }
 
     pub(super) fn database_with_wait(&self, busy_wait: Duration) -> Result<Connection, Failure> {
+        if let Some(live) = &self.live {
+            return live_database(&live.registry_path, false, busy_wait);
+        }
         if self.writable {
             return self.open_writable_database(false, busy_wait);
         }
@@ -363,6 +436,9 @@ impl<'a> Fixture<'a> {
         write: bool,
         busy_wait: Duration,
     ) -> Result<Connection, Failure> {
+        if let Some(live) = &self.live {
+            return live_database(&live.registry_path, true, busy_wait);
+        }
         let stat = statat(&self.root.0, WRITABLE_DATABASE, AtFlags::SYMLINK_NOFOLLOW)?;
         require_regular(&stat, MAX_SNAPSHOT)?;
         require_owner_only(&stat)?;
@@ -418,6 +494,44 @@ impl<'a> Fixture<'a> {
     }
 }
 
+/// Open the live registry's state.sqlite3 for a live-backed Fixture. Mirrors
+/// the observer's read/write PRAGMAs and schema gate without a disposable dir.
+fn live_database(
+    registry_path: &Path,
+    write: bool,
+    busy_wait: Duration,
+) -> Result<Connection, Failure> {
+    let path = registry_path.join("state.sqlite3");
+    let flags = if write {
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW
+    };
+    let db = Connection::open_with_flags(&path, flags)?;
+    db.busy_timeout(busy_wait)?;
+    if write {
+        db.execute_batch(
+            "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+        )?;
+        if db.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))? != "delete" {
+            return Err("expected DELETE journal mode".into());
+        }
+    } else {
+        db.execute_batch(
+            "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA query_only=ON;",
+        )?;
+    }
+    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != SCHEMA {
+        return Err("invalid live registry".into());
+    }
+    Ok(db)
+}
+impl Clone for Directory {
+    fn clone(&self) -> Self {
+        // Duplicate the pinned directory FD so the live backing owns its own.
+        Self(rustix::io::dup(self.0.as_fd()).expect("duplicate pinned directory fd"))
+    }
+}
 pub(super) struct Directory(OwnedFd);
 
 impl Directory {
