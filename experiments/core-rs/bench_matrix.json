@@ -14,7 +14,326 @@
     "document_entries": 179,
     "ignored_suffixes": 4500
   },
-  "python_comparison": "pending: src/mcp_lab oracle removed on this branch; Rust-only absolutes",
+  "python_comparison": {
+    "status": "measured",
+    "python": {
+      "workspace_list": {
+        "latency_ms": {
+          "p50_ms": 9.0508,
+          "p95_ms": 9.4151,
+          "p99_ms": 23.8206
+        },
+        "rounds": 40,
+        "throughput_ops_per_s": 106.75,
+        "peak_rss_kib": 92436,
+        "idle_cpu_pct": 0.0,
+        "concurrency": {
+          "1": {
+            "n": 3,
+            "requests_per_second": 76356.42,
+            "p50_ms": 9.4079,
+            "p95_ms": 20.7008,
+            "p99_ms": 20.7008
+          },
+          "4": {
+            "n": 12,
+            "requests_per_second": 75475.78,
+            "p50_ms": 47.4479,
+            "p95_ms": 55.3063,
+            "p99_ms": 55.4473
+          },
+          "16": {
+            "n": 48,
+            "requests_per_second": 57541.5,
+            "p50_ms": 219.4778,
+            "p95_ms": 281.1017,
+            "p99_ms": 289.2803
+          }
+        }
+      },
+      "documents_list": {
+        "latency_ms": {
+          "p50_ms": 11.682,
+          "p95_ms": 12.1884,
+          "p99_ms": 13.5414
+        },
+        "rounds": 40,
+        "throughput_ops_per_s": 84.93,
+        "peak_rss_kib": 83168,
+        "idle_cpu_pct": 0.0,
+        "concurrency": {
+          "1": {
+            "n": 3,
+            "requests_per_second": 85212.95,
+            "p50_ms": 11.707,
+            "p95_ms": 11.893,
+            "p99_ms": 11.893
+          },
+          "4": {
+            "n": 12,
+            "requests_per_second": 64451.36,
+            "p50_ms": 60.6262,
+            "p95_ms": 65.3069,
+            "p99_ms": 65.4597
+          },
+          "16": {
+            "n": 48,
+            "requests_per_second": 66822.69,
+            "p50_ms": 237.7037,
+            "p95_ms": 240.6263,
+            "p99_ms": 240.9219
+          }
+        }
+      },
+      "dev_queue": {
+        "latency_ms": {
+          "p50_ms": 1.133,
+          "p95_ms": 1.3894,
+          "p99_ms": 1.6756
+        },
+        "rounds": 40,
+        "throughput_ops_per_s": 852.7,
+        "peak_rss_kib": 85228,
+        "idle_cpu_pct": 0.0,
+        "concurrency": {
+          "1": {
+            "n": 3,
+            "requests_per_second": 839572.54,
+            "p50_ms": 1.1611,
+            "p95_ms": 1.2939,
+            "p99_ms": 1.2939
+          },
+          "4": {
+            "n": 12,
+            "requests_per_second": 766054.2,
+            "p50_ms": 4.6838,
+            "p95_ms": 5.5654,
+            "p99_ms": 5.6587
+          },
+          "16": {
+            "n": 48,
+            "requests_per_second": 694244.09,
+            "p50_ms": 20.6932,
+            "p95_ms": 23.6958,
+            "p99_ms": 23.8504
+          }
+        }
+      },
+      "dev_task_search": {
+        "latency_ms": {
+          "p50_ms": 25.1818,
+          "p95_ms": 35.0294,
+          "p99_ms": 40.2198
+        },
+        "rounds": 40,
+        "throughput_ops_per_s": 37.36,
+        "peak_rss_kib": 85112,
+        "idle_cpu_pct": 0.0,
+        "concurrency": {
+          "1": {
+            "n": 3,
+            "requests_per_second": 39212.7,
+            "p50_ms": 25.1636,
+            "p95_ms": 26.1826,
+            "p99_ms": 26.1826
+          },
+          "4": {
+            "n": 12,
+            "requests_per_second": 127007.13,
+            "p50_ms": 30.9589,
+            "p95_ms": 31.744,
+            "p99_ms": 31.8551
+          },
+          "16": {
+            "n": 48,
+            "requests_per_second": 236731.5,
+            "p50_ms": 66.115,
+            "p95_ms": 69.2573,
+            "p99_ms": 69.431
+          }
+        }
+      },
+      "codebase_index": {
+        "latency_ms": {
+          "p50_ms": 132.8298,
+          "p95_ms": 136.498,
+          "p99_ms": 146.8062
+        },
+        "rounds": 40,
+        "throughput_ops_per_s": 7.66,
+        "peak_rss_kib": 84356,
+        "idle_cpu_pct": 0.0,
+        "concurrency": {
+          "1": {
+            "n": 3,
+            "requests_per_second": 7904.41,
+            "p50_ms": 124.9979,
+            "p95_ms": 130.2084,
+            "p99_ms": 130.2084
+          },
+          "4": {
+            "n": 12,
+            "requests_per_second": 7891.68,
+            "p50_ms": 376.0355,
+            "p95_ms": 506.3717,
+            "p99_ms": 514.3486
+          },
+          "16": {
+            "n": 48,
+            "requests_per_second": 7780.16,
+            "p50_ms": 1145.1907,
+            "p95_ms": 2036.3764,
+            "p99_ms": 2076.9124
+          }
+        }
+      },
+      "registry_cli": {
+        "latency_ms": {
+          "p50_ms": 37.2466,
+          "p95_ms": 39.1806,
+          "p99_ms": 39.6661
+        },
+        "rounds": 40,
+        "throughput_ops_per_s": 26.68,
+        "peak_rss_kib": 20212,
+        "idle_cpu_pct": null,
+        "concurrency": null
+      },
+      "catalog_startup": {
+        "initialize_ms": {
+          "p50_ms": 364.8192,
+          "p95_ms": 372.1249,
+          "p99_ms": 401.3574
+        },
+        "initialize_and_list_ms": {
+          "p50_ms": 367.7074,
+          "p95_ms": 375.1044,
+          "p99_ms": 404.3519
+        },
+        "rounds": 40,
+        "tools": 89,
+        "peak_rss_kib": 84056,
+        "idle_cpu_pct": null,
+        "concurrency": null
+      }
+    },
+    "paired": {
+      "workspace_list": {
+        "rust": {
+          "p50_ms": 3.9525,
+          "p95_ms": 4.9769,
+          "p99_ms": 5.7381,
+          "throughput_ops_per_s": 243.81,
+          "peak_rss_kib": 16888
+        },
+        "python": {
+          "p50_ms": 9.0508,
+          "p95_ms": 9.4151,
+          "p99_ms": 23.8206,
+          "throughput_ops_per_s": 106.75,
+          "peak_rss_kib": 92436
+        },
+        "rust_speedup_p50": 0.44
+      },
+      "documents_list": {
+        "rust": {
+          "p50_ms": 3.2142,
+          "p95_ms": 3.5901,
+          "p99_ms": 4.4995,
+          "throughput_ops_per_s": 304.4,
+          "peak_rss_kib": 13280
+        },
+        "python": {
+          "p50_ms": 11.682,
+          "p95_ms": 12.1884,
+          "p99_ms": 13.5414,
+          "throughput_ops_per_s": 84.93,
+          "peak_rss_kib": 83168
+        },
+        "rust_speedup_p50": 0.28
+      },
+      "dev_queue": {
+        "rust": {
+          "p50_ms": 0.3527,
+          "p95_ms": 0.5421,
+          "p99_ms": 1.145,
+          "throughput_ops_per_s": 2550.96,
+          "peak_rss_kib": 13852
+        },
+        "python": {
+          "p50_ms": 1.133,
+          "p95_ms": 1.3894,
+          "p99_ms": 1.6756,
+          "throughput_ops_per_s": 852.7,
+          "peak_rss_kib": 85228
+        },
+        "rust_speedup_p50": 0.31
+      },
+      "dev_task_search": {
+        "rust": {
+          "p50_ms": 0.5104,
+          "p95_ms": 0.7537,
+          "p99_ms": 0.9779,
+          "throughput_ops_per_s": 1815.82,
+          "peak_rss_kib": 13532
+        },
+        "python": {
+          "p50_ms": 25.1818,
+          "p95_ms": 35.0294,
+          "p99_ms": 40.2198,
+          "throughput_ops_per_s": 37.36,
+          "peak_rss_kib": 85112
+        },
+        "rust_speedup_p50": 0.02
+      },
+      "codebase_index": {
+        "rust": {
+          "p50_ms": 49.2636,
+          "p95_ms": 75.4138,
+          "p99_ms": 76.4554,
+          "throughput_ops_per_s": 19.27,
+          "peak_rss_kib": 14008
+        },
+        "python": {
+          "p50_ms": 132.8298,
+          "p95_ms": 136.498,
+          "p99_ms": 146.8062,
+          "throughput_ops_per_s": 7.66,
+          "peak_rss_kib": 84356
+        },
+        "rust_speedup_p50": 0.37
+      },
+      "registry_cli": {
+        "rust": {
+          "p50_ms": 1.9293,
+          "p95_ms": 2.007,
+          "p99_ms": 2.0411,
+          "throughput_ops_per_s": 522.3,
+          "peak_rss_kib": 9624
+        },
+        "python": {
+          "p50_ms": 37.2466,
+          "p95_ms": 39.1806,
+          "p99_ms": 39.6661,
+          "throughput_ops_per_s": 26.68,
+          "peak_rss_kib": 20212
+        },
+        "rust_speedup_p50": 0.05
+      },
+      "catalog_startup": {
+        "rust": {
+          "initialize_p50_ms": 1.1115,
+          "initialize_and_list_p50_ms": 1.7863,
+          "peak_rss_kib": 10936
+        },
+        "python": {
+          "initialize_p50_ms": 364.8192,
+          "initialize_and_list_p50_ms": 367.7074,
+          "peak_rss_kib": 84056
+        }
+      }
+    }
+  },
   "operations": {
     "workspace_list": {
       "latency_ms": {

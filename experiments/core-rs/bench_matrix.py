@@ -308,7 +308,55 @@ def catalog_startup_operation(env):
             "idle_cpu_pct": None, "concurrency": None}
 
 
+def _paired(rust_ops, py_ops):
+    """Per-op Rust-vs-Python p50/p95/p99/throughput/RSS and Rust p50 speedup."""
+    paired = {}
+    for name, rust in rust_ops.items():
+        py = py_ops.get(name)
+        if py is None:
+            paired[name] = {"rust": rust, "python": None}
+            continue
+        if name == "catalog_startup":
+            paired[name] = {
+                "rust": {"initialize_p50_ms": rust["initialize_ms"]["p50_ms"],
+                         "initialize_and_list_p50_ms": rust["initialize_and_list_ms"]["p50_ms"],
+                         "peak_rss_kib": rust["peak_rss_kib"]},
+                "python": {"initialize_p50_ms": py["initialize_ms"]["p50_ms"],
+                           "initialize_and_list_p50_ms": py["initialize_and_list_ms"]["p50_ms"],
+                           "peak_rss_kib": py["peak_rss_kib"]},
+            }
+            continue
+        rl, pl = rust["latency_ms"], py["latency_ms"]
+        paired[name] = {
+            "rust": {"p50_ms": rl["p50_ms"], "p95_ms": rl["p95_ms"], "p99_ms": rl["p99_ms"],
+                     "throughput_ops_per_s": rust["throughput_ops_per_s"],
+                     "peak_rss_kib": rust["peak_rss_kib"]},
+            "python": {"p50_ms": pl["p50_ms"], "p95_ms": pl["p95_ms"], "p99_ms": pl["p99_ms"],
+                       "throughput_ops_per_s": py["throughput_ops_per_s"],
+                       "peak_rss_kib": py["peak_rss_kib"]},
+            "rust_speedup_p50": round(rl["p50_ms"] / pl["p50_ms"], 2) if pl["p50_ms"] else None,
+        }
+    return paired
+
+
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--merge-python", action="store_true",
+        help="merge an existing bench_matrix_python.json into bench_matrix.json without re-running Rust")
+    args = parser.parse_args()
+    py_path = HERE / "bench_matrix_python.json"
+    if args.merge_python:
+        base = json.loads((HERE / "bench_matrix.json").read_text())
+        py = json.loads(py_path.read_text())
+        base["python_comparison"] = {
+            "status": "measured", "python": py["operations"],
+            "paired": _paired(base["operations"], py["operations"])}
+        out = HERE / "bench_matrix.json"
+        out.write_text(json.dumps(base, indent=2, ensure_ascii=False) + "\n")
+        print(f"merged python comparison into {out}")
+        return
     if not RUST.exists():
         raise SystemExit(f"missing Rust binary: {RUST} (run cargo +1.99.1 build --release --locked)")
     operations = {}
@@ -326,12 +374,18 @@ def main():
             strict=False)
         operations["registry_cli"] = registry_cli_operation(env)
         operations["catalog_startup"] = catalog_startup_operation(env)
+    if py_path.exists():
+        py = json.loads(py_path.read_text())
+        comparison = {"status": "measured", "python": py["operations"],
+                      "paired": _paired(operations, py["operations"])}
+    else:
+        comparison = "pending: run bench_matrix_python.py to fill the Python column"
     report = {
         "binary": str(RUST), "rounds": ROUNDS, "warmup": WARM,
         "concurrency_sweep": list(CONCURRENCY), "fixture": {
             "workspaces": 1000, "workflow_runs": 200, "beads_tasks": 200,
             "document_entries": 179, "ignored_suffixes": 4500},
-        "python_comparison": "pending: src/mcp_lab oracle removed on this branch; Rust-only absolutes",
+        "python_comparison": comparison,
         "operations": operations,
     }
     out = HERE / "bench_matrix.json"
