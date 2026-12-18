@@ -688,3 +688,45 @@ fn rollback_refuses_concurrent_migration_lock_without_side_effects() {
     );
     assert!(!is_error, "rollback after unlock failed: {detail}");
 }
+
+#[test]
+fn forward_migration_survives_process_exit_across_both_stores() {
+    for point in [
+        "apply-beads-quarantine",
+        "apply-beads-publish",
+        "apply-specs-quarantine",
+        "apply-specs-publish",
+        "apply-before-receipt",
+        "apply-after-receipt",
+        "apply-before-commit",
+        "apply-after-commit",
+    ] {
+        let fixture = Fixture::new();
+        let beads = fixture.ws().join(".beads");
+        fs::create_dir_all(beads.join("embeddeddolt")).unwrap();
+        fs::write(beads.join("config.yaml"), b"fixture: true\n").unwrap();
+        fs::write(beads.join("embeddeddolt/data"), b"beads original").unwrap();
+        let mut server = Server::start(&fixture, Some(point));
+        let args = json!({"workspace_id":WORKSPACE_ID,"preview_sha256":preview_sha(&mut server),"confirmed":true});
+        server.send(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"workspace_store_migrate","arguments":args}}));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while server.child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "{point}");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(server.child.wait().unwrap().code(), Some(86), "{point}");
+        let mut retry = Server::start(&fixture, None);
+        let (error, result) = retry.call(3, "workspace_store_migrate", args);
+        assert!(!error, "{point}: {result}");
+        let (error, result) = retry.call(
+            4,
+            "workspace_migration_rollback",
+            json!({"workspace_id":WORKSPACE_ID,"confirmed":true}),
+        );
+        assert!(!error, "{point}: {result}");
+        assert_eq!(
+            fs::read(beads.join("embeddeddolt/data")).unwrap(),
+            b"beads original"
+        );
+    }
+}

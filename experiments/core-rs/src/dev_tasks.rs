@@ -221,7 +221,16 @@ fn fixture_store_lock(parent: &Directory) -> Result<StoreLock, Failure> {
         Mode::empty(),
     )?);
     crate::fixture::require_owner_only(&fstat(&file)?)?;
-    file.try_lock()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
     Ok(StoreLock(file))
 }
 
@@ -340,6 +349,7 @@ impl Store {
             }
             output.sync_all()?;
             drop(output);
+            crate::extras::fixture_crash("task-before-rename");
             renameat(store.fd(), &name, store.fd(), "issues.json")?;
             Ok(())
         };

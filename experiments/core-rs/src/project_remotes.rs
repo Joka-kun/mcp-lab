@@ -200,6 +200,32 @@ pub(super) fn read(
     })
 }
 
+// A prefix covers a contiguous lexical interval. Once nested intervals
+// are removed, only the immediate predecessor can match a URL.
+enum Rewrites<'a> {
+    Small(Vec<&'a str>),
+    Sorted(Vec<&'a str>),
+}
+impl<'a> Rewrites<'a> {
+    fn new(mut values: Vec<&'a str>) -> Self {
+        if values.len() <= 16 {
+            return Self::Small(values);
+        }
+        values.sort_unstable();
+        values.dedup_by(|next, prev| next.starts_with(*prev));
+        Self::Sorted(values)
+    }
+    fn matches(&self, url: &str) -> bool {
+        match self {
+            Self::Small(values) => values.iter().any(|p| url.starts_with(p)),
+            Self::Sorted(values) => values
+                .partition_point(|p| *p <= url)
+                .checked_sub(1)
+                .is_some_and(|i| url.starts_with(values[i])),
+        }
+    }
+}
+
 pub(super) fn project(
     mut run: impl FnMut(&[&str], Duration) -> Result<Output, Failure>,
 ) -> Result<Vec<Remote>, Failure> {
@@ -268,6 +294,7 @@ pub(super) fn project(
             .and_then(|output| output.stdout.strip_suffix('\n').map(redact))
             .unwrap_or_else(|| REDACTED.into())
     };
+    let rewrites = Rewrites::new(prefixes);
     Ok(remotes
         .into_iter()
         .take(MAX_REMOTES)
@@ -279,7 +306,7 @@ pub(super) fn project(
                         && urls.push.is_none_or(|url| !url.is_empty())
                         && !std::iter::once(fetch)
                             .chain(urls.push)
-                            .any(|url| prefixes.iter().any(|prefix| url.starts_with(prefix))) =>
+                            .any(|url| rewrites.matches(url)) =>
                 {
                     let fetch_url = redact(fetch);
                     let push_url = match urls.push {
@@ -302,6 +329,28 @@ pub(super) fn project(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rewrite_index_matches_linear_scan() {
+        let mut prefixes = vec![
+            "ssh:", "ssh://", "git@", "git@x", "https://", "é", "a", "aa", "a/b", "b", "br", "bx",
+            "c", "d", "e", "f", "g", "z", "a", "xyz", "",
+        ];
+        while !prefixes.is_empty() {
+            let index = Rewrites::new(prefixes.clone());
+            for url in [
+                "", "0", "ssh://x", "git@x", "git", "https://", "éx", "a!", "ab", "bb", "br", "by",
+                "zz", "xyza",
+            ] {
+                assert_eq!(
+                    index.matches(url),
+                    prefixes.iter().any(|p| url.starts_with(p)),
+                    "{url}"
+                );
+            }
+            prefixes.pop();
+        }
+    }
 
     #[test]
     fn identical_fetch_and_push_keep_redaction() {

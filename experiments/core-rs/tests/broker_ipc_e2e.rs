@@ -282,7 +282,10 @@ fn unavailable_broker_fails_the_run_fast() {
     let (status, payload) = fixture.run_state();
     assert_eq!(status, "failed", "run stuck: {payload}");
     assert!(
-        payload["error"].as_str().unwrap().contains("No such file"),
+        payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("broker connect failed: Unavailable"),
         "unexpected transport error: {payload}"
     );
 }

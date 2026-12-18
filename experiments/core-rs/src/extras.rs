@@ -2091,6 +2091,7 @@ pub(super) fn project_git_merge_apply(
         return Err(error);
     }
 
+    fixture_crash("merge-after-ref");
     finish_merge_apply(fixture, plan_id, plan, &branch, &commit, "created")
 }
 
@@ -2123,10 +2124,22 @@ fn catalog_import_lock(parent: &Directory) -> Result<std::fs::File, Failure> {
 
 // The catalog parent is already pinned and owner-checked. Resolve cleanup
 // relative to that live descriptor, never through a replaceable catalog path.
-fn import_staging_path(parent: &Directory, leaf: &str) -> PathBuf {
-    PathBuf::from(format!("/proc/self/fd/{}", parent.fd().as_raw_fd())).join(leaf)
+fn cleanup_import(parent: &Directory, name: &str) -> Result<(), Failure> {
+    if !parent.lexists(name)? {
+        return Ok(());
+    }
+    let fd = crate::store_migration::pin(parent.fd(), Path::new(name))?;
+    if FileType::from_raw_mode(fstat(&fd)?.st_mode) != FileType::Directory {
+        unlinkat(parent.fd(), name, AtFlags::empty())?;
+        fsync(parent.closed_subdir(Path::new("."))?.fd())?;
+        return Ok(());
+    }
+    crate::store_migration::remove_pinned_tree(parent, name, &fd)
 }
-
+fn dir_identity(dir: &Directory) -> Result<serde_json::Value, Failure> {
+    let info = fstat(dir.fd())?;
+    Ok(serde_json::json!([info.st_dev, info.st_ino]))
+}
 fn cleanup_stale_imports(parent: &Directory) -> Result<(), Failure> {
     for entry in parent.entries()? {
         let entry = entry?;
@@ -2144,15 +2157,7 @@ fn cleanup_stale_imports(parent: &Directory) -> Result<(), Failure> {
         {
             continue;
         }
-        let path = import_staging_path(parent, name);
-        match fs::remove_dir_all(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
-                fs::remove_file(path)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
+        cleanup_import(parent, name)?;
     }
     Ok(())
 }
@@ -2208,11 +2213,7 @@ impl<'a> ImportStaging<'a> {
             )?;
             self.published = false;
         }
-        match fs::remove_dir_all(import_staging_path(self.parent, &self.staging_leaf)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        cleanup_import(self.parent, &self.staging_leaf)?;
         self.committed = true;
         Ok(())
     }
@@ -2375,6 +2376,29 @@ pub(super) fn project_import(
         .parent()
         .ok_or("import destination has no parent")?;
     let _catalog_lock = catalog_import_lock(&target.parent)?;
+    let _move_lock = migration_lock(fixture)?;
+    let journal = format!(
+        "import-{}.pending",
+        sha256_hex(target.path.as_os_str().as_encoded_bytes())
+    );
+    let pending = read_intent(fixture.root(), &journal)?;
+    if let Some(record) = &pending {
+        if record["source"] != request.source
+            || record["commit"] != source_commit
+            || record["name"] != display
+            || record["target"] != serde_json::to_value(&target.path)?
+        {
+            return Err("pending import request changed".into());
+        }
+        if target.parent.lexists(&target.leaf)? {
+            let existing = target.parent.closed_subdir(Path::new(&target.leaf))?;
+            if record["identity"] != dir_identity(&existing)? {
+                return Err("pending import destination changed".into());
+            }
+        } else {
+            clear_intent(fixture.root(), &journal)?;
+        }
+    }
     cleanup_stale_imports(&target.parent)?;
     let mut staging_guard = None;
     let (result, imported_gitdir) = if target.parent.lexists(&target.leaf)? {
@@ -2508,6 +2532,11 @@ pub(super) fn project_import(
         if root_commit != source_commit {
             return Err("imported history does not match the source repository".into());
         }
+        write_intent(
+            fixture.root(),
+            &journal,
+            serde_json::json!({"source":request.source,"commit":source_commit,"target":target.path,"name":display,"identity":dir_identity(&staging_dir)?}),
+        )?;
         rename_noreplace(
             &target.parent,
             staging_leaf.as_str(),
@@ -2515,6 +2544,8 @@ pub(super) fn project_import(
             target.leaf.as_str(),
         )?;
         guard.published = true;
+        fsync(target.parent.closed_subdir(Path::new("."))?.fd())?;
+        fixture_crash("import-after-rename");
         let target_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
         let gitdir = target_dir.closed_subdir(Path::new(".git"))?;
         if !gitdir.same_directory(&staging_gitdir)? {
@@ -2566,6 +2597,9 @@ pub(super) fn project_import(
     };
     if let Some(guard) = staging_guard.as_mut() {
         guard.commit();
+    }
+    if fixture.root().lexists(&journal)? {
+        clear_intent(fixture.root(), &journal)?;
     }
     let mut result = result.as_object().cloned().unwrap_or_default();
     result.insert(
@@ -2647,8 +2681,83 @@ pub(super) fn project_move(
         return Err("project move requires explicit confirmation".into());
     }
     fixture.require_writable()?;
-    let repo = resolve_repo(fixture, &request.workspace_id)?;
+    check_workspace_id(&request.workspace_id)?;
+    let _move_lock = migration_lock(fixture)?;
     let target = catalog_target(fixture, &request.destination, true)?;
+    let _target_lock = std::fs::File::from(openat(
+        target.parent.fd(),
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    _target_lock.try_lock()?;
+    let journal = format!("move-{}.pending", request.workspace_id);
+    if let Some(intent) = read_intent(fixture.root(), &journal)? {
+        let registered: String = fixture.database()?.query_row(
+            "SELECT root_path FROM workspaces WHERE id=?1",
+            [&request.workspace_id],
+            |row| row.get(0),
+        )?;
+        let source = intent["source"].as_str().ok_or("missing move source")?;
+        if intent["target"] != serde_json::to_value(&target.path)?
+            || intent["workspace"] != request.workspace_id
+        {
+            return Err("pending move request changed".into());
+        }
+        let original = catalog_target(fixture, source, false)?;
+        if target.parent.lexists(&target.leaf)? {
+            let dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
+            if dir_identity(&dir)? != intent["identity"]
+                || original.parent.lexists(&original.leaf)?
+            {
+                return Err("pending move destination changed".into());
+            }
+            let git = dir.closed_subdir(Path::new(".git"))?;
+            let head = sha(&git_checked_worktree(
+                &target.path,
+                &git,
+                &dir,
+                &["rev-parse", "HEAD"],
+            )?)?;
+            if intent["head"] != head {
+                return Err("pending move HEAD changed".into());
+            }
+            if Path::new(&registered) == target.path {
+                let root = sha(git_checked_worktree(
+                    &target.path,
+                    &git,
+                    &dir,
+                    &["rev-list", "--max-parents=0", "HEAD"],
+                )?
+                .split_whitespace()
+                .next()
+                .ok_or("missing Git root")?)?;
+                clear_intent(fixture.root(), &journal)?;
+                return Payload::object(
+                    serde_json::json!({"status":"moved","workspace_id":request.workspace_id,"path":registered,"root_commit":root}),
+                );
+            }
+            if registered != source {
+                return Err("pending move registration changed".into());
+            }
+            rename_noreplace(
+                &target.parent,
+                &target.leaf,
+                &original.parent,
+                &original.leaf,
+            )?;
+            fsync(target.parent.closed_subdir(Path::new("."))?.fd())?;
+            fsync(original.parent.closed_subdir(Path::new("."))?.fd())?;
+        }
+        if registered != source
+            || dir_identity(&original.parent.closed_subdir(Path::new(&original.leaf))?)?
+                != intent["identity"]
+        {
+            return Err("pending move source changed".into());
+        }
+        clear_intent(fixture.root(), &journal)?;
+    }
+    let repo = resolve_repo(fixture, &request.workspace_id)?;
     if target.parent.lexists(&target.leaf)? || target.path.starts_with(&repo.root) {
         return Err("move destination exists or is within the source".into());
     }
@@ -2718,6 +2827,14 @@ pub(super) fn project_move(
             }
         }
 
+        write_intent(
+            fixture.root(),
+            &journal,
+            serde_json::json!({
+                "workspace": repo.id, "source": repo.root, "target": target.path,
+                "head": head, "identity": dir_identity(&source_dir)?
+            }),
+        )?;
         rename_noreplace(
             &source_parent,
             source_leaf,
@@ -2725,6 +2842,9 @@ pub(super) fn project_move(
             target.leaf.as_str(),
         )?;
         guard.moved = true;
+        fsync(source_parent.closed_subdir(Path::new("."))?.fd())?;
+        fsync(target.parent.closed_subdir(Path::new("."))?.fd())?;
+        fixture_crash("move-after-rename");
 
         let moved_dir = target.parent.closed_subdir(Path::new(&target.leaf))?;
         let moved_gitdir = moved_dir.closed_subdir(Path::new(".git"))?;
@@ -2786,6 +2906,8 @@ pub(super) fn project_move(
     let root_commit = match moved_root_commit {
         Ok(root_commit) => {
             guard.commit();
+            fixture_crash("move-after-commit");
+            clear_intent(fixture.root(), &journal)?;
             root_commit
         }
         Err(error) => {
@@ -3002,9 +3124,21 @@ fn migration_publication_failure(
     }
 }
 
+#[cfg(test)]
 fn quarantine_verified_stage(
     fixture: &Fixture<'_>,
     source: &Path,
+    quarantine: &Path,
+    staged: &Path,
+    kind_name: &str,
+    snapshot: &str,
+) -> Result<(), Failure> {
+    let pinned = crate::store_migration::MigrationSource::open(fixture, source)?;
+    quarantine_pinned(fixture, &pinned, quarantine, staged, kind_name, snapshot)
+}
+fn quarantine_pinned(
+    fixture: &Fixture<'_>,
+    pinned: &crate::store_migration::MigrationSource,
     quarantine: &Path,
     staged: &Path,
     kind_name: &str,
@@ -3021,7 +3155,7 @@ fn quarantine_verified_stage(
             format!("{kind_name} changed while staging").into(),
         ));
     }
-    crate::store_migration::rename_path(fixture, source, quarantine).map_err(preserve)?;
+    pinned.quarantine(fixture, quarantine).map_err(preserve)?;
     // The source might have changed after the copy was verified. Do not
     // publish a stale copy or delete any tree in that case.
     let original_digest =
@@ -3112,7 +3246,7 @@ fn prepare_migration_receipt(
         }
         parent = child;
     }
-    if parent.lexists("receipt.json")? {
+    if parent.lexists("receipt.json")? && !parent.lexists("apply.pending")? {
         return Err("this workspace already has a recorded migration".into());
     }
     if parent.lexists("rollback")? {
@@ -3162,10 +3296,34 @@ pub(super) fn publish_new_file(
         let _ = unlinkat(&parent, &temporary, AtFlags::empty());
     }
     result?;
-    fsync(&parent)?;
+    fsync(openat(
+        &parent,
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?)?;
     Ok(())
 }
 
+fn read_intent(parent: &Directory, name: &str) -> Result<Option<serde_json::Value>, Failure> {
+    parent
+        .optional_private_file(name, crate::migration_receipt::MAX_RECEIPT)?
+        .map(|b| Ok(serde_json::from_slice(&b)?))
+        .transpose()
+}
+fn write_intent(parent: &Directory, name: &str, value: serde_json::Value) -> Result<(), Failure> {
+    let bytes = crate::json_bytes_bounded(
+        &value,
+        crate::migration_receipt::MAX_RECEIPT as usize,
+        false,
+    )?;
+    publish_new_file(parent.fd(), name, &bytes)
+}
+fn clear_intent(parent: &Directory, name: &str) -> Result<(), Failure> {
+    unlinkat(parent.fd(), name, AtFlags::empty())?;
+    fsync(parent.closed_subdir(Path::new("."))?.fd())?;
+    Ok(())
+}
 pub(super) fn workspace_store_migrate(
     fixture: &Fixture<'_>,
     request: &StoreMigrateRequest,
@@ -3183,7 +3341,22 @@ pub(super) fn workspace_store_migrate(
     }
     fixture.require_writable()?;
     let _migration_lock = migration_lock(fixture)?;
-    let (plan, root) = migrate_plan(fixture, &request.workspace_id)?;
+    check_workspace_id(&request.workspace_id)?;
+    let pending = match fixture
+        .root()
+        .closed_subdir(&Path::new("state/migrated").join(&request.workspace_id))
+    {
+        Ok(parent) => read_intent(&parent, "apply.pending")?,
+        Err(e) if e.downcast_ref::<Errno>() == Some(&Errno::NOENT) => None,
+        Err(e) => return Err(e),
+    };
+    let (plan, root) = if let Some(intent) = &pending {
+        let plan = intent["plan"].clone();
+        let root = crate::store_migration::validate_resume(fixture, &request.workspace_id, &plan)?;
+        (plan, root)
+    } else {
+        migrate_plan(fixture, &request.workspace_id)?
+    };
     let digest = plan
         .get("preview_sha256")
         .and_then(|v| v.as_str())
@@ -3191,17 +3364,32 @@ pub(super) fn workspace_store_migrate(
     if digest != request.preview_sha256 {
         return Err("stale migration preview; preview the workspace again".into());
     }
+    let receipt_parent = prepare_migration_receipt(fixture, &request.workspace_id)?;
     let receipt_dir = fixture
         .path()
         .join("state")
         .join("migrated")
         .join(&request.workspace_id);
-    let receipt_parent = prepare_migration_receipt(fixture, &request.workspace_id)?;
     let state = fixture.path().join("state");
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| format!("{}Z", d.as_micros()))
         .unwrap_or_else(|_| "0Z".into());
+    let stamp = if let Some(intent) = &pending {
+        let stamp = intent["stamp"].as_str().ok_or("missing migration stamp")?;
+        stamp
+            .strip_suffix('Z')
+            .ok_or("invalid migration stamp")?
+            .parse::<u64>()?;
+        stamp.to_owned()
+    } else {
+        write_intent(
+            &receipt_parent,
+            "apply.pending",
+            serde_json::json!({"plan":plan,"stamp":stamp}),
+        )?;
+        stamp
+    };
     let kinds = plan
         .get("kinds")
         .and_then(|v| v.as_array())
@@ -3223,12 +3411,33 @@ pub(super) fn workspace_store_migrate(
         } else {
             root.join(format!("openspec.migrated-{stamp}"))
         };
-        if crate::store_migration::path_exists(fixture, &quarantine)? {
-            return Err("a quarantined directory with this name already exists".into());
+        use crate::store_migration::{MigrationSource, path_exists};
+        if path_exists(fixture, &quarantine)? {
+            if pending.is_none() || path_exists(fixture, &source)? {
+                return Err("conflicting quarantine".into());
+            }
+            MigrationSource::open(fixture, &quarantine)?.verify(beads, snapshot)?;
+        } else {
+            let pinned = MigrationSource::open(fixture, &source)?;
+            pinned.verify(beads, snapshot)?;
+            if pending.is_none()
+                || !match path_exists(fixture, &staged) {
+                    Ok(found) => found,
+                    Err(e) if e.downcast_ref::<Errno>() == Some(&Errno::NOENT) => false,
+                    Err(e) => return Err(e),
+                }
+            {
+                crate::store_migration::copy_tree_path(fixture, &source, &staged, beads, snapshot)?;
+            }
+            quarantine_pinned(fixture, &pinned, &quarantine, &staged, kind_name, snapshot)?;
+            fixture_crash(&format!("apply-{kind_name}-quarantine"));
         }
-        crate::store_migration::copy_tree_path(fixture, &source, &staged, beads, snapshot)?;
-        quarantine_verified_stage(fixture, &source, &quarantine, &staged, kind_name, snapshot)?;
-        publish_migration_stage(fixture, &source, &quarantine, &staged, &target)?;
+        if pending.is_none() || !path_exists(fixture, &target)? {
+            publish_migration_stage(fixture, &source, &quarantine, &staged, &target)?;
+            fixture_crash(&format!("apply-{kind_name}-publish"));
+        } else if path_exists(fixture, &staged)? {
+            return Err("conflicting migration stage".into());
+        }
         let target_digest = verify_published_migration(
             fixture,
             &source,
@@ -3264,7 +3473,15 @@ pub(super) fn workspace_store_migrate(
     if !current.same_directory(&receipt_parent)? {
         return Err("migration receipt directory changed; reconcile the relocated stores".into());
     }
-    publish_migration_receipt(&receipt_parent, &receipt)?;
+    fixture_crash("apply-before-receipt");
+    if let Some(existing) = read_intent(&receipt_parent, "receipt.json")? {
+        if existing != receipt {
+            return Err("migration receipt changed".into());
+        }
+    } else {
+        publish_migration_receipt(&receipt_parent, &receipt)?;
+    }
+    fixture_crash("apply-after-receipt");
     if receipt_kinds.contains_key("specs") {
         fixture.write(|tx| {
             tx.execute(
@@ -3272,9 +3489,12 @@ pub(super) fn workspace_store_migrate(
                  ON CONFLICT(workspace_id) DO UPDATE SET private_specs = 1",
                 [&request.workspace_id],
             )?;
+            fixture_crash("apply-before-commit");
             Ok(())
         })?;
     }
+    fixture_crash("apply-after-commit");
+    clear_intent(&receipt_parent, "apply.pending")?;
     let mut result = plan.as_object().cloned().unwrap();
     result.insert("status".into(), serde_json::json!("migrated"));
     result.insert(
@@ -3311,6 +3531,9 @@ pub(super) fn workspace_migration_rollback(
     let receipt_dir = parent
         .closed_subdir(Path::new(workspace_id))
         .map_err(missing)?;
+    if receipt_dir.lexists("apply.pending")? {
+        return Err("resume pending migration before rollback".into());
+    }
     let data = receipt_dir
         .read_file("receipt.json", crate::migration_receipt::MAX_RECEIPT)
         .map_err(missing)?;
@@ -3488,12 +3711,12 @@ pub(super) fn workspace_migration_rollback(
             if !already_retired {
                 crate::store_migration::rename_path(fixture, &target, &retired_target)?;
                 completed.push((target, retired_target));
-                rollback_crash("rollback-crash-after-retire");
+                fixture_crash("rollback-crash-after-retire");
             }
             if !already_restored {
                 crate::store_migration::rename_path(fixture, &quarantine, &source)?;
                 completed.push((quarantine, source.clone()));
-                rollback_crash("rollback-crash-after-restore");
+                fixture_crash("rollback-crash-after-restore");
             }
             restored.insert(
                 kind.clone(),
@@ -3522,7 +3745,7 @@ pub(super) fn workspace_migration_rollback(
             return Err(error);
         }
     };
-    rollback_crash("rollback-crash-after-commit");
+    fixture_crash("rollback-crash-after-commit");
     let current = parent.closed_subdir(Path::new(workspace_id))?;
     if !current.same_directory(&receipt_dir)?
         || !retired.same_directory(&receipt_dir.closed_subdir(Path::new("rollback"))?)?
@@ -3574,7 +3797,7 @@ pub(super) fn workspace_migration_rollback(
     Payload::object(payload)
 }
 
-fn rollback_crash(stage: &str) {
+pub(super) fn fixture_crash(stage: &str) {
     // Fault injection is only reached from the explicitly writable,
     // disposable fixture. Exit without running transaction destructors.
     if crate::store_migration::fault_inject(stage) {

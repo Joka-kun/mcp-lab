@@ -998,31 +998,11 @@ fn dedup_coverage(mut paths: Vec<String>) -> Vec<String> {
     paths
 }
 
-fn hash_component_binary(path: &Path) -> Result<String, Failure> {
-    const LIMIT: u64 = 512 * 1024 * 1024;
-    let unavailable = || fail("Codebase Memory is not installed");
-    let fd = open(
-        path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|_| unavailable())?;
-    let before = fstat(&fd).map_err(|_| unavailable())?;
-    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
-        return Err(unavailable());
+fn hash_component_binary(path: &Path, size: u64) -> Result<String, Failure> {
+    if !(1..=512 * 1024 * 1024).contains(&size) {
+        return Err(fail("invalid Codebase Memory binary size"));
     }
-    let size = u64::try_from(before.st_size).map_err(|_| unavailable())?;
-    if size == 0 || size > LIMIT {
-        return Err(unavailable());
-    }
-    let mut reader = std::fs::File::from(fd).take(LIMIT + 1);
-    let digest = crate::lab::hash_reader(&mut reader).map_err(|_| unavailable())?;
-    let count = LIMIT + 1 - reader.limit();
-    let after = fstat(reader.get_ref()).map_err(|_| unavailable())?;
-    if count != size || !crate::fixture::same_file_version(&before, &after) {
-        return Err(unavailable());
-    }
-    Ok(digest)
+    crate::developer_components::verified_binary_sha256(path, size)
 }
 
 fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String), Failure> {
@@ -1101,7 +1081,10 @@ fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String),
     if !CBM_SHA256.is_match(binary_sha) {
         return Err(fail("Codebase Memory is not installed"));
     }
-    if hash_component_binary(&binary)? != binary_sha {
+    let size = receipt["binary_size_bytes"]
+        .as_u64()
+        .ok_or_else(|| fail("missing Codebase Memory binary size"))?;
+    if hash_component_binary(&binary, size)? != binary_sha {
         return Err(fail("Codebase Memory is not installed"));
     }
     Ok((
@@ -2147,17 +2130,20 @@ mod tests {
         let bytes = vec![42; 200_000];
         std::fs::write(&binary, &bytes)?;
         assert_eq!(
-            hash_component_binary(&binary)?,
+            hash_component_binary(&binary, bytes.len() as u64)?,
             crate::lower_hex(&Sha256::digest(&bytes))
         );
+        assert!(hash_component_binary(&binary, 1).is_err());
+        assert!(hash_component_binary(&binary, 0).is_err());
+        assert!(hash_component_binary(&binary, 512 * 1024 * 1024 + 1).is_err());
         let link = root.join("link");
         std::os::unix::fs::symlink(&binary, &link)?;
-        assert!(hash_component_binary(&link).is_err());
-        assert!(hash_component_binary(root).is_err());
+        assert!(hash_component_binary(&link, bytes.len() as u64).is_err());
+        assert!(hash_component_binary(root, 1).is_err());
         let file = std::fs::File::create(&binary)?;
-        assert!(hash_component_binary(&binary).is_err());
+        assert!(hash_component_binary(&binary, bytes.len() as u64).is_err());
         file.set_len(512 * 1024 * 1024 + 1)?;
-        assert!(hash_component_binary(&binary).is_err());
+        assert!(hash_component_binary(&binary, bytes.len() as u64).is_err());
         Ok(())
     }
 
@@ -2521,7 +2507,7 @@ mod tests {
             serde_json::to_vec(&json!({
                 "schema_version": 2, "component_id": "codebase-memory", "version": version,
                 "platform": arch, "artifact_sha256": artifact_sha,
-                "binary_path": "bin/codebase-memory-mcp", "binary_sha256": binary_sha
+                "binary_path": "bin/codebase-memory-mcp", "binary_sha256": binary_sha,"binary_size_bytes":binary_data.len()
             }))?,
         )?;
         let snapshot = git_snapshot(&workspace)?;

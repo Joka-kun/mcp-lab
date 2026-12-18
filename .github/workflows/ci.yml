@@ -83,6 +83,7 @@ jobs:
           umask 077
           export PARITY_RAW="$RUNNER_TEMP/parity-raw.json"
           export PARITY_MATRIX="$RUNNER_TEMP/parity-matrix.json"
+          python3 tests/qualification/restart_checks.py
           python3 tests/qualification/parity_harness.py
           python3 tests/qualification/parity_classify.py
           jq -e 'length == 89 and all(.[]; length == 4 and all(.[][]; . != "FAIL" and . != "UNIMPLEMENTED"))' "$PARITY_MATRIX"

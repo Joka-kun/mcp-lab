@@ -266,7 +266,7 @@ def seed(root: Path) -> dict:
     (cbm_dir / "install.json").write_text(json.dumps({
         "schema_version": 2, "component_id": "codebase-memory", "version": CBM_VERSION,
         "platform": CBM_ARCH, "artifact_sha256": CBM_ARTIFACT_SHA,
-        "binary_path": "bin/codebase-memory-mcp", "binary_sha256": cbm_sha}))
+        "binary_path": "bin/codebase-memory-mcp", "binary_sha256": cbm_sha, "binary_size_bytes": len(CBM_STUB.encode())}))
     os.chmod(cbm_dir / "install.json", 0o600)
     (reg / "versions").mkdir(mode=0o700, exist_ok=True)
     (reg / "versions" / "components.lock.json").write_text(json.dumps({

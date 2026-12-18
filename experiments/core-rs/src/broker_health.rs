@@ -164,16 +164,10 @@ fn ready(fd: &OwnedFd, interest: PollFlags, deadline: Instant) -> Result<(), Hea
     }
 }
 
-fn connect_health(
-    directory: &Directory,
-    peer: Option<Pid>,
-    deadline: Instant,
-) -> Result<OwnedFd, HealthError> {
-    let before = socket_stat(directory)?;
-    // Linux connect has no dirfd argument. The opened, owner-private directory
-    // FD anchors the only socket name, independent of path aliases.
-    let path = format!("/proc/self/fd/{}/{}", directory.fd().as_raw_fd(), NAME);
-    let addr = SocketAddrUnix::new(path.as_str()).map_err(|_| HealthError::UnsafeEndpoint)?;
+fn connect_deadline(addr: &SocketAddrUnix, deadline: Instant) -> Result<OwnedFd, HealthError> {
+    if Instant::now() >= deadline {
+        return Err(HealthError::Timeout);
+    }
     let fd = socket_with(
         AddressFamily::UNIX,
         SocketType::STREAM,
@@ -181,7 +175,7 @@ fn connect_health(
         None,
     )
     .map_err(|_| HealthError::Unavailable)?;
-    match connect(&fd, &addr) {
+    match connect(&fd, addr) {
         Ok(()) => (),
         Err(Errno::INPROGRESS | Errno::ALREADY | Errno::INTR) => {
             ready(&fd, PollFlags::OUT, deadline)?;
@@ -192,6 +186,34 @@ fn connect_health(
         Err(Errno::AGAIN) => return Err(HealthError::Busy),
         Err(_) => return Err(HealthError::Unavailable),
     }
+    Ok(fd)
+}
+
+pub(super) fn connect_dispatch(
+    path: &std::path::Path,
+    deadline: Instant,
+) -> Result<std::os::unix::net::UnixStream, HealthError> {
+    let addr = SocketAddrUnix::new(path).map_err(|_| HealthError::UnsafeEndpoint)?;
+    let fd = connect_deadline(&addr, deadline)?;
+    verify_peer(&fd, None)?;
+    let stream = std::os::unix::net::UnixStream::from(fd);
+    stream
+        .set_nonblocking(false)
+        .map_err(|_| HealthError::Unavailable)?;
+    Ok(stream)
+}
+
+fn connect_health(
+    directory: &Directory,
+    peer: Option<Pid>,
+    deadline: Instant,
+) -> Result<OwnedFd, HealthError> {
+    let before = socket_stat(directory)?;
+    // Linux connect has no dirfd argument. The opened, owner-private directory
+    // FD anchors the only socket name, independent of path aliases.
+    let path = format!("/proc/self/fd/{}/{}", directory.fd().as_raw_fd(), NAME);
+    let addr = SocketAddrUnix::new(path.as_str()).map_err(|_| HealthError::UnsafeEndpoint)?;
+    let fd = connect_deadline(&addr, deadline)?;
     // Send no bytes until the endpoint and peer process are verified.
     let after = socket_stat(directory)?;
     if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) {

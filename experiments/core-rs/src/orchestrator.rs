@@ -321,9 +321,9 @@ fn broker_request_deadline(
     timeout: Duration,
 ) -> Result<Value, Failure> {
     use std::io::{ErrorKind, Read, Write};
-    use std::os::unix::net::UnixStream;
     let deadline = Instant::now() + timeout;
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = crate::broker_health::connect_dispatch(socket, deadline)
+        .map_err(|e| format!("broker connect failed: {e:?}"))?;
     // Correct framing: the broker reads newline-delimited JSON.
     let mut frame = serde_json::to_vec(request)?;
     frame.push(b'\n');
@@ -818,6 +818,32 @@ pub(super) fn run(args: &[OsString], out: &mut impl Write) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_broker_backlog_refuses_dispatch_before_deadline() {
+        use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, listen, socket};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("broker.sock");
+        let listener = socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+        bind(&listener, &SocketAddrUnix::new(path.as_path()).unwrap()).unwrap();
+        listen(&listener, 0).unwrap();
+        let _queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let error = broker_request_deadline(
+                &path,
+                &json!({"operation":"health"}),
+                Duration::from_secs(3),
+            )
+            .unwrap_err();
+            let _ = tx.send(error.to_string());
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_secs(1))
+                .unwrap()
+                .contains("Busy")
+        );
+    }
 
     #[test]
     fn parse_options_defaults_and_flags() {

@@ -81,7 +81,7 @@ struct Plan<'a> {
 
 // All untrusted lookup starts at the pinned fixture, never at a DB-provided
 // absolute path. No link, mount traversal, or pathname reopen is allowed.
-fn pin(parent: BorrowedFd<'_>, path: &Path) -> rustix::io::Result<OwnedFd> {
+pub(super) fn pin(parent: BorrowedFd<'_>, path: &Path) -> rustix::io::Result<OwnedFd> {
     openat2(
         parent,
         path,
@@ -515,6 +515,94 @@ fn rename_child(
     )
 }
 
+pub(super) struct MigrationSource {
+    parent: Directory,
+    name: String,
+    fd: OwnedFd,
+}
+impl MigrationSource {
+    pub(super) fn open(fixture: &Fixture<'_>, source: &Path) -> Result<Self, Failure> {
+        let base = fixture
+            .live_source_base()
+            .map_or(fixture.path(), |(p, _)| p);
+        let rel = source.strip_prefix(base)?;
+        let parent =
+            open_relative_directory(fixture, rel.parent().ok_or("missing source parent")?)?;
+        let name = rel
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("invalid source")?
+            .to_owned();
+        let fd = pin(parent.fd(), Path::new(&name))?;
+        Ok(Self { parent, name, fd })
+    }
+    pub(super) fn verify(&self, beads: bool, digest: &str) -> Result<(), Failure> {
+        if tree_digest(&self.fd, beads, &mut Budget::default())? != digest {
+            return Err("migration source changed after preview".into());
+        }
+        Ok(())
+    }
+    pub(super) fn quarantine(&self, fixture: &Fixture<'_>, target: &Path) -> Result<(), Failure> {
+        if fault_inject("migration-quarantine-rename") {
+            return Err("injected migration quarantine rename failure".into());
+        }
+        let base = fixture
+            .live_source_base()
+            .map_or(fixture.path(), |(p, _)| p);
+        let rel = target.strip_prefix(base)?;
+        let parent =
+            open_relative_directory(fixture, rel.parent().ok_or("missing target parent")?)?;
+        if !parent.same_directory(&self.parent)? {
+            return Err("migration parent changed".into());
+        }
+        rename_pinned_child(
+            &self.parent,
+            &self.name,
+            &self.fd,
+            &parent,
+            rel.file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("invalid quarantine")?,
+        )
+    }
+}
+
+pub(super) fn validate_resume(
+    fixture: &Fixture<'_>,
+    id: &str,
+    plan: &serde_json::Value,
+) -> Result<std::path::PathBuf, Failure> {
+    let db = fixture.database()?;
+    let (name, path): (String, String) = db.query_row(
+        "SELECT name, root_path FROM workspaces WHERE id=?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if workspace_unregister_preview_counts(&db, id)? != (0, 0, 0)
+        || plan["workspace_id"] != id
+        || plan["name"] != name
+        || plan["path"] != path
+    {
+        return Err("migration registration changed".into());
+    }
+    let root = std::path::PathBuf::from(path);
+    let (base, dir) = fixture
+        .live_source_base()
+        .unwrap_or((fixture.path(), fixture.root()));
+    let info = fstat(pin(dir.fd(), root.strip_prefix(base)?)?)?;
+    let mut unsigned = plan.clone();
+    unsigned
+        .as_object_mut()
+        .ok_or("invalid pending migration")?
+        .remove("preview_sha256");
+    let mut value = serde_json::to_value((unsigned, name, info.st_dev, info.st_ino))?;
+    value.sort_all_objects();
+    if plan["preview_sha256"] != lower_hex(&canonical_digest(&value)?) {
+        return Err("pending migration identity changed".into());
+    }
+    Ok(root)
+}
+
 pub(super) fn rename_path(
     fixture: &Fixture<'_>,
     source: &Path,
@@ -685,7 +773,7 @@ fn remove_pinned_directory(
     unlinkat(parent.fd(), name, AtFlags::REMOVEDIR)?;
     // Nested parents are already synced at the end of their traversal.
     if depth == 0 {
-        fsync(parent.fd())?;
+        fsync(parent.closed_subdir(Path::new("."))?.fd())?;
     }
     Ok(())
 }
@@ -1199,6 +1287,7 @@ mod tests {
             let source_parent = fixture.root().closed_subdir(Path::new("workspace"))?;
             let target_parent = fixture.root().closed_subdir(Path::new("state/target"))?;
             let pinned = pin(source_parent.fd(), Path::new("source"))?;
+            let _digest = tree_digest(&pinned, false, &mut Budget::default())?;
             std::fs::rename(&source_path, &original_path)?;
             symlink(&outside, &source_path)?;
             // A replacement detected before rename must not be moved at all.

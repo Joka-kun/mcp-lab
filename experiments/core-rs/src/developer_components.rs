@@ -379,7 +379,7 @@ fn git_blob_sha(data: &[u8]) -> String {
 
 /// Hash the opened file once. Reject replacement, concurrent modification,
 /// a short read, or a size change instead of relying on repeated path reads.
-fn verified_binary_sha256(path: &Path, size: u64) -> Result<String, Failure> {
+pub(super) fn verified_binary_sha256(path: &Path, size: u64) -> Result<String, Failure> {
     let mut file = File::from(open(
         path,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
