@@ -51,7 +51,7 @@ impl BrokerFixture {
         let docker = bin.join("docker");
         std::fs::write(
             &docker,
-            "#!/bin/sh\nfor expected in run --rm --pull=never --network=none --cap-drop=ALL --security-opt=no-new-privileges --cpus=1 --memory=2147483648 --pids-limit=64 --user=65532:65532 mcp-lab:local; do\n  [ \"$1\" = \"$expected\" ] || exit 78\n  shift\ndone\nexec \"$@\"\n",
+            "#!/bin/sh\nif [ \"$1\" = kill ]; then\n  [ \"$2\" = --signal=KILL ] || exit 78\n  case \"$3\" in mcp-lab-worker-*) ;; *) exit 78 ;; esac\n  [ ! -f deny-kill ] || exit 1\n  read -r pid < \"$3.pid\" || exit 1\n  if [ -f hold-kill ]; then\n    touch kill-started\n    while [ -f hold-kill ]; do sleep 0.02; done\n  fi\n  kill -KILL \"$pid\" || exit 1\n  rm -f \"$3.pid\"\n  exit 0\nfi\nfor expected in run --rm --pull=never --network=none --cap-drop=ALL --security-opt=no-new-privileges --cpus=1 --memory=2147483648 --pids-limit=64 --user=65532:65532; do\n  [ \"$1\" = \"$expected\" ] || exit 78\n  shift\ndone\ncase \"$1\" in --name=mcp-lab-worker-*) name=${1#--name=} ;; *) exit 78 ;; esac\nshift\n[ \"$1\" = mcp-lab:local ] || exit 78\nshift\nprintf '%s\\n' \"$$\" > \"$name.tmp\"\nmv \"$name.tmp\" \"$name.pid\"\nexec \"$@\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -345,34 +345,128 @@ fn real_docker_worker_enforces_resource_and_network_policy() {
     assert_eq!(&lines[6..], &["lo"]);
 }
 
+fn wait_until(mut predicate: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !predicate() {
+        assert!(Instant::now() < deadline, "condition did not become true");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn cancellation_mid_run_is_terminal_and_frees_the_slot() {
     let fixture = BrokerFixture::spawn("1");
-    let started = fixture.call(&start_request("e2e-cancel", &["sh", "-c", "sleep 30"]));
-    assert_eq!(started["ok"], json!(true));
-    let worker_id = started["result"]["worker_id"].as_str().unwrap().to_string();
+    let request = start_request("e2e-cancel", &["sh", "-c", "exec sleep 30"]);
+    let started = fixture.call(&request);
+    assert_eq!(started["ok"], true, "{started}");
+    let worker_id = started["result"]["worker_id"].as_str().unwrap();
+    let exec = fixture._tmp.path().join("exec");
+    let pid_file = exec.join(format!("mcp-lab-worker-{worker_id}.pid"));
+    wait_until(|| pid_file.exists());
+    let cancel_request = json!({"operation":"worker.cancel","worker_id":worker_id});
 
-    let cancel = fixture.call(&json!({ "operation": "worker.cancel", "worker_id": worker_id }));
-    assert_eq!(cancel["ok"], json!(true));
-    assert_eq!(cancel["result"]["state"], json!("cancelled"));
-
-    // Terminal mark survives the still-running child (reaper has not fired).
-    std::thread::sleep(Duration::from_millis(300));
-    let status = fixture.call(&json!({ "operation": "worker.status", "worker_id": worker_id }));
-    assert_eq!(status["result"]["state"], json!("cancelled"));
-
-    // The cancelled worker no longer counts against the single-slot budget.
-    let next = fixture.call(&start_request("e2e-after-cancel", &["sh", "-c", "true"]));
+    // A daemon refusal must not report success or release the reservation.
+    std::fs::write(exec.join("deny-kill"), []).unwrap();
+    assert_eq!(fixture.call(&cancel_request)["ok"], false);
     assert_eq!(
-        next["ok"],
-        json!(true),
-        "slot not freed after cancel: {next}"
+        fixture.call(&json!({"operation":"worker.status","worker_id":worker_id}))["result"]["state"],
+        "running"
     );
+    assert_eq!(
+        fixture.call(&json!({"operation":"health"}))["result"]["current"]["workers"],
+        1
+    );
+    std::fs::remove_file(exec.join("deny-kill")).unwrap();
 
-    let rows = fixture.audit_rows();
+    // Hold the stop request in the fake daemon and inspect concurrent requests.
+    std::fs::write(exec.join("hold-kill"), []).unwrap();
+    std::thread::scope(|scope| {
+        let cancel = scope.spawn(|| fixture.call(&cancel_request));
+        wait_until(|| exec.join("kill-started").exists());
+        assert_eq!(
+            fixture.call(&json!({"operation":"worker.status","worker_id":worker_id}))["result"]["state"],
+            "cancelling"
+        );
+        assert_eq!(
+            fixture.call(&json!({"operation":"health"}))["result"]["current"]["workers"],
+            1
+        );
+        assert_eq!(
+            fixture.call(&start_request("e2e-early", &["sh", "-c", "true"]))["ok"],
+            false
+        );
+        let duplicate = fixture.call(&request);
+        assert_eq!(duplicate["result"]["worker_id"], worker_id);
+        assert_eq!(duplicate["result"]["duplicate"], true);
+        std::fs::remove_file(exec.join("hold-kill")).unwrap();
+        let reply = cancel.join().unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+    });
+    wait_for_state(&fixture, worker_id, "cancelled");
+    assert!(!pid_file.exists());
+    assert_eq!(
+        fixture.call(&json!({"operation":"health"}))["result"]["current"]["workers"],
+        0
+    );
+    assert_eq!(
+        fixture.call(&cancel_request)["result"]["state"],
+        "cancelled"
+    );
+    let next = fixture.call(&start_request("e2e-after-cancel", &["sh", "-c", "true"]));
+    assert_eq!(next["ok"], true, "{next}");
     assert!(
-        rows.contains(&("worker.cancel".to_string(), "ok".to_string(), None)),
-        "audit missing worker.cancel ok row: {rows:?}"
+        fixture
+            .audit_rows()
+            .contains(&("worker.cancel".to_string(), "ok".to_string(), None))
+    );
+}
+
+#[test]
+#[ignore = "requires local Docker, Alpine 3.20 and cgroup v2"]
+fn real_docker_cancellation_terminates_and_removes_container() {
+    let fixture = BrokerFixture::spawn_with_backend("1", true);
+    let mut request = start_request("real-cancel", &["sh", "-c", "exec sleep 30"]);
+    request["image"] = json!("alpine:3.20");
+    let started = fixture.call(&request);
+    assert_eq!(started["ok"], true, "{started}");
+    let id = started["result"]["worker_id"].as_str().unwrap();
+    let name = format!("mcp-lab-worker-{id}");
+    let inspect = || {
+        Command::new("docker")
+            .args([
+                "inspect",
+                "--type",
+                "container",
+                "--format",
+                "{{.State.Running}}",
+                &name,
+            ])
+            .output()
+            .unwrap()
+    };
+    wait_until(|| {
+        let result = inspect();
+        result.status.success() && String::from_utf8_lossy(&result.stdout).trim() == "true"
+    });
+    let reply = fixture.call(&json!({"operation":"worker.cancel","worker_id":id}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    wait_for_state(&fixture, id, "cancelled");
+    wait_until(|| !inspect().status.success());
+    assert_eq!(
+        fixture.call(&json!({"operation":"health"}))["result"]["current"]["workers"],
+        0
+    );
+    let result = fixture.call(&json!({"operation":"worker.result","worker_id":id}));
+    assert_eq!(result["result"]["state"], "cancelled");
+    assert_ne!(result["result"]["exit_code"], 0);
+    let mut next = start_request("real-after-cancel", &["sh", "-c", "true"]);
+    next["image"] = json!("alpine:3.20");
+    let next = fixture.call(&next);
+    assert_eq!(next["ok"], true, "{next}");
+    wait_for_state(
+        &fixture,
+        next["result"]["worker_id"].as_str().unwrap(),
+        "done",
     );
 }
 

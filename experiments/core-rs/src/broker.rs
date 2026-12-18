@@ -71,6 +71,21 @@ struct Worker {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     output_truncated: bool,
+    cancel_pending: bool,
+}
+
+impl Worker {
+    fn public_state(&self) -> &str {
+        if self.cancel_pending {
+            "cancelling"
+        } else {
+            &self.state
+        }
+    }
+
+    fn terminal(&self) -> bool {
+        matches!(self.state.as_str(), "done" | "failed" | "cancelled")
+    }
 }
 
 struct Broker {
@@ -271,7 +286,7 @@ impl Broker {
     fn current_totals(workers: &HashMap<String, Worker>) -> Totals {
         let mut totals = Totals::default();
         for worker in workers.values() {
-            if worker.state != "done" && worker.state != "failed" && worker.state != "cancelled" {
+            if worker.cancel_pending || !worker.terminal() {
                 totals.workers += 1;
                 totals.cpus += RUN_CPUS;
                 totals.memory_bytes += RUN_MEMORY_BYTES;
@@ -290,7 +305,7 @@ impl Broker {
         Ok(())
     }
 
-    fn worker_command(&self, image: &str, argv: &[String]) -> Command {
+    fn worker_command(&self, worker_id: &str, image: &str, argv: &[String]) -> Command {
         // Host execution is available only in the unit-test binary.
         #[cfg(test)]
         if self.config.worker_bin != "docker" {
@@ -321,6 +336,7 @@ impl Broker {
                     .as_deref()
                     .unwrap_or("65532:65532")
             ))
+            .arg(format!("--name=mcp-lab-worker-{worker_id}"))
             .arg(image)
             .args(argv);
         command
@@ -362,11 +378,11 @@ impl Broker {
                     "the idempotency key was already used for a different request",
                 ));
             }
-            match worker.state.as_str() {
-                "running" => {
+            match worker.public_state() {
+                "running" | "cancelling" => {
                     return Ok(json!({
                         "worker_id": worker.worker_id,
-                        "state": "running",
+                        "state": worker.public_state(),
                         "duplicate": true,
                     }));
                 }
@@ -414,7 +430,7 @@ impl Broker {
             return Err(broker_error("admission", "connection budget exhausted"));
         }
         let worker_id = uuid::Uuid::new_v4().to_string().replace('-', "");
-        let mut command = self.worker_command(image, &argv);
+        let mut command = self.worker_command(&worker_id, image, &argv);
         command.current_dir(&self.config.execution_root);
         command.stdout(std::process::Stdio::piped());
         command.stderr(std::process::Stdio::piped());
@@ -435,6 +451,7 @@ impl Broker {
                         stdout: Vec::new(),
                         stderr: Vec::new(),
                         output_truncated: false,
+                        cancel_pending: false,
                     },
                 );
                 drop(workers);
@@ -457,7 +474,9 @@ impl Broker {
                     match (status, stdout, stderr) {
                         (Ok(status), Ok((stdout, out_limited)), Ok(Ok((stderr, err_limited)))) => {
                             worker.output_truncated = out_limited || err_limited;
-                            worker.state = if status.success() && !worker.output_truncated {
+                            worker.state = if worker.state == "cancelling" {
+                                "cancelled"
+                            } else if status.success() && !worker.output_truncated {
                                 "done"
                             } else {
                                 "failed"
@@ -468,7 +487,12 @@ impl Broker {
                             worker.stderr = stderr;
                         }
                         _ => {
-                            worker.state = "failed".into();
+                            worker.state = if worker.state == "cancelling" {
+                                "cancelled"
+                            } else {
+                                "failed"
+                            }
+                            .into();
                         }
                     }
                 });
@@ -495,7 +519,7 @@ impl Broker {
             let mut fallback = None;
             for worker in workers.values() {
                 if worker.idempotency_key == key {
-                    if !matches!(worker.state.as_str(), "done" | "failed" | "cancelled") {
+                    if worker.cancel_pending || !worker.terminal() {
                         return Ok(project(worker));
                     }
                     fallback = Some(worker);
@@ -506,6 +530,68 @@ impl Broker {
             }
         }
         Err(broker_error("not_found", "no such worker"))
+    }
+
+    fn kill_worker_container(&self, worker_id: &str) -> Result<(), Failure> {
+        // Only the internally generated name is sent to Docker. The test-only
+        // host launcher has no container, and must not pretend to cancel one.
+        #[cfg(test)]
+        if self.config.worker_bin != "docker" {
+            return Err(broker_error(
+                "unavailable",
+                "worker has no Docker container",
+            ));
+        }
+        let mut command = Command::new("docker");
+        if let Some(endpoint) = &self.config.docker_endpoint {
+            command.arg("--host").arg(endpoint);
+        }
+        command
+            .args(["kill", "--signal=KILL"])
+            .arg(format!("mcp-lab-worker-{worker_id}"))
+            .current_dir(&self.config.execution_root);
+        let result = crate::native_process::bounded(
+            &mut command,
+            &[],
+            std::time::Duration::from_secs(3),
+            16 * 1024,
+        );
+        match result {
+            Ok(output) if output.returncode == 0 => Ok(()),
+            _ => Err(broker_error("unavailable", "container stop not confirmed")),
+        }
+    }
+
+    fn cancel_worker(&self, request: &Value) -> Result<Value, Failure> {
+        let id = self.with_worker(request, |worker| worker.worker_id.clone())?;
+        {
+            let mut workers = self.workers.lock().unwrap();
+            let worker = workers
+                .get_mut(&id)
+                .ok_or_else(|| broker_error("not_found", "no such worker"))?;
+            if worker.cancel_pending || worker.state == "cancelling" || worker.terminal() {
+                return Ok(json!({"worker_id":id, "state":worker.public_state()}));
+            }
+            worker.cancel_pending = true;
+        }
+        // Never hold the worker map while invoking Docker. A pending stop keeps
+        // its reservation and prevents an idempotent retry from replacing it.
+        let result = self.kill_worker_container(&id);
+        let mut workers = self.workers.lock().unwrap();
+        let worker = workers
+            .get_mut(&id)
+            .ok_or_else(|| broker_error("not_found", "no such worker"))?;
+        worker.cancel_pending = false;
+        result?;
+        // A successful kill is not enough to release resources: the reaper
+        // must finish draining pipes and waiting for the launch process.
+        worker.state = if worker.terminal() {
+            "cancelled"
+        } else {
+            "cancelling"
+        }
+        .into();
+        Ok(json!({"worker_id":id, "state":worker.public_state()}))
     }
 
     fn dispatch(
@@ -520,7 +606,7 @@ impl Broker {
             "worker.status" => self.with_worker(request, |worker| {
                 json!({
                     "worker_id": worker.worker_id,
-                    "state": worker.state,
+                    "state": worker.public_state(),
                     "exit_code": worker.exit_code,
                 })
             }),
@@ -529,7 +615,7 @@ impl Broker {
                 let worker = self.with_worker(request, Clone::clone)?;
                 let mut result = json!({
                     "worker_id": worker.worker_id,
-                    "state": worker.state,
+                    "state": worker.public_state(),
                     "exit_code": worker.exit_code,
                     "stdout": String::from_utf8_lossy(&worker.stdout),
                     "stderr": String::from_utf8_lossy(&worker.stderr),
@@ -539,16 +625,7 @@ impl Broker {
                 }
                 Ok(result)
             }
-            "worker.cancel" => {
-                let worker_id = self.with_worker(request, |worker| worker.worker_id.clone())?;
-                // Cancellation marks the worker terminal; the docker --rm
-                // container reaps itself when the broker is signalled.
-                let mut workers = self.workers.lock().unwrap();
-                if let Some(worker) = workers.get_mut(&worker_id) {
-                    worker.state = "cancelled".into();
-                }
-                Ok(json!({ "worker_id": worker_id, "state": "cancelled" }))
-            }
+            "worker.cancel" => self.cancel_worker(request),
             "workspace.git.publish" | "workspace.git.merge" => {
                 self.git_workspace(operation, request)
             }
@@ -1212,6 +1289,7 @@ mod tests {
                 stdout: Vec::new(),
                 stderr: Vec::new(),
                 output_truncated: false,
+                cancel_pending: false,
             };
             // Hold the first reservation in a known state rather than race a short-lived child.
             broker
@@ -1261,6 +1339,7 @@ mod tests {
                     stdout: b"out\xff".to_vec(),
                     stderr: b"err\x00".to_vec(),
                     output_truncated: false,
+                    cancel_pending: false,
                 },
             );
         }
@@ -1376,19 +1455,33 @@ mod tests {
         );
         assert_eq!(result["result"]["stdout"].as_str().unwrap().trim(), "hi");
 
-        // cancellation marks terminal and frees the slot
-        let started = broker.handle(&start_request("w2", &["-c", "sleep 5"]), None);
+        // A finished worker cannot be retroactively cancelled.
+        let done = broker.handle(
+            &json!({"operation":"worker.cancel","worker_id":worker_id}),
+            None,
+        );
+        assert_eq!(done["result"]["state"], "done");
+
+        // This test-only host launcher has no container. An unconfirmed
+        // cancellation must preserve the reservation, not fabricate success.
+        let broker = test_broker(Path::new("/tmp/x.sock"), 1, 8.0, 8 << 30, 256, 0);
+        let started = broker.handle(&start_request("w2", &["-c", "sleep 1"]), None);
         let worker_id = started["result"]["worker_id"].as_str().unwrap().to_string();
         let cancel = broker.handle(
             &json!({ "operation": "worker.cancel", "worker_id": worker_id }),
             None,
         );
-        assert_eq!(cancel["result"]["state"], json!("cancelled"));
+        assert_eq!(cancel["ok"], false, "{cancel}");
         let status = broker.handle(
             &json!({ "operation": "worker.status", "worker_id": worker_id }),
             None,
         );
-        assert_eq!(status["result"]["state"], json!("cancelled"));
+        assert_eq!(status["result"]["state"], "running");
+        assert_eq!(broker.capacity()["current"]["workers"], 1);
+        assert_eq!(
+            broker.handle(&start_request("w3", &["-c", "true"]), None)["ok"],
+            false
+        );
     }
 
     #[test]
