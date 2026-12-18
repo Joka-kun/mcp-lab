@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rustix::{
@@ -32,6 +32,13 @@ const POLL: Duration = Duration::from_millis(200);
 const MAX_RUNS_PER_SCAN: usize = 64;
 const ATTEMPT_CAP: usize = 3;
 const DEFERRED_LIMIT: usize = 256;
+/// Interval between `worker.status` polls while a dispatched run is in flight.
+const STATUS_POLL: Duration = Duration::from_millis(500);
+/// Per-run wall-clock budget: the broker default worker budget plus a fixed
+/// margin for container startup and teardown, mirroring Python's client timeout.
+const WORKER_TIMEOUT: Duration = Duration::from_secs(300);
+/// Owner read/write mode for every lock file the worker creates (0600).
+const LOCK_MODE: Mode = Mode::from_bits_truncate(0o600);
 
 /// Parsed `workflow worker` invocation.
 #[derive(Clone)]
@@ -103,7 +110,7 @@ impl WorkerState {
         let fd = open(
             parent.join(format!("{name}.worker.lock")),
             OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC,
-            Mode::empty(),
+            LOCK_MODE,
         )?;
         match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {}
@@ -157,20 +164,38 @@ fn effective_capacity(
         .max(1) as usize
 }
 
-/// Recoverable runs: queued plus interrupted running rows, ordered by id.
-const RECOVERABLE: &str =
-    "SELECT id FROM workflow_runs WHERE status IN ('queued','running') ORDER BY id LIMIT ?1";
+/// Recoverable runs: queued plus interrupted running rows, ordered by id, paged
+/// with an explicit OFFSET so the first query is not `LIMIT 0`. A per-run
+/// `dispatch_wait.retry_after` in the future marks a stuck/backing-off run and
+/// is excluded until it elapses.
+const RECOVERABLE: &str = "SELECT id, json_extract(payload, '$.dispatch_wait.retry_after') \
+     FROM workflow_runs WHERE status IN ('queued','running') ORDER BY id LIMIT ?1 OFFSET ?2";
 
 fn scan_recoverable(registry: &Registry, page: usize) -> Result<Vec<String>, Failure> {
+    let offset = (page * MAX_RUNS_PER_SCAN) as i64;
     registry.read(|db, _| {
         let mut query = db.prepare(RECOVERABLE)?;
-        let mut rows = query.query([page as i64])?;
+        let mut rows = query.query([MAX_RUNS_PER_SCAN as i64, offset])?;
+        let now = chrono_now_secs();
         let mut ids = Vec::new();
         while let Some(row) = rows.next()? {
-            ids.push(row.get::<_, String>(0)?);
+            let id: String = row.get(0)?;
+            let retry_after: Option<i64> = row.get(1)?;
+            if retry_after.is_some_and(|at| at > now) {
+                continue;
+            }
+            ids.push(id);
         }
         Ok(ids)
     })
+}
+
+/// Wall-clock seconds, used only to compare against `dispatch_wait.retry_after`.
+fn chrono_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Build the broker `worker.start` request for one run, mirroring Python's
@@ -201,16 +226,23 @@ fn worker_start_request(run_id: &str, opts: &Options) -> Value {
     })
 }
 
+/// Resolve the broker socket: honour `MCP_LAB_BROKER_SOCKET` when set, else fall
+/// back to the registry directory, mirroring Python's `broker_socket_from_environment`.
+fn broker_socket_path(registry: &Registry) -> PathBuf {
+    std::env::var_os("MCP_LAB_BROKER_SOCKET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| registry.path.join("broker.sock"))
+}
+
 /// One broker round-trip over the operator socket. Returns the parsed reply or
 /// a domain error.
-fn broker_request(socket_dir: &Path, request: &Value) -> Result<Value, Failure> {
+fn broker_request(socket: &Path, request: &Value) -> Result<Value, Failure> {
     use rustix::net::{
         AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect,
         recv, send, socket_with,
     };
     let socket = SocketAddrUnix::new(
-        socket_dir
-            .join("broker.sock")
+        socket
             .to_str()
             .ok_or("invalid broker socket path")?,
     )?;
@@ -242,11 +274,9 @@ fn broker_capacity(registry: &Registry) -> Option<Value> {
 /// until a single scan cycle completes. Each cycle admits runs into a scoped
 /// thread pool so the registry borrow stays valid for the whole cycle.
 fn work_queue(state: &WorkerState, registry: &Registry, opts: &Options) -> Result<(), Failure> {
-    // A shared stop flag lets SIGINT/SIGTERM exit the loop gracefully; the
-    // WorkerState Drop then releases the exclusive lock.
+    // A shared stop flag lets an in-loop interrupt exit gracefully; SIGINT/
+    // SIGTERM terminate the process and the WorkerState Drop releases the lock.
     let stop = Arc::new(AtomicBool::new(false));
-    // SIGINT/SIGTERM terminate the process by default; the WorkerState Drop
-    // releases the exclusive lock, so no signal handler is required here.
     let mut page = 0usize;
     loop {
         if stop.load(Ordering::Acquire) {
@@ -269,8 +299,9 @@ fn work_queue(state: &WorkerState, registry: &Registry, opts: &Options) -> Resul
                     let id = id.clone();
                     let opts = opts.clone();
                     let active = Arc::clone(&active);
+                    let stop = Arc::clone(&stop);
                     scope.spawn(move || {
-                        if let Err(error) = process_run(registry, &id, &opts) {
+                        if let Err(error) = process_run(registry, &id, &opts, &stop) {
                             eprintln!("mcp-lab: run {id} failed: {error}");
                         }
                         active.fetch_sub(1, Ordering::AcqRel);
@@ -296,8 +327,9 @@ fn work_queue(state: &WorkerState, registry: &Registry, opts: &Options) -> Resul
                             active.fetch_add(1, Ordering::AcqRel);
                             let opts = opts.clone();
                             let active = Arc::clone(&active);
+                            let stop = Arc::clone(&stop);
                             scope.spawn(move || {
-                                if let Err(error) = process_run(registry, &run_id, &opts) {
+                                if let Err(error) = process_run(registry, &run_id, &opts, &stop) {
                                     eprintln!("mcp-lab: run {run_id} failed: {error}");
                                 }
                                 active.fetch_sub(1, Ordering::AcqRel);
@@ -335,9 +367,15 @@ fn work_queue(state: &WorkerState, registry: &Registry, opts: &Options) -> Resul
     Ok(())
 }
 
-/// Per-run execution: per-run flock, attempt cap, broker dispatch, result
-/// persistence. Mirrors `resume_run`.
-fn process_run(registry: &Registry, run_id: &str, opts: &Options) -> Result<(), Failure> {
+
+/// Per-run execution: per-run flock, attempt cap, broker dispatch, status
+/// polling, result collection, cancellation and persistence. Mirrors `resume_run`.
+fn process_run(
+    registry: &Registry,
+    run_id: &str,
+    opts: &Options,
+    stop: &AtomicBool,
+) -> Result<(), Failure> {
     // Per-run flock prevents two workers processing the same run concurrently.
     let parent = registry.path.parent().ok_or("missing registry parent")?;
     let name = registry
@@ -348,7 +386,7 @@ fn process_run(registry: &Registry, run_id: &str, opts: &Options) -> Result<(), 
     let fd = open(
         parent.join(format!("{name}.run-{run_id}.lock")),
         OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC,
-        Mode::empty(),
+        LOCK_MODE,
     )?;
     flock(&fd, FlockOperation::LockExclusive)?;
     // Attempt cap: a run that has already exhausted its attempts is not retried.
@@ -364,12 +402,101 @@ fn process_run(registry: &Registry, run_id: &str, opts: &Options) -> Result<(), 
         })
         .unwrap_or(0);
     if attempts >= ATTEMPT_CAP {
-        return persist_result(registry, run_id, "failed", "attempt limit reached");
+        return persist_result(registry, run_id, "failed", "attempt limit reached", None);
     }
+    // Record the attempt and mark the run running before dispatch so a restart
+    // recovers it and the attempt cap is durable.
+    let attempt_id = uuid::Uuid::new_v4().to_string();
+    registry.write(|db, _| {
+        db.execute(
+            "UPDATE workflow_runs SET status='running', \
+             payload=json_set(payload,'$.attempts', \
+               json_insert(coalesce(json_extract(payload,'$.attempts'), json('[]')), \
+                 '$[#]', json_object('id',?1,'status','running'))) \
+             WHERE id=?2",
+            rusqlite::params![attempt_id, run_id],
+        )?;
+        db.execute(
+            "INSERT INTO workflow_events (run_id,status,attempt_id) VALUES (?1,'running',?2)",
+            rusqlite::params![run_id, attempt_id],
+        )?;
+        Ok(())
+    })?;
+    let socket = broker_socket_path(registry);
     let request = worker_start_request(run_id, opts);
-    let reply = broker_request(&registry.path, &request)?;
-    let state = reply["result"]["state"].as_str().unwrap_or("running");
-    persist_result(registry, run_id, state, "")
+    let reply = match broker_request(&socket, &request) {
+        Ok(reply) => reply,
+        // A transport failure is an explicit attempt failure: the broker is the
+        // only production execution path and there is no fallback.
+        Err(error) => {
+            persist_result(registry, run_id, "failed", &error.to_string(), None)?;
+            return Ok(());
+        }
+    };
+    let worker_id = reply["worker_id"]
+        .as_str()
+        .unwrap_or(run_id)
+        .to_string();
+    let mut state = reply["state"].as_str().unwrap_or("running").to_string();
+    let deadline = Instant::now() + WORKER_TIMEOUT;
+    // Poll worker.status until the run reaches a terminal state, honouring the
+    // stop flag and the wall-clock timeout.
+    while !terminal(&state) {
+        if stop.load(Ordering::Acquire) {
+            let _ = broker_request(&socket, &cancel_request(&worker_id));
+            persist_result(registry, run_id, "cancelled", "worker stopped by coordinator", None)?;
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            let _ = broker_request(&socket, &cancel_request(&worker_id));
+            persist_result(registry, run_id, "failed", "worker timed out", None)?;
+            return Ok(());
+        }
+        thread::sleep(STATUS_POLL);
+        match broker_request(&socket, &status_request(&worker_id)) {
+            Ok(reply) => state = reply["state"].as_str().unwrap_or("running").to_string(),
+            Err(error) => {
+                persist_result(registry, run_id, "failed", &error.to_string(), None)?;
+                return Ok(());
+            }
+        }
+    }
+    // Collect the terminal result and persist it with the run's final status.
+    let result = broker_request(&socket, &result_request(&worker_id)).ok();
+    let exit_code = result
+        .as_ref()
+        .and_then(|r| r["exit_code"].as_i64())
+        .unwrap_or(1);
+    let final_status = match state.as_str() {
+        "done" if exit_code == 0 => "verified",
+        "done" => "failed",
+        "cancelled" => "cancelled",
+        _ => "failed",
+    };
+    let detail = match final_status {
+        "verified" => String::new(),
+        "cancelled" => "worker cancelled".to_string(),
+        _ => format!("worker exited with status {exit_code}"),
+    };
+    persist_result(registry, run_id, final_status, &detail, result.as_ref())
+}
+
+/// Broker request helpers for the post-dispatch control loop.
+fn status_request(worker_id: &str) -> Value {
+    json!({"operation": "worker.status", "worker_id": worker_id})
+}
+
+fn cancel_request(worker_id: &str) -> Value {
+    json!({"operation": "worker.cancel", "worker_id": worker_id})
+}
+
+fn result_request(worker_id: &str) -> Value {
+    json!({"operation": "worker.result", "worker_id": worker_id})
+}
+
+/// Terminal broker worker states, mirroring `broker::Worker::terminal`.
+fn terminal(state: &str) -> bool {
+    matches!(state, "done" | "failed" | "cancelled")
 }
 
 fn persist_result(
@@ -377,11 +504,27 @@ fn persist_result(
     run_id: &str,
     state: &str,
     detail: &str,
+    result: Option<&Value>,
 ) -> Result<(), Failure> {
     registry.write(|db, _| {
         db.execute(
             "UPDATE workflow_runs SET status=?1, payload=json_set(payload,'$.error',?2) WHERE id=?3",
             rusqlite::params![state, detail, run_id],
+        )?;
+        if let Some(res) = result {
+            db.execute(
+                "UPDATE workflow_runs SET payload=json_set(json_set(payload, \
+                   '$.result.exit_code',?1), '$.result.stdout',?2) WHERE id=?3",
+                rusqlite::params![
+                    res["exit_code"].as_i64().unwrap_or(1),
+                    res["stdout"].as_str().unwrap_or(""),
+                    run_id,
+                ],
+            )?;
+        }
+        db.execute(
+            "INSERT INTO workflow_events (run_id,status,attempt_id) VALUES (?1,?2,NULL)",
+            rusqlite::params![run_id, state],
         )?;
         Ok(())
     })
@@ -500,5 +643,19 @@ mod tests {
             disk_bytes: Some(1 << 30),
         };
         assert!(effective_capacity(Some(&host), None) >= 1);
+    }
+
+    #[test]
+    fn terminal_states_match_broker() {
+        assert!(terminal("done"));
+        assert!(terminal("failed"));
+        assert!(terminal("cancelled"));
+        assert!(!terminal("running"));
+        assert!(!terminal("cancelling"));
+    }
+
+    #[test]
+    fn lock_mode_is_owner_private() {
+        assert_eq!(LOCK_MODE.bits(), 0o600);
     }
 }
