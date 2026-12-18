@@ -2496,6 +2496,9 @@ impl ServerHandler for Spike {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
     let argv: Vec<std::ffi::OsString> = env::args_os().skip(1).collect();
+    if argv == ["registry", "stage-v10"] {
+        return registry_init::stage_v10(std::path::Path::new("/state"));
+    }
     if argv == ["registry", "init"] {
         return registry_init::initialize(std::path::Path::new("/state"));
     }
