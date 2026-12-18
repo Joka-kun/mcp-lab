@@ -1640,7 +1640,7 @@ impl ServerHandler for Spike {
             let observed_map = observed.as_object().cloned().unwrap_or_default();
             let result = match blocking!(move || obs.call(
                 &name,
-                id.as_deref(),
+                id.unwrap_or_default(),
                 access_profile,
                 &observed_map
             )) {
@@ -2567,6 +2567,7 @@ async fn main() -> Result<(), Failure> {
             || (live_writable && name == "workspace_rename")
             || (live_full && name == "host_targets")
             || (live_writable && observer::Observer::live_writable(name))
+            || (workspace_reads && observer::Observer::observation_tool(name))
             || (live
                 && observer::Observer::live_dev_tool(name)
                 && (live_writable || observer::Observer::live_dev_read_only(name))))

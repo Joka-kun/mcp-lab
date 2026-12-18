@@ -987,6 +987,12 @@ fn validate_artifact_map(component_id: &str, artifacts: Option<&Value>) -> Resul
 
 /// Python `developer_components`: inventory plus real per-component integrity.
 pub(super) fn developer_components(_fixture: &Fixture<'_>) -> Result<Payload, Failure> {
+    developer_components_standalone()
+}
+
+// Live registry reuse: the inventory is environment-driven (embedded manifest,
+// current project root, state dir), so it needs no fixture.
+pub(super) fn developer_components_standalone() -> Result<Payload, Failure> {
     let manifest = load_manifest()?;
     component_payload(inventory(
         &manifest,

@@ -11,7 +11,7 @@ use crate::{
     fixture::{Directory, Fixture, check_workspace_id, checked_path, is_canonical_uuid},
 };
 
-const MAX_ARTIFACT: u64 = 256 * 1024;
+pub(super) const MAX_ARTIFACT: u64 = 256 * 1024;
 pub(super) const ARGUMENTS: &[&str] = &["workspace_id", "change", "artifact", "capability"];
 
 #[derive(Deserialize)]
@@ -188,6 +188,17 @@ pub(super) fn select(
     )
 }
 
+// Live registry reuse: select the OpenSpec store for a workspace whose
+// registration and directory were already resolved by the caller.
+pub(super) fn select_in(
+    root: &Directory,
+    state: &std::path::Path,
+    workspace_id: &str,
+    known: &Registered,
+) -> Result<Option<Selected>, StoreError> {
+    selected(root, state, workspace_id, known, false)
+}
+
 pub(super) fn read_artifact(
     fixture: &Fixture<'_>,
     request: &ArtifactRequest,
@@ -258,6 +269,53 @@ fn read_artifact_from(
         if !parent.same_directory(&current_parent)? {
             return Err("OpenSpec artifact directory changed during read".into());
         }
+    }
+    let size_bytes = data.len();
+    let sha256 = crate::lower_hex(&Sha256::digest(&data));
+    Payload::object(Artifact {
+        workspace_id: &request.workspace_id,
+        change,
+        artifact,
+        capability,
+        path,
+        content: String::from_utf8(data)?,
+        sha256,
+        size_bytes,
+    })
+}
+
+// Live registry reuse: read one bounded artifact from an already-selected
+// OpenSpec store. The store and workspace were resolved by the caller.
+pub(super) fn read_artifact_in_store(
+    home: Selected,
+    request: &ArtifactRequest,
+) -> Result<Payload, Failure> {
+    let change = request.change.as_str();
+    if !is_item(change) {
+        return Err("invalid OpenSpec change".into());
+    }
+    let artifact = request.artifact.as_str();
+    let capability = request.capability.as_deref();
+    let (tail, filename) = match (artifact, capability) {
+        ("proposal", None) => (None, "proposal.md"),
+        ("design", None) => (None, "design.md"),
+        ("tasks", None) => (None, "tasks.md"),
+        ("spec_delta", Some(cap)) if is_item(cap) => (Some(cap), "spec.md"),
+        _ => return Err("invalid OpenSpec artifact or capability".into()),
+    };
+    let change_dir = home.openspec.subdir("changes")?.subdir(change)?;
+    // Native OpenSpec change marker, read through the same bounded directory.
+    std::str::from_utf8(&change_dir.read_file(".openspec.yaml", MAX_ARTIFACT)?)?;
+    let (parent, path) = match tail {
+        Some(cap) => (
+            change_dir.subdir("specs")?.subdir(cap)?,
+            format!("openspec/changes/{change}/specs/{cap}/{filename}"),
+        ),
+        None => (change_dir, format!("openspec/changes/{change}/{filename}")),
+    };
+    let data = parent.read_file(filename, MAX_ARTIFACT)?;
+    if data.contains(&0) {
+        return Err("artifact is not UTF-8 text".into());
     }
     let size_bytes = data.len();
     let sha256 = crate::lower_hex(&Sha256::digest(&data));

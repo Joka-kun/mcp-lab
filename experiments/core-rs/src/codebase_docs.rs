@@ -1348,17 +1348,27 @@ pub(super) fn codebase_status(
     check_workspace_id(workspace_id)
         .map_err(|_| fail("unknown or unavailable registered workspace"))?;
     let path = registered_git(fixture, workspace_id)?.path;
+    codebase_status_at(fixture.path(), &path, coverage_paths)
+}
+
+// Live registry reuse: resolve Codebase Memory status for a workspace path
+// and product root already resolved by the caller.
+pub(super) fn codebase_status_at(
+    product: &Path,
+    workspace: &Path,
+    coverage_paths: Option<Vec<String>>,
+) -> Result<Payload, Failure> {
     let requested = coverage_paths
         .map(|paths| {
             paths
                 .iter()
-                .map(|p| coverage_path(&path, p))
+                .map(|p| coverage_path(workspace, p))
                 .collect::<Result<Vec<_>, _>>()
         })
         .transpose()?
         .map(dedup_coverage)
         .unwrap_or_default();
-    let (status, _) = index_status_resolved(fixture.path(), &path, &requested)?;
+    let (status, _) = index_status_resolved(product, workspace, &requested)?;
     Payload::object(status)
 }
 
@@ -1685,10 +1695,40 @@ pub(super) fn graph_read(
     check_workspace_id(workspace_id)
         .map_err(|_| fail("unknown or unavailable registered workspace"))?;
     let registered = registered_git(fixture, workspace_id)?;
-    let workspace = registered.path.clone();
+    graph_read_at(
+        fixture.path(),
+        &registered.path,
+        &registered.workspace_id,
+        operation,
+        coverage_paths,
+        query,
+        function_name,
+        direction,
+        depth,
+        limit,
+        offset,
+    )
+}
+
+// Live registry reuse: run a bounded Codebase Memory graph operation for a
+// workspace path, id and product root already resolved by the caller.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn graph_read_at(
+    product: &Path,
+    workspace: &Path,
+    workspace_id: &str,
+    operation: &str,
+    coverage_paths: Vec<String>,
+    query: &str,
+    function_name: &str,
+    direction: &str,
+    depth: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<Payload, Failure> {
     let paths = coverage_paths
         .iter()
-        .map(|p| coverage_path(&workspace, p))
+        .map(|p| coverage_path(workspace, p))
         .collect::<Result<Vec<_>, _>>()?;
     let paths = dedup_coverage(paths);
     if paths.is_empty() || paths.len() > 128 {
@@ -1734,7 +1774,7 @@ pub(super) fn graph_read(
         }
         _ => return Err(fail(format!("unsupported graph operation: {operation}"))),
     }
-    let (status, binary) = index_status_resolved(fixture.path(), &workspace, &[])?;
+    let (status, binary) = index_status_resolved(product, workspace, &[])?;
     if status["fresh"].as_bool() != Some(true) {
         let reasons = status["reasons"]
             .as_array()
@@ -1778,15 +1818,15 @@ pub(super) fn graph_read(
         }),
     };
     // Coverage validation then the graph operation, mirroring _scout_query.
-    coverage_status_map(&binary, &workspace, project_id, &paths)?;
-    let result = cbm_run(&binary, &workspace, operation, arguments, CBM_TIMEOUT)?;
+    coverage_status_map(&binary, workspace, project_id, &paths)?;
+    let result = cbm_run(&binary, workspace, operation, arguments, CBM_TIMEOUT)?;
     let mut result = result;
     if operation == "search_graph" {
-        filter_graph_page(&mut result, &workspace, &paths, offset)?;
+        filter_graph_page(&mut result, workspace, &paths, offset)?;
     }
     Payload::object(json!({
-        "workspace_id": registered.workspace_id,
-        "workspace_name": registered.workspace_id,
+        "workspace_id": workspace_id,
+        "workspace_name": workspace_id,
         "project_id": project_id,
         "git_head_sha": receipt["git_head_sha"],
         "verified_coverage": paths,

@@ -137,6 +137,12 @@ struct SkillInventory<'a> {
     skills: Vec<SkillSummary<'a>>,
 }
 
+fn skill_directory_in(root: &Directory) -> Result<Directory, Failure> {
+    root.subdir("_vendor")?
+        .subdir("superpowers")?
+        .subdir("skills")
+}
+
 fn skill_directory(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
     fixture
         .root()
@@ -197,6 +203,12 @@ fn list_from(dir: &Directory) -> Result<Payload, Failure> {
     })
 }
 
+// Live registry reuse: inventory the pinned, inert skill assets under a
+// product root already resolved by the caller.
+pub(super) fn developer_skills_list_in(root: &Directory) -> Result<Payload, Failure> {
+    list_from(&skill_directory_in(root)?)
+}
+
 #[derive(Serialize)]
 struct SkillBody<'a> {
     id: &'a str,
@@ -217,8 +229,6 @@ pub(super) fn developer_skill_read(
 
 fn read_from(dir: &Directory, skill_id: &str) -> Result<Payload, Failure> {
     let bundle = PINS.as_ref().map_err(|_| "invalid bundled pins")?;
-    // Only the validated manifest can choose a directory. No path is taken
-    // from the request, and the other pinned files are not opened.
     let pin = bundle
         .skills
         .iter()
@@ -234,6 +244,15 @@ fn read_from(dir: &Directory, skill_id: &str) -> Result<Payload, Failure> {
         content,
         executable: false,
     })
+}
+
+// Live registry reuse: read one pinned skill body under a product root
+// already resolved by the caller. Only the validated manifest selects the path.
+pub(super) fn developer_skill_read_in(
+    root: &Directory,
+    skill_id: &str,
+) -> Result<Payload, Failure> {
+    read_from(&skill_directory_in(root)?, skill_id)
 }
 
 #[cfg(test)]

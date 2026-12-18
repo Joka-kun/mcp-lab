@@ -7,14 +7,15 @@ use crate::{
 };
 use rusqlite::{Connection, OpenFlags};
 use rustix::{
-    fs::{CWD, Mode, OFlags, ResolveFlags, fstat, openat2},
+    fs::{AtFlags, CWD, FileType, Mode, OFlags, ResolveFlags, fstat, openat2, statat},
     process::getuid,
 };
+use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File},
     io::Read,
-    os::unix::fs::MetadataExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -66,6 +67,9 @@ fn private_file(dir: &Directory, name: &str) -> Result<File, Failure> {
     Ok(file)
 }
 
+// Resolve a registered workspace id to (id, absolute path, worktree directory)
+// through the live registry and the operator-selected source scope. Mirrors
+// Observer::workspace's no-symlink resolution without opening a Fixture.
 impl Registry {
     pub(super) fn configured() -> Result<Self, Failure> {
         if env::vars_os().any(|(key, _)| key.as_encoded_bytes().starts_with(b"MCP_LAB_SPIKE_")) {
@@ -202,6 +206,16 @@ impl Registry {
     }
 }
 
+fn observation_args(
+    args: &serde_json::Map<String, serde_json::Value>,
+    allowed: &[&str],
+) -> Result<(), Failure> {
+    if args.keys().any(|key| !allowed.contains(&key.as_str())) {
+        return Err("unexpected observation arguments".into());
+    }
+    Ok(())
+}
+
 impl Observer {
     pub(super) fn rename_workspace(&self, request: &inventory::Rename) -> Result<Payload, Failure> {
         if !crate::fixture::is_lowercase_canonical_uuid(&request.workspace_id) {
@@ -251,6 +265,26 @@ impl Observer {
                 | "documents_list"
                 | "documents_read"
                 | "host_diagnostics"
+                | "developer_components"
+        )
+    }
+
+    // Workspace-scoped Git tools and dev_git_status. They resolve a registered
+    // workspace through the live registry and probe its worktree, so they are
+    // advertised only when the operator selected the source scope.
+    // Workspace-scoped observation tools served from live registry state.
+    // Gated on --live-workspace-read-only like the EXTRA workspace tools.
+    pub(super) fn observation_tool(name: &str) -> bool {
+        matches!(
+            name,
+            "openspec_list"
+                | "openspec_show"
+                | "openspec_instructions"
+                | "openspec_read_artifact"
+                | "openspec_validate"
+                | "codebase_status"
+                | "codebase_search"
+                | "codebase_trace"
         )
     }
 
@@ -370,29 +404,383 @@ impl Observer {
         })
     }
 
+    // Product root (state root) is the parent of the registry directory; it
+    // holds _vendor/superpowers, .state/codebase-memory and versions/.
+    fn product(&self) -> Result<Directory, Failure> {
+        let root = self
+            .registry
+            .path
+            .parent()
+            .ok_or("missing registry parent")?;
+        operator_directory(root, true)
+    }
+
+    // Resolve a registered workspace's OpenSpec store from live registry
+    // state, mirroring the fixture selection without opening a Fixture.
+    fn openspec_store(
+        &self,
+        db: &Connection,
+        root: &Directory,
+        id: &str,
+    ) -> Result<Option<crate::openspec::Selected>, Failure> {
+        let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
+        let resolve = |path: &Path| -> Result<Option<Directory>, Failure> {
+            let current = operator_directory(base, false)?;
+            if !sources.same_directory(&current)? {
+                return Err("workspace root changed".into());
+            }
+            let relative = path.strip_prefix(base)?;
+            let fd = openat2(
+                current.fd(),
+                relative,
+                OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+            )?;
+            Ok(Some(Directory::from_fd(fd)))
+        };
+        let known = crate::openspec::registered_in(db, id, resolve)
+            .map_err(|_| "unavailable registered workspace")?;
+        let state = self
+            .registry
+            .path
+            .parent()
+            .ok_or("missing registry parent")?;
+        crate::openspec::select_in(root, state, id, &known)
+            .map_err(|_| "OpenSpec storage is unavailable or unsafe".into())
+    }
+
+    fn workspace_path(&self, db: &Connection, id: &str) -> Result<PathBuf, Failure> {
+        crate::fixture::check_workspace_id(id)
+            .map_err(|_| "unknown or unavailable registered workspace")?;
+        let path: String = db
+            .query_row(
+                "SELECT root_path FROM workspaces WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "unknown or unavailable registered workspace")?;
+        Ok(PathBuf::from(crate::fixture::checked_path(path)?))
+    }
+
+    fn openspec_list(
+        &self,
+        id: &str,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Payload, Failure> {
+        let item_type = args
+            .get("item_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("changes");
+        let sort = args
+            .get("sort")
+            .and_then(|v| v.as_str())
+            .unwrap_or("recent");
+        if !matches!(item_type, "changes" | "specs") {
+            return Err("invalid OpenSpec item_type".into());
+        }
+        if !matches!(sort, "name" | "recent") {
+            return Err("invalid OpenSpec sort".into());
+        }
+        crate::observer::observation_args(args, &["workspace_id", "item_type", "sort"])?;
+        self.registry.read(|db, root| {
+            let store = self
+                .openspec_store(db, root, id)?
+                .ok_or("no OpenSpec store")?;
+            let dir = store.openspec.subdir(item_type)?;
+            let mut names = Vec::new();
+            for entry in dir.entries()? {
+                let entry = entry?;
+                let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
+                if name == "." || name == ".." {
+                    continue;
+                }
+                let info = statat(dir.fd(), name, AtFlags::SYMLINK_NOFOLLOW)?;
+                if FileType::from_raw_mode(info.st_mode) == FileType::Directory {
+                    names.push(name.to_string_lossy().into_owned());
+                }
+            }
+            names.sort();
+            Payload::object(serde_json::json!({ item_type: names }))
+        })
+    }
+
+    fn openspec_show(
+        &self,
+        id: &str,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Payload, Failure> {
+        let item_name = args
+            .get("item_name")
+            .and_then(|v| v.as_str())
+            .ok_or("expected item_name")?;
+        if !crate::openspec::is_item(item_name) {
+            return Err("invalid OpenSpec change".into());
+        }
+        crate::observer::observation_args(args, &["workspace_id", "item_name", "item_type"])?;
+        self.registry.read(|db, root| {
+            let store = self
+                .openspec_store(db, root, id)?
+                .ok_or("no OpenSpec store")?;
+            let change_dir = store.openspec.subdir("changes")?.subdir(item_name)?;
+            // Native OpenSpec change marker, read through the same bounded directory.
+            std::str::from_utf8(
+                &change_dir.read_file(".openspec.yaml", crate::openspec::MAX_ARTIFACT)?,
+            )?;
+            let mut artifacts = Vec::new();
+            for (artifact, filename) in [
+                ("proposal", "proposal.md"),
+                ("design", "design.md"),
+                ("tasks", "tasks.md"),
+            ] {
+                if let Ok(data) = change_dir.read_file(filename, crate::openspec::MAX_ARTIFACT) {
+                    artifacts.push(serde_json::json!({
+                        "artifact": artifact,
+                        "capability": null,
+                        "sha256": crate::lower_hex(&Sha256::digest(&data)),
+                        "size_bytes": data.len(),
+                    }));
+                }
+            }
+            if let Ok(specs) = change_dir.subdir("specs") {
+                for entry in specs.entries()? {
+                    let entry = entry?;
+                    let cap = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
+                    if cap == "." || cap == ".." {
+                        continue;
+                    }
+                    let info = statat(specs.fd(), cap, AtFlags::SYMLINK_NOFOLLOW)?;
+                    if FileType::from_raw_mode(info.st_mode) != FileType::Directory {
+                        continue;
+                    }
+                    if let Ok(data) = specs
+                        .subdir(cap)?
+                        .read_file("spec.md", crate::openspec::MAX_ARTIFACT)
+                    {
+                        artifacts.push(serde_json::json!({
+                            "artifact": "spec_delta",
+                            "capability": cap.to_string_lossy(),
+                            "sha256": crate::lower_hex(&Sha256::digest(&data)),
+                            "size_bytes": data.len(),
+                        }));
+                    }
+                }
+            }
+            Payload::object(serde_json::json!({ "change": item_name, "artifacts": artifacts }))
+        })
+    }
+
+    fn openspec_instructions(
+        &self,
+        id: &str,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Payload, Failure> {
+        let artifact = args
+            .get("artifact")
+            .and_then(|v| v.as_str())
+            .ok_or("expected artifact")?;
+        crate::observer::observation_args(args, &["workspace_id", "artifact", "change"])?;
+        // Embedded static instruction text for the seven standard kinds.
+        let instructions = match artifact {
+            "create" => {
+                "Create a new OpenSpec change under openspec/changes/<id> with proposal, design, tasks and spec deltas."
+            }
+            "proposal" => "Write proposal.md: why the change is needed and what it delivers.",
+            "specs" => "Write spec deltas under openspec/changes/<id>/specs/<capability>/spec.md.",
+            "design" => "Write design.md: technical approach, decisions and trade-offs.",
+            "tasks" => "Write tasks.md: an ordered, checklist-ready implementation plan.",
+            "apply" => "Implement the change tasks in order and keep spec deltas current.",
+            "archive" => {
+                "Archive the completed change into openspec/changes/archive after validation."
+            }
+            _ => return Err("invalid OpenSpec artifact".into()),
+        };
+        let _ = id;
+        Payload::object(serde_json::json!({ "artifact": artifact, "instructions": instructions }))
+    }
+
+    fn openspec_read_artifact(
+        &self,
+        id: &str,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Payload, Failure> {
+        let request = serde_json::from_value::<crate::openspec::ArtifactRequest>(serde_json::Value::Object(args.clone()))
+            .map_err(|_| "openspec_read_artifact requires workspace_id, change and artifact strings; capability is optional")?;
+        crate::observer::observation_args(
+            args,
+            &["workspace_id", "change", "artifact", "capability"],
+        )?;
+        if request.workspace_id != id {
+            return Err("workspace_id mismatch".into());
+        }
+        self.registry.read(|db, root| {
+            let store = self
+                .openspec_store(db, root, id)?
+                .ok_or("no OpenSpec store")?;
+            crate::openspec::read_artifact_in_store(store, &request)
+        })
+    }
+
+    fn openspec_validate(
+        &self,
+        id: &str,
+        args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Payload, Failure> {
+        let change = args
+            .get("change")
+            .and_then(|v| v.as_str())
+            .ok_or("expected change")?;
+        if !crate::openspec::is_item(change) {
+            return Err("invalid OpenSpec change".into());
+        }
+        crate::observer::observation_args(args, &["workspace_id", "change"])?;
+        self.registry.read(|db, root| {
+            let store = self
+                .openspec_store(db, root, id)?
+                .ok_or("no OpenSpec store")?;
+            let change_dir = store.openspec.subdir("changes")?.subdir(change)?;
+            let mut issues = Vec::new();
+            // Native OpenSpec change marker must be present and UTF-8.
+            match change_dir.read_file(".openspec.yaml", crate::openspec::MAX_ARTIFACT) {
+                Ok(data) => {
+                    if std::str::from_utf8(&data).is_err() {
+                        issues.push("marker is not UTF-8".to_owned());
+                    }
+                }
+                Err(_) => issues.push("missing .openspec.yaml marker".to_owned()),
+            }
+            for name in ["changes", "specs"] {
+                if store.openspec.subdir(name).is_err() {
+                    issues.push(format!("missing {name}/ store directory"));
+                }
+            }
+            Payload::object(serde_json::json!({
+                "change": change,
+                "valid": issues.is_empty(),
+                "issues": issues,
+            }))
+        })
+    }
+
+    fn codebase(
+        &self,
+        id: &str,
+        args: &serde_json::Map<String, serde_json::Value>,
+        operation: &str,
+    ) -> Result<Payload, Failure> {
+        let product = self
+            .registry
+            .path
+            .parent()
+            .ok_or("missing registry parent")?
+            .to_path_buf();
+        self.registry.read(|db, _root| {
+            let workspace = self.workspace_path(db, id)?;
+            match operation {
+                "status" => {
+                    let coverage = args
+                        .get("coverage_paths")
+                        .and_then(|v| v.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str())
+                                .map(str::to_owned)
+                                .collect::<Vec<_>>()
+                        });
+                    crate::codebase_docs::codebase_status_at(&product, &workspace, coverage)
+                }
+                "search" => {
+                    let query = args
+                        .get("query")
+                        .and_then(|v| v.as_str())
+                        .ok_or("expected query")?;
+                    let coverage = args
+                        .get("coverage_paths")
+                        .and_then(|v| v.as_array())
+                        .ok_or("expected coverage_paths")?
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(20);
+                    let offset = args.get("offset").and_then(|v| v.as_i64()).unwrap_or(0);
+                    crate::codebase_docs::graph_read_at(
+                        &product,
+                        &workspace,
+                        id,
+                        "search_graph",
+                        coverage,
+                        query,
+                        "",
+                        "both",
+                        3,
+                        limit,
+                        offset,
+                    )
+                }
+                "trace" => {
+                    let function_name = args
+                        .get("function_name")
+                        .and_then(|v| v.as_str())
+                        .ok_or("expected function_name")?;
+                    let coverage = args
+                        .get("coverage_paths")
+                        .and_then(|v| v.as_array())
+                        .ok_or("expected coverage_paths")?
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    let direction = args
+                        .get("direction")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("both");
+                    let depth = args.get("depth").and_then(|v| v.as_i64()).unwrap_or(3);
+                    let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(20);
+                    crate::codebase_docs::graph_read_at(
+                        &product,
+                        &workspace,
+                        id,
+                        "trace_path",
+                        coverage,
+                        "",
+                        function_name,
+                        direction,
+                        depth,
+                        limit,
+                        0,
+                    )
+                }
+                _ => Err("unsupported observation".into()),
+            }
+        })
+    }
+
     /// Live read-only dispatch. `id` is the workspace scope for workspace
-    /// tools; `args` holds the already-validated declared arguments that
-    /// main.rs extracted for each tool (empty for no-argument tools).
+    /// tools (empty string when unscoped); `args` holds the declared arguments.
     pub(super) fn call(
         &self,
         name: &str,
-        id: Option<&str>,
+        id: String,
         access_profile: &str,
         args: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<Payload, Failure> {
-        if name == "developer_skill_read" {
-            return crate::skills::live_read(id.ok_or("missing skill ID")?);
-        }
-        if name == "developer_skills_list" {
-            return crate::skills::live_list();
-        }
         if name == "dev_test_profiles" {
-            return crate::test_profiles::discover_live(id);
-        }
-        if let Some(id) = id {
-            return self.workspace(name, id, None);
+            return crate::test_profiles::discover_live(if id.is_empty() {
+                None
+            } else {
+                Some(id.as_str())
+            });
         }
         match name {
+            "workspace_metadata_status"
+            | "workspace_migration_status"
+            | "workspace_unregister_preview" => {
+                if args.len() != 1 {
+                    return Err("unexpected observation arguments".into());
+                }
+                self.workspace(name, &id, None)
+            }
             "workspace_list" => {
                 Payload::rows(self.registry.read(|db, _| inventory::workspaces(db))?)
             }
@@ -494,6 +882,32 @@ impl Observer {
                 let (counts, host) = snapshot.unzip();
                 lab::status_payload(access_profile, counts, host.as_ref(), broker)
             }
+            "developer_components" => {
+                crate::developer_components::developer_components_standalone()
+            }
+            "developer_skills_list" => {
+                let product = self.product()?;
+                crate::skills::developer_skills_list_in(&product)
+            }
+            "developer_skill_read" => {
+                let skill_id = args
+                    .get("skill_id")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or("expected skill_id")?;
+                if args.len() != 2 {
+                    return Err("unexpected observation arguments".into());
+                }
+                let product = self.product()?;
+                crate::skills::developer_skill_read_in(&product, skill_id)
+            }
+            "openspec_list" => self.openspec_list(&id, &args),
+            "openspec_show" => self.openspec_show(&id, &args),
+            "openspec_instructions" => self.openspec_instructions(&id, &args),
+            "openspec_read_artifact" => self.openspec_read_artifact(&id, &args),
+            "openspec_validate" => self.openspec_validate(&id, &args),
+            "codebase_status" => self.codebase(&id, &args, "status"),
+            "codebase_search" => self.codebase(&id, &args, "search"),
+            "codebase_trace" => self.codebase(&id, &args, "trace"),
             _ => Err("unsupported observation".into()),
         }
     }
