@@ -21,3 +21,10 @@ read-only workspace scope to HTTP and the private Tunnel stdio child.
 
 - **WHEN** either client supplies a different workspace or names an operation outside the scoped read set
 - **THEN** the call fails without disclosing other workspace records or writing state
+
+#### Scenario: An authenticated client stalls while sending its request body
+
+- **WHEN** a client sends an incomplete body to the local HTTP endpoint
+- **THEN** the server reads at most 64 KiB with a five-second body deadline before session admission
+- **AND** other clients can initialize without waiting for that body; the stalled request receives HTTP 408 and allocates no session
+- **AND** the existing connection and session ceilings remain in force

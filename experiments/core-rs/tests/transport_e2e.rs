@@ -541,3 +541,49 @@ fn oversized_and_malformed_frames_are_rejected() -> Result<(), Error> {
     fixture.assert_unchanged(&before, "frame rejection");
     Ok(())
 }
+
+#[test]
+fn incomplete_post_does_not_hold_session_admission() -> Result<(), Error> {
+    let fixture = Fixture::new()?;
+    let before = fixture.snapshot_bytes()?;
+    let server = HttpServer::start(&fixture)?;
+    let address = format!("127.0.0.1:{}", server.port);
+    let mut slow = std::net::TcpStream::connect(&address)?;
+    slow.set_read_timeout(Some(Duration::from_secs(8)))?;
+    write!(
+        slow,
+        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nContent-Length: 1024\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+        secret_hex()
+    )?;
+    slow.flush()?;
+    let mut reader = BufReader::new(&mut slow);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    assert!(line.starts_with("HTTP/1.1 100 "), "{line:?}");
+    loop {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line)?, 0);
+        if line == "\r\n" {
+            break;
+        }
+    }
+    // 100 Continue proves Hyper has started polling the incomplete body.
+    // An unrelated authorized initialize must not wait for that body.
+    let mut http = Http::new(&server);
+    http.agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(2)))
+        .build()
+        .into();
+    let result = http.request(
+        1,
+        "initialize",
+        json!({"protocolVersion": PROTOCOL, "capabilities": {},
+               "clientInfo": {"name": "admission-e2e", "version": "1"}}),
+    )?;
+    assert_eq!(result["protocolVersion"], PROTOCOL);
+    line.clear();
+    reader.read_line(&mut line)?;
+    assert!(line.starts_with("HTTP/1.1 408 "), "{line:?}");
+    fixture.assert_unchanged(&before, "incomplete body");
+    Ok(())
+}

@@ -6,7 +6,7 @@ use std::{
 };
 
 use ctutils::CtEq;
-use http_body_util::{BodyExt, Empty, combinators::BoxBody};
+use http_body_util::{BodyExt, Empty, Full, LengthLimitError, Limited, combinators::BoxBody};
 use hyper::{
     Request, Response, StatusCode,
     body::{Bytes, Incoming},
@@ -32,6 +32,8 @@ const VERSION: &str = "2025-11-25";
 const SESSION: &str = "mcp-session-id";
 const MAX_SESSIONS: usize = 4;
 const MAX_CONNECTIONS: usize = 16;
+const MAX_HTTP_BODY: usize = 64 * 1024;
+const BODY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub(super) struct Scope {
@@ -106,7 +108,7 @@ struct Endpoint {
 }
 
 impl Endpoint {
-    async fn handle(&self, mut req: Request<Incoming>) -> Reply {
+    async fn handle(&self, req: Request<Incoming>) -> Reply {
         // Check every method, including GET/DELETE for an existing session.
         // Do not put credentials in the SDK's per-request extensions.
         let headers = req.headers();
@@ -135,9 +137,22 @@ impl Endpoint {
         if ids.next().is_some() || id.is_some_and(|v| v.to_str().is_err()) {
             return refuse(StatusCode::BAD_REQUEST);
         }
+        let creates_session = id.is_none() && req.method() == hyper::Method::POST;
+        // Never hold the session admission lock while reading network data.
+        // Bound the body before dispatch; Full reuses the collected bytes.
+        let (parts, body) = req.into_parts();
+        let body = match timeout(BODY_TIMEOUT, Limited::new(body, MAX_HTTP_BODY).collect()).await {
+            Ok(Ok(body)) => body.to_bytes(),
+            Ok(Err(error)) if error.is::<LengthLimitError>() => {
+                return refuse(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            Ok(Err(_)) => return refuse(StatusCode::BAD_REQUEST),
+            Err(_) => return refuse(StatusCode::REQUEST_TIMEOUT),
+        };
+        let mut req = Request::from_parts(parts, Full::new(body));
         // Only a POST without a session id can allocate a new session. Keep
         // admission until the SDK has registered it; deletion remains concurrent.
-        let _admission = if id.is_none() && req.method() == hyper::Method::POST {
+        let _admission = if creates_session {
             let guard = self.admission.lock().await;
             if self.sessions.sessions.read().await.len() >= MAX_SESSIONS {
                 return refuse(StatusCode::TOO_MANY_REQUESTS);
@@ -183,7 +198,7 @@ pub(super) async fn serve_http(server: Spike) -> Result<(), Failure> {
         .with_allowed_hosts([address.to_string()])
         .enforce_origin_validation()
         .with_legacy_session_mode(true)
-        .with_max_request_body_bytes(64 * 1024);
+        .with_max_request_body_bytes(MAX_HTTP_BODY);
     let cancel = config.cancellation_token.clone();
     let mut manager = LocalSessionManager::default();
     manager.session_config.keep_alive = Some(Duration::from_secs(60));
