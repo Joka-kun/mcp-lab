@@ -373,6 +373,19 @@ fn maintenance_restore_missing_and_symlink() {
 }
 
 #[test]
+fn deployed_v10_inventory_is_read_only() {
+    let lab = Lab::new();
+    Connection::open(&lab.db)
+        .unwrap()
+        .execute_batch("DROP INDEX IF EXISTS workflow_events_verified_run; PRAGMA user_version=10;")
+        .unwrap();
+    let before = fs::read(&lab.db).unwrap();
+    let mut session = lab.observe();
+    assert!(invoke(&mut session, "workspace_list")["result"].is_array());
+    assert_eq!(before, fs::read(&lab.db).unwrap());
+}
+
+#[test]
 fn wrong_schema_and_wal() {
     let lab = Lab::new();
     let mut s = lab.observe();
@@ -795,19 +808,10 @@ fn live_writable_renames_only_canonical_registry() {
         names,
         [
             "dev_context",
-            "dev_handoff",
-            "dev_heartbeat",
-            "dev_publish_export",
-            "dev_publish_local",
             "dev_publish_preview",
             "dev_queue",
             "dev_results",
-            "dev_review",
             "dev_session_open",
-            "dev_task_complete",
-            "dev_task_create",
-            "dev_task_dependency",
-            "dev_task_update",
             "dev_test_profiles",
             "dev_workspace_context",
             "developer_components",
@@ -817,11 +821,8 @@ fn live_writable_renames_only_canonical_registry() {
             "documents_collections",
             "documents_list",
             "documents_read",
-            "host_add",
             "host_diagnostics",
-            "host_remove",
             "host_targets",
-            "host_terminal",
             "infrastructure_policy",
             "infrastructure_targets",
             "lab_backup",
@@ -830,15 +831,15 @@ fn live_writable_renames_only_canonical_registry() {
             "lab_update_history",
             "lab_update_preview",
             "lab_update_status",
-            "project_attach",
-            "project_import",
             "project_list",
-            "project_move",
             "workspace_list",
             "workspace_rename",
-            "workspace_repair",
-            "workspace_unregister"
         ]
+    );
+    assert!(full.call("dev_session_open", json!({}))["result"]["structuredContent"].is_object());
+    assert_eq!(
+        full.call("lab_backup", json!({"action":"create"}))["error"]["code"],
+        -32602
     );
     let mut read = Session::connect(command("--live-full-read-only"), &[], true);
     let args = json!({"workspace_id":ID,"name":"Gamma","confirm_name":"Alpha"});
@@ -917,7 +918,7 @@ fn live_writable_renames_only_canonical_registry() {
         .unwrap(),
         "Alpha"
     );
-    db.execute_batch("DROP TRIGGER reject_rename; PRAGMA user_version=11;")
+    db.execute_batch("DROP TRIGGER reject_rename; PRAGMA user_version=10;")
         .unwrap();
     drop(db);
     let incompatible = fs::read(&path).unwrap();
@@ -1864,35 +1865,33 @@ fn live_dev_tools_serve_from_registry_and_fail_closed() {
         .collect();
     assert!(!ro_names.iter().any(|n| n == "dev_review"));
 
-    // Writable LIVE serves mutation tools against the registry.
+    // Writable LIVE can preview evidence without simulating a publication.
     let mut cmd = Session::command();
     cmd.env("HOME", lab._home.path())
         .env("MCP_LAB_STATE_DIR", &lab.root)
         .env("MCP_LAB_BROKER_SOCKET", &lab.socket)
         .args(["server", "run", "--live-writable"]);
     let mut w = Session::connect(cmd, &[], true);
-    let review = w.call(
-        "dev_review",
-        json!({"run_id": run_id, "attempt_id": attempt_id}),
-    );
-    assert_eq!(
-        review["result"]["structuredContent"]["decision"],
-        json!("approved"),
-        "{review}"
-    );
     let preview = w.call("dev_publish_preview", json!({"run_id": run_id}));
     assert_eq!(
         preview["result"]["structuredContent"]["preview"],
         json!(true),
         "{preview}"
     );
-    // Unconfirmed publication fails closed.
-    let unconfirmed = w.call(
+    // A validated receipt cannot substitute for an actual write.
+    for name in [
+        "dev_handoff",
+        "dev_heartbeat",
+        "dev_review",
         "dev_publish_local",
-        json!({"run_id": run_id, "attempt_id": attempt_id}),
-    );
-    assert_eq!(unconfirmed["result"]["isError"], true, "{unconfirmed}");
-
+        "dev_publish_export",
+    ] {
+        let reply = w.call(
+            name,
+            json!({"run_id":run_id,"attempt_id":attempt_id,"confirmed":true}),
+        );
+        assert_eq!(reply["error"]["code"], -32602, "{name}: {reply}");
+    }
     // LIVE never mutates the registry.
     assert_eq!(fs::read(&lab.db).unwrap(), before);
 }
@@ -1911,5 +1910,30 @@ fn live_source_and_update_tools_are_served() {
     assert!(
         update.get("error").is_some() || update["result"]["isError"] == true,
         "{update}"
+    );
+}
+
+#[test]
+fn live_skill_reads_use_the_pinned_package() {
+    let lab = Lab::new();
+    let mut cmd = lab.command();
+    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    cmd.env("MCP_LAB_SKILLS_ROOT", package);
+    let mut s = Session::connect(cmd, &[], true);
+    let list = invoke(&mut s, "developer_skills_list");
+    let skills = list["skills"].as_array().unwrap();
+    assert!(!skills.is_empty());
+    for skill in skills {
+        let reply = s.call("developer_skill_read", json!({"skill_id":skill["id"]}));
+        let body = &reply["result"]["structuredContent"];
+        assert_eq!(body["executable"], false);
+        assert_eq!(body["blob_sha"], skill["blob_sha"]);
+    }
+    assert_eq!(
+        s.call("developer_skill_read", json!({"skill_id":"../unknown"}))["result"]["isError"],
+        true
     );
 }

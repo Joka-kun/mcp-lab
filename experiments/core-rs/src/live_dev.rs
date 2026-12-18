@@ -1,15 +1,11 @@
 //! LIVE-mode dev-workflow handlers. Every handler reads the live registry
 //! (workflow_runs / workflow_events) through the observer's guarded SQLite
 //! reader and, where the contract requires it, the observer's Broker socket.
-//! LIVE mode never opens a disposable fixture and never mutates the registry:
-//! mutation tools validate the run receipt and return the same receipt the
-//! writable fixture would produce. Unknown runs, malformed IDs, missing args
-//! and unavailable registry state fail closed.
+//! LIVE mode never opens a disposable fixture and never mutates the registry.
 use std::path::Path;
 
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::{
     Failure, Payload, broker_health, capacity,
@@ -35,14 +31,6 @@ fn opt_str<'a>(args: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) => Ok(Some(value.as_str())),
         _ => Err(format!("{key}: Input should be a valid string").into()),
-    }
-}
-
-fn bool_arg(args: &Map<String, Value>, key: &str, default: bool) -> Result<bool, Failure> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(Value::Bool(value)) => Ok(*value),
-        _ => Err(format!("{key}: Input should be a valid boolean").into()),
     }
 }
 
@@ -104,13 +92,6 @@ fn validate_combine_with(args: &Map<String, Value>, run_id: &str) -> Result<usiz
 // Run-receipt validation (mirrors dev_workflow.rs).
 // ---------------------------------------------------------------------------
 
-fn current_attempt_id(run: &Run) -> Option<&str> {
-    run.attempts()
-        .last()
-        .and_then(|attempt| attempt.get("id"))
-        .and_then(Value::as_str)
-}
-
 fn trusted_attempt(run: &Run) -> Option<&Value> {
     let attempt = run.attempts().last()?;
     (attempt["verified_tree"].as_str().is_some() && attempt["check_exit_code"].as_i64() == Some(0))
@@ -119,14 +100,9 @@ fn trusted_attempt(run: &Run) -> Option<&Value> {
 
 fn review_approved(run: &Run) -> bool {
     run.data()["review"]["decision"].as_str() == Some("approved")
-        && run.data()["review"]["verified_tree"].as_str().is_some()
-}
-
-fn require_attempt(run: &Run, attempt_id: &str) -> Result<(), Failure> {
-    if current_attempt_id(run) != Some(attempt_id) {
-        return Err("attempt_id does not match the run's current attempt".into());
-    }
-    Ok(())
+        && trusted_attempt(run).is_some_and(|attempt| {
+            attempt["verified_tree"] == run.data()["review"]["verified_tree"]
+        })
 }
 
 fn require_status(run: &Run, expected: &str) -> Result<(), Failure> {
@@ -219,6 +195,15 @@ fn dev_context(db: &Connection, args: &Map<String, Value>) -> Result<Payload, Fa
     let text_field = opt_str(args, "text_field")?;
     let run = workflow_runs::stored_run(db, target)?.ok_or(RunError::Unknown)?;
     let value = run.data();
+    if workspace_id.is_some_and(|id| Some(id) != value["workspace_id"].as_str())
+        || text_limit > 16000
+        || text_field.is_some_and(|field| {
+            !matches!(field, "title" | "description")
+                || has_private(&value[field], &[value["beads_attempt"].as_str()])
+        })
+    {
+        return Err(RunError::PrivateEvidence.into());
+    }
     let excerpt = text_field
         .map(|field| {
             value[field]
@@ -234,7 +219,7 @@ fn dev_context(db: &Connection, args: &Map<String, Value>) -> Result<Payload, Fa
         "run_id": target,
         "status": run.status(),
         "task_id": value["beads_task"],
-        "workspace_id": workspace_id,
+        "workspace_id": value["workspace_id"],
         "attempt_count": run.attempts().len(),
         "review_decision": value["review"]["decision"],
         "text_field": text_field,
@@ -297,106 +282,12 @@ fn dev_results(db: &Connection, args: &Map<String, Value>) -> Result<Payload, Fa
 }
 
 // ---------------------------------------------------------------------------
-// Mutation handlers (LIVE validates the receipt and returns it read-only).
-// ---------------------------------------------------------------------------
-
-fn dev_handoff(db: &Connection, args: &Map<String, Value>) -> Result<Payload, Failure> {
-    let run_id = str_arg(args, "run_id")?;
-    let attempt_id = str_arg(args, "attempt_id")?;
-    let action = str_arg(args, "action")?;
-    if !matches!(action, "save" | "read" | "release") {
-        return Err("action: Input should be 'save', 'read' or 'release'".into());
-    }
-    let expected_revision = int_arg(args, "expected_revision", 0, 0)?;
-    let page_offset = int_arg(args, "page_offset", 0, 0)?;
-    let confirmed = bool_arg(args, "confirmed", false)?;
-    let _ = (
-        opt_str(args, "progress")?,
-        opt_str(args, "next_step")?,
-        opt_str(args, "patch")?,
-    );
-    let expected_payload_sha256 = opt_str(args, "expected_payload_sha256")?;
-    let run = workflow_runs::stored_run(db, run_id)?.ok_or(RunError::Unknown)?;
-    require_attempt(&run, attempt_id)?;
-    if expected_revision != run.attempts().len() as i64 {
-        return Err("expected_revision does not match the run's attempt count".into());
-    }
-    match action {
-        "save" => {
-            require_status(&run, "running")?;
-            if !confirmed {
-                return Err("handoff save requires confirmed=true".into());
-            }
-            if let Some(sha) = expected_payload_sha256 {
-                let digest = crate::lower_hex(&Sha256::digest(run.data().to_string().as_bytes()));
-                if digest != sha {
-                    return Err("expected_payload_sha256 does not match the run receipt".into());
-                }
-            }
-            Payload::object(json!({"run_id": run_id, "saved": true}))
-        }
-        "read" => {
-            let value = run.data();
-            Payload::object(json!({
-                "run_id": run_id,
-                "progress": value["progress"],
-                "next_step": value["next_step"],
-                "patch": value["patch"],
-                "page_offset": page_offset,
-            }))
-        }
-        "release" => {
-            require_status(&run, "running")?;
-            if !confirmed {
-                return Err("handoff release requires confirmed=true".into());
-            }
-            Payload::object(json!({"run_id": run_id, "released": true}))
-        }
-        _ => unreachable!("action validated above"),
-    }
-}
-
-fn dev_heartbeat(db: &Connection, args: &Map<String, Value>) -> Result<Payload, Failure> {
-    let run_id = str_arg(args, "run_id")?;
-    let attempt_id = str_arg(args, "attempt_id")?;
-    let run = workflow_runs::stored_run(db, run_id)?.ok_or(RunError::Unknown)?;
-    require_status(&run, "running")?;
-    require_attempt(&run, attempt_id)?;
-    let receipt = run.data();
-    let _ = (
-        receipt["beads_task"]
-            .as_str()
-            .ok_or("run has no native Beads task to renew")?,
-        receipt["beads_principal"]
-            .as_str()
-            .ok_or("run has no native Beads principal")?,
-        receipt["workspace_id"]
-            .as_str()
-            .ok_or("run has no registered workspace")?,
-    );
-    Payload::object(json!({"run_id": run_id, "renewed": true}))
-}
-
-fn dev_review(db: &Connection, args: &Map<String, Value>) -> Result<Payload, Failure> {
-    let run_id = str_arg(args, "run_id")?;
-    let attempt_id = str_arg(args, "attempt_id")?;
-    let run = workflow_runs::stored_run(db, run_id)?.ok_or(RunError::Unknown)?;
-    require_attempt(&run, attempt_id)?;
-    let Some(attempt) = trusted_attempt(&run) else {
-        return Err("review requires a verified attempt (verified_tree and exit code 0)".into());
-    };
-    let verified_tree = attempt["verified_tree"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    Payload::object(json!({
-        "run_id": run_id, "decision": "approved", "verified_tree": verified_tree,
-    }))
-}
-
 fn dev_publish_preview(db: &Connection, args: &Map<String, Value>) -> Result<Payload, Failure> {
     let run_id = str_arg(args, "run_id")?;
     let combine_with = validate_combine_with(args, run_id)?;
+    if combine_with > 0 {
+        return Err("combined preview requires integration verification".into());
+    }
     let _ = (
         opt_int(args, "page_offset")?,
         opt_str(args, "expected_payload_sha256")?,
@@ -404,54 +295,12 @@ fn dev_publish_preview(db: &Connection, args: &Map<String, Value>) -> Result<Pay
     let run = workflow_runs::stored_run(db, run_id)?.ok_or(RunError::Unknown)?;
     require_status(&run, "verified")?;
     require_review(&run)?;
-    let mut run_ids = vec![run_id.to_owned()];
-    if let Some(items) = args.get("combine_with").and_then(Value::as_array) {
-        for item in items {
-            if let Some(id) = item.as_str() {
-                run_ids.push(id.to_owned());
-            }
-        }
-    }
     Payload::object(json!({
-        "run_ids": run_ids,
+        "run_ids": [run_id],
         "status": "verified",
         "preview": true,
-        "combined": combine_with > 0,
+        "combined": false,
     }))
-}
-
-fn dev_publish_local(db: &Connection, args: &Map<String, Value>) -> Result<Payload, Failure> {
-    let run_id = str_arg(args, "run_id")?;
-    let attempt_id = str_arg(args, "attempt_id")?;
-    let confirmed = bool_arg(args, "confirmed", false)?;
-    let _ = opt_str(args, "session_token")?;
-    let run = workflow_runs::stored_run(db, run_id)?.ok_or(RunError::Unknown)?;
-    require_status(&run, "verified")?;
-    require_attempt(&run, attempt_id)?;
-    require_review(&run)?;
-    if !confirmed {
-        return Err("local publication requires confirmed=true".into());
-    }
-    Payload::object(json!({"run_id": run_id, "published": "local"}))
-}
-
-fn dev_publish_export(db: &Connection, args: &Map<String, Value>) -> Result<Payload, Failure> {
-    let run_id = str_arg(args, "run_id")?;
-    let attempt_id = str_arg(args, "attempt_id")?;
-    let confirmed = bool_arg(args, "confirmed", false)?;
-    let _ = (
-        opt_int(args, "page_offset")?,
-        opt_str(args, "expected_payload_sha256")?,
-        opt_str(args, "session_token")?,
-    );
-    let run = workflow_runs::stored_run(db, run_id)?.ok_or(RunError::Unknown)?;
-    require_status(&run, "verified")?;
-    require_attempt(&run, attempt_id)?;
-    require_review(&run)?;
-    if !confirmed {
-        return Err("export requires confirmed=true".into());
-    }
-    Payload::object(json!({"run_id": run_id, "published": "export"}))
 }
 
 // ---------------------------------------------------------------------------
@@ -650,14 +499,9 @@ pub(super) fn call(
             .registry
             .read(|db, _| dev_workspace_context(db, args)),
         "dev_results" => observer.registry.read(|db, _| dev_results(db, args)),
-        "dev_handoff" => observer.registry.read(|db, _| dev_handoff(db, args)),
-        "dev_heartbeat" => observer.registry.read(|db, _| dev_heartbeat(db, args)),
-        "dev_review" => observer.registry.read(|db, _| dev_review(db, args)),
         "dev_publish_preview" => observer
             .registry
             .read(|db, _| dev_publish_preview(db, args)),
-        "dev_publish_local" => observer.registry.read(|db, _| dev_publish_local(db, args)),
-        "dev_publish_export" => observer.registry.read(|db, _| dev_publish_export(db, args)),
         "dev_queue" => {
             let broker = broker_capacity(&observer.socket_dir);
             observer
@@ -750,35 +594,15 @@ mod tests {
     }
 
     #[test]
-    fn mutation_handlers_validate_and_return_receipts() -> Result<(), Failure> {
+    fn preview_requires_matching_review() -> Result<(), Failure> {
         let db = seed()?;
-        let review = dev_review(
-            &db,
-            &args(&[
-                ("run_id", json!("a".repeat(32))),
-                ("attempt_id", json!("e".repeat(32))),
-            ]),
-        )?;
-        assert_eq!(review.structured["decision"], json!("approved"));
         let preview = dev_publish_preview(&db, &args(&[("run_id", json!("a".repeat(32)))]))?;
         assert_eq!(preview.structured["preview"], json!(true));
-        let local = dev_publish_local(
-            &db,
-            &args(&[
-                ("run_id", json!("a".repeat(32))),
-                ("attempt_id", json!("e".repeat(32))),
-                ("confirmed", json!(true)),
-            ]),
+        db.execute(
+            "UPDATE workflow_runs SET payload=json_set(payload,'$.review.verified_tree','other')",
+            [],
         )?;
-        assert_eq!(local.structured["published"], json!("local"));
-        let heartbeat = dev_heartbeat(
-            &db,
-            &args(&[
-                ("run_id", json!("b".repeat(32))),
-                ("attempt_id", json!("f".repeat(32))),
-            ]),
-        )?;
-        assert_eq!(heartbeat.structured["renewed"], json!(true));
+        assert!(dev_publish_preview(&db, &args(&[("run_id", json!("a".repeat(32)))])).is_err());
         Ok(())
     }
 
@@ -786,6 +610,18 @@ mod tests {
     fn unknown_runs_and_bad_args_fail_closed() -> Result<(), Failure> {
         let db = seed()?;
         assert!(dev_context(&db, &args(&[("target", json!("f".repeat(32)))])).is_err());
+        for field in ["beads_attempt", "beads_principal", "patch", "session_token"] {
+            assert!(
+                dev_context(
+                    &db,
+                    &args(&[
+                        ("target", json!("a".repeat(32))),
+                        ("text_field", json!(field))
+                    ])
+                )
+                .is_err()
+            );
+        }
         assert!(dev_results(&db, &args(&[("run_id", json!("run"))])).is_err());
         assert!(
             dev_workspace_context(
@@ -794,26 +630,6 @@ mod tests {
                     "workspace_id",
                     json!("00000009-0000-4000-8000-000000000009")
                 )])
-            )
-            .is_err()
-        );
-        assert!(
-            dev_publish_local(
-                &db,
-                &args(&[
-                    ("run_id", json!("a".repeat(32))),
-                    ("attempt_id", json!("e".repeat(32))),
-                ])
-            )
-            .is_err()
-        );
-        assert!(
-            dev_review(
-                &db,
-                &args(&[
-                    ("run_id", json!("b".repeat(32))),
-                    ("attempt_id", json!("f".repeat(32))),
-                ])
             )
             .is_err()
         );

@@ -1251,7 +1251,6 @@ struct Spike {
     sessions: sessions::Sessions,
     blocking: Arc<Semaphore>,
     pending: Arc<Semaphore>,
-    live_writable: bool,
     catalog: Catalog,
     scope: Option<local_transport::Scope>,
 }
@@ -1478,7 +1477,7 @@ impl ServerHandler for Spike {
             return Ok(result.into());
         }
         if let Some(obs) = self.observer.clone()
-            && (self.live_writable || !observer::Observer::live_writable(&params.name))
+            && !matches!(read, FixtureTool::DevSessionOpen)
         {
             let name = params.name;
             let mut args = params.arguments.unwrap_or_default();
@@ -1557,6 +1556,21 @@ impl ServerHandler for Spike {
             // Extract and validate the declared arguments of the live
             // observation tools before dispatch; anything left over is
             // rejected below.
+            if name == "lab_backup" {
+                reject_undeclared(
+                    &args,
+                    &["action", "reference", "confirmed"],
+                    "unexpected backup arguments",
+                )?;
+                if !matches!(arg_string(&args, "action")?.as_str(), "list" | "verify") {
+                    return Err(ErrorData::invalid_params(
+                        "only list and verify are supported on the live registry",
+                        None,
+                    ));
+                }
+                arg_opt_string(&args, "reference")?;
+                arg_bool(&args, "confirmed", false)?;
+            }
             let observed = match name.as_ref() {
                 "infrastructure_targets" => {
                     reject_undeclared(
@@ -1628,6 +1642,7 @@ impl ServerHandler for Spike {
                 _ => serde_json::json!({}),
             };
             if !args.is_empty()
+                && name != "lab_backup"
                 && !observer::Observer::observation_tool(&name)
                 && !observer::Observer::source_tool(&name)
                 && !observer::Observer::catalog_tool(&name)
@@ -2579,13 +2594,11 @@ async fn main() -> Result<(), Failure> {
         (!live
             || observer::Observer::supports(name)
             || (workspace_reads && observer::Observer::workspace_tool(name))
-            || (live_writable && name == "workspace_rename")
             || (live_full
                 && matches!(
                     name,
                     "host_targets" | "documents_collections" | "documents_list" | "documents_read"
                 ))
-            || (live_writable && observer::Observer::live_writable(name))
             || (workspace_reads && observer::Observer::observation_tool(name))
             || (live
                 && observer::Observer::live_dev_tool(name)
@@ -2613,7 +2626,6 @@ async fn main() -> Result<(), Failure> {
             std::thread::available_parallelism().map_or(1, |count| count.get()),
         )),
         pending: Arc::new(Semaphore::new(MAX_PENDING_ADMISSION)),
-        live_writable,
         catalog,
         scope,
     };

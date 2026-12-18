@@ -263,9 +263,11 @@ impl Registry {
             };
             let result = (|| -> Result<T, Failure> {
                 db.execute_batch("BEGIN DEFERRED;")?;
-                if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?
-                    != LIVE_SCHEMA
-                {
+                // The deployed v10 registry lacks the newer queue index. Only
+                // read transactions may use it. Writes still require LIVE_SCHEMA.
+                let version =
+                    db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?;
+                if !matches!(version, 10 | LIVE_SCHEMA) {
                     return Err("invalid live registry".into());
                 }
                 let result = f(db, &root)?;
@@ -426,32 +428,10 @@ impl Observer {
         )
     }
 
-    /// Live-writable subset: advertised only under --live-writable.
-    // Tools the live Core may mutate when the operator explicitly selects
-    // --live-writable. Native Beads task tools plus registry write operations.
-    // Gated in main by the same fail-closed permission matrix as fixtures.
+    // Never advertise a disposable fixture handler on an operator registry.
     pub(super) fn live_writable(name: &str) -> bool {
-        matches!(
-            name,
-            "dev_task_create"
-                | "dev_task_update"
-                | "dev_task_complete"
-                | "dev_task_dependency"
-                | "dev_session_open"
-                | "workspace_rename"
-                | "workspace_unregister"
-                | "project_import"
-                | "project_move"
-                | "lab_backup"
-                | "host_add"
-                | "host_remove"
-                | "host_terminal"
-                | "workspace_repair"
-                | "project_attach"
-        )
+        matches!(name, "dev_session_open" | "workspace_rename" | "lab_backup")
     }
-    // The 10 dev-workflow tools the LIVE Core serves directly from the registry
-    // (workflow_runs / workflow_events) plus the Broker socket for dev_queue.
     pub(super) fn live_dev_tool(name: &str) -> bool {
         matches!(
             name,
@@ -459,12 +439,7 @@ impl Observer {
                 | "dev_queue"
                 | "dev_workspace_context"
                 | "dev_results"
-                | "dev_handoff"
-                | "dev_heartbeat"
-                | "dev_review"
                 | "dev_publish_preview"
-                | "dev_publish_local"
-                | "dev_publish_export"
         )
     }
     // Read-only subset: advertised in every LIVE mode. The mutation subset is
@@ -562,28 +537,6 @@ impl Observer {
             .ok_or("missing registry parent")?;
         crate::openspec::select_in(root, state, id, &known)
             .map_err(|_| "OpenSpec storage is unavailable or unsafe".into())
-    }
-
-    fn workspace_path(&self, db: &Connection, id: &str) -> Result<PathBuf, Failure> {
-        crate::fixture::check_workspace_id(id)
-            .map_err(|_| "unknown or unavailable registered workspace")?;
-        let path: String = db
-            .query_row(
-                "SELECT root_path FROM workspaces WHERE id = ?1",
-                [id],
-                |r| r.get(0),
-            )
-            .map_err(|_| "unknown or unavailable registered workspace")?;
-        let path = PathBuf::from(crate::fixture::checked_path(path)?);
-        let (base, pinned) = self.sources.as_ref().ok_or("missing source scope")?;
-        if !pinned.same_directory(&operator_directory(base, false)?)?
-            || !path.starts_with(base)
-            || path == *base
-        {
-            return Err("invalid source scope".into());
-        }
-        operator_directory(&path, false)?;
-        Ok(path)
     }
 
     fn openspec_list(
@@ -776,7 +729,8 @@ impl Observer {
             .ok_or("missing registry parent")?
             .to_path_buf();
         self.registry.read(|db, _root| {
-            let workspace = self.workspace_path(db, id)?;
+            let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
+            let (_, workspace, _source) = live_resolve(db, base, sources, id)?;
             match operation {
                 "status" => {
                     let coverage = args
