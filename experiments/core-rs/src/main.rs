@@ -2568,7 +2568,7 @@ async fn main() -> Result<(), Failure> {
             || (live_writable && observer::Observer::live_writable(name))
             || (live
                 && observer::Observer::live_dev_tool(name)
-                && (live_writable || observer::Observer::live_dev_read_only(name)))
+                && (live_writable || observer::Observer::live_dev_read_only(name))))
             && (!native_owner || dev_tasks::owner::supports(name))
     })?;
     let server = Spike {
