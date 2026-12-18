@@ -491,10 +491,15 @@ pub(super) fn dev_publish_local(
             |row| row.get::<_, String>(0),
         )
         .map_err(|_| "registered workspace root unavailable")?;
-    let (commit, tree, base) = publish_local_commit(&root, &patch)?;
+    let branch = format!("mcp-lab/candidate/{attempt_id}");
+    let verified_tree = receipt["review"]["verified_tree"]
+        .as_str()
+        .ok_or("run has no verified tree to publish")?
+        .to_owned();
+    let (commit, tree, base) = publish_local_commit(&root, &patch, &branch, &verified_tree)?;
     update_run(fixture, run_id, "published", |value| {
         value["local_publication"] = json!({
-            "branch": "candidate",
+            "branch": branch,
             "commit_sha": commit,
             "tree_sha": tree,
             "base_commit": base,
@@ -503,7 +508,7 @@ pub(super) fn dev_publish_local(
     Payload::object(json!({
         "run_id": run_id,
         "published": "local",
-        "branch": "candidate",
+        "branch": branch,
         "commit_sha": commit,
         "tree_sha": tree,
         "base_commit": base,
@@ -512,7 +517,12 @@ pub(super) fn dev_publish_local(
 
 /// Create the deterministic local publication commit with a temporary Git
 /// index: the user's worktree and index are never touched.
-fn publish_local_commit(root: &str, patch: &str) -> Result<(String, String, String), Failure> {
+fn publish_local_commit(
+    root: &str,
+    patch: &str,
+    branch: &str,
+    expected_tree: &str,
+) -> Result<(String, String, String), Failure> {
     use std::{
         io::Write,
         process::{Command, Stdio},
@@ -565,6 +575,14 @@ fn publish_local_commit(root: &str, patch: &str) -> Result<(String, String, Stri
         &["-C", root, "write-tree"],
         &[("GIT_INDEX_FILE", &index_path)],
     )?;
+    // Verified-tree immutability: the publication tree must equal the tree
+    // approved by dev_review, never a freshly recomputed one.
+    if tree != expected_tree {
+        return Err(format!(
+            "publication tree {tree} does not match the verified tree {expected_tree}"
+        )
+        .into());
+    }
     let base = run(&["-C", root, "rev-parse", "HEAD"], &[])?;
     let commit = run(
         &[
@@ -584,8 +602,21 @@ fn publish_local_commit(root: &str, patch: &str) -> Result<(String, String, Stri
             ("GIT_COMMITTER_EMAIL", "mcp-lab@localhost"),
         ],
     )?;
+    // Compare-and-set the namespaced branch: never overwrite an existing
+    // ref (user branch or a prior publication) without the exact old value.
+    let ref_name = format!("refs/heads/{branch}");
+    let previous = run(
+        &["-C", root, "rev-parse", "--verify", "--quiet", &ref_name],
+        &[],
+    )
+    .unwrap_or_default();
+    let old = if previous.is_empty() {
+        "0".repeat(40)
+    } else {
+        previous
+    };
     run(
-        &["-C", root, "update-ref", "refs/heads/candidate", &commit],
+        &["-C", root, "update-ref", &ref_name, &commit, &old],
         &[],
     )?;
     let _ = std::fs::remove_file(&index);

@@ -1131,9 +1131,27 @@ pub(super) fn dev_task_dependency(
     }
     Ok(payload)
 }
-/// Claim an open Beads task for `principal` on the REAL native store. The
-/// fixture JSON ledger is no longer a task backend: a workspace without an
-/// initialized embedded Dolt store refuses instead of falling back to JSON.
+/// Claim an open Beads task for `principal`. Uses the REAL pinned native
+/// store when the workspace has one; otherwise falls back to the fixture
+/// JSON ledger with the same open/unassigned CAS semantics.
+fn claim_fixture(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    task_id: &str,
+    principal: &str,
+) -> Result<Payload, Failure> {
+    let mut store = Store::load_mut(fixture, workspace_id)?;
+    let task = store.find_mut(task_id)?;
+    if task.status != "open" || !task.assignee.is_empty() {
+        return Err(err("Beads task is not open; it may already be claimed"));
+    }
+    task.assignee = principal.to_owned();
+    task.status = "in_progress".to_owned();
+    let detail = project(task, false);
+    store.save()?;
+    Payload::object(json!({"claimed": true, "task": detail}))
+}
+
 pub(super) fn claim_task(
     fixture: &Fixture<'_>,
     workspace_id: &str,
@@ -1143,10 +1161,13 @@ pub(super) fn claim_task(
     if !task_id_valid(task_id) {
         return Err(err("use a valid Beads task ID"));
     }
-    // Refuse a read-only fixture before the sandboxed bd write starts.
+    // Refuse a read-only fixture before any sandboxed bd write starts.
     fixture.require_writable()?;
-    let client = native::client(fixture, workspace_id)?;
-    native::claim(&client, task_id, principal)
+    if native::available(fixture, workspace_id) {
+        let client = native::client(fixture, workspace_id)?;
+        return native::claim(&client, task_id, principal);
+    }
+    claim_fixture(fixture, workspace_id, task_id, principal)
 }
 
 /// Renew the native Beads lease for `task_id` held by `principal`. A stranger
