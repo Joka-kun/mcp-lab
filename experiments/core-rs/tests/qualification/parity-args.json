@@ -1,0 +1,348 @@
+{
+  "codebase_index": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "expected_head_sha": "7983682269de594ec1d24094516b9fb412795670",
+    "coverage_paths": [
+      "README.md"
+    ]
+  },
+  "codebase_search": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "query": "main",
+    "coverage_paths": [
+      "README.md"
+    ]
+  },
+  "codebase_status": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "codebase_trace": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "function_name": "main",
+    "coverage_paths": [
+      "README.md"
+    ]
+  },
+  "dev_claim": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "task_id": "mcp-1",
+    "agent_id": "owner"
+  },
+  "dev_complete": {
+    "run_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "attempt_id": "dddddddddddddddddddddddddddddddd"
+  },
+  "dev_context": {
+    "target": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "dev_git_status": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "dev_handoff": {
+    "run_id": "cccccccccccccccccccccccccccccccc",
+    "attempt_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "action": "save",
+    "progress": "step",
+    "expected_revision": 1,
+    "confirmed": true
+  },
+  "dev_heartbeat": {
+    "run_id": "cccccccccccccccccccccccccccccccc",
+    "attempt_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "dev_publish_export": {
+    "run_id": "55555555555555555555555555555555",
+    "attempt_id": "44444444444444444444444444444444",
+    "confirmed": true
+  },
+  "dev_publish_local": {
+    "run_id": "77777777777777777777777777777777",
+    "attempt_id": "66666666666666666666666666666666",
+    "confirmed": true
+  },
+  "dev_publish_preview": {
+    "run_id": "33333333333333333333333333333333"
+  },
+  "dev_queue": {},
+  "dev_read_file": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "path": "README.md",
+    "revision": "head"
+  },
+  "dev_rebase": {
+    "run_id": "cccccccccccccccccccccccccccccccc",
+    "attempt_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "expected_base": "7983682269de594ec1d24094516b9fb412795670",
+    "expected_head": "7983682269de594ec1d24094516b9fb412795670",
+    "expected_branch": "main",
+    "expected_revision": 1,
+    "expected_candidate_sha256": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "dev_record_publication": {
+    "run_id": "11111111111111111111111111111111",
+    "attempt_id": "01010101010101010101010101010101",
+    "repository": "example/remote",
+    "base": "main",
+    "base_commit": "7983682269de594ec1d24094516b9fb412795670",
+    "branch": "b",
+    "commit_sha": "7983682269de594ec1d24094516b9fb412795670",
+    "tree_sha": "tttttttttttttttttttttttttttttttttttttttt",
+    "pull_request_url": "https://x/1",
+    "draft": true,
+    "confirmed": true
+  },
+  "dev_results": {
+    "run_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "dev_resume": {
+    "run_id": "ffffffffffffffffffffffffffffffff",
+    "attempt_id": "00000000000000000000000000000000"
+  },
+  "dev_review": {
+    "run_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "attempt_id": "dddddddddddddddddddddddddddddddd"
+  },
+  "dev_session_open": {},
+  "dev_submit_patch": {
+    "run_id": "cccccccccccccccccccccccccccccccc",
+    "attempt_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "patch": "--- a/README.md\n+++ b/README.md\n@@ -1,2 +1,2 @@\n # alpha\n-fn main() {}\n+fn main() { println!(\"x\"); }\n"
+  },
+  "dev_task_complete": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "task_id": "mcp-2",
+    "reason": "done",
+    "expected_status": "open",
+    "expected_assignee": ""
+  },
+  "dev_task_create": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "title": "parity-task",
+    "description": "d",
+    "idempotency_key": "parityk1"
+  },
+  "dev_task_dependency": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "task_id": "mcp-1",
+    "depends_on": "mcp-2"
+  },
+  "dev_task_search": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "dev_task_update": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "task_id": "mcp-3",
+    "expected_status": "open",
+    "expected_assignee": "",
+    "status": "blocked"
+  },
+  "dev_tasks": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "dev_test_profiles": {},
+  "dev_workspace_context": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "developer_components": {},
+  "developer_skill_read": {
+    "skill_id": "test-driven-development"
+  },
+  "developer_skills_list": {},
+  "docker_inventory": {},
+  "documents_collections": {},
+  "documents_list": {
+    "collection_id": "docs",
+    "path": ""
+  },
+  "documents_read": {
+    "collection_id": "docs",
+    "path": "README.md"
+  },
+  "host_add": {
+    "target": "h1",
+    "ssh": "u@127.0.0.1:22"
+  },
+  "host_diagnostics": {},
+  "host_remove": {
+    "target": "h1",
+    "confirmed": true
+  },
+  "host_sudo": {
+    "target": "h1",
+    "program": "id",
+    "args": []
+  },
+  "host_targets": {},
+  "host_terminal": {
+    "target": "h1",
+    "program": "id",
+    "args": []
+  },
+  "infrastructure_confirm": {
+    "plan_id": "approval",
+    "confirmation_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "infrastructure_execute": {
+    "plan_id": "completed"
+  },
+  "infrastructure_plan": {
+    "target_id": "t1",
+    "operation_id": "docker.inventory",
+    "idempotency_key": "parity-plan1"
+  },
+  "infrastructure_policy": {
+    "target_id": "t1",
+    "operation_id": "op"
+  },
+  "infrastructure_reconcile": {},
+  "infrastructure_recovery": {
+    "plan_id": "recovery",
+    "recovery": {
+      "rollback": true
+    }
+  },
+  "infrastructure_targets": {},
+  "lab_backup": {
+    "action": "list"
+  },
+  "lab_status": {},
+  "lab_update_apply": {
+    "source": "local",
+    "plan_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "confirmed": true
+  },
+  "lab_update_history": {},
+  "lab_update_preview": {
+    "source": "local"
+  },
+  "lab_update_rollback": {
+    "plan_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "confirmed": true
+  },
+  "lab_update_status": {},
+  "openspec_archive": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "change": "seed-change",
+    "confirmed": true
+  },
+  "openspec_create_change": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "change": "parity-change",
+    "summary": "s"
+  },
+  "openspec_instructions": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "artifact": "proposal",
+    "change": "seed-change"
+  },
+  "openspec_list": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "openspec_read_artifact": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "change": "seed-change",
+    "artifact": "proposal"
+  },
+  "openspec_show": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "item_name": "seed-change",
+    "item_type": "change"
+  },
+  "openspec_validate": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "change": "seed-change"
+  },
+  "openspec_write_artifact": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "change": "seed-change",
+    "artifact": "proposal",
+    "content": "# revised proposal\n",
+    "expected_sha256": "e1892756bf09fb3b8e549d148c7e11fe6ad4c54d6e77d6c7a8b487c66c637d84"
+  },
+  "project_attach": {
+    "name": "parity",
+    "path": "@@ROOT@@/sources/repair-dest"
+  },
+  "project_discover": {},
+  "project_git_branches": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "project_git_compare": {
+    "source_workspace_id": "12345678-1234-4234-8234-123456789012",
+    "target_workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "project_git_history": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "project_git_inspect": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "project_git_merge_preview": {
+    "source_workspace_id": "12345678-1234-4234-8234-123456789012",
+    "target_workspace_id": "12345678-1234-4234-8234-123456789012",
+    "strategy": "refuse",
+    "target_branch": "HEAD",
+    "source_branch": "HEAD"
+  },
+  "project_git_merge_apply": {
+    "plan_id": "PLACEHOLDER_MERGE_PLAN",
+    "confirmed": true
+  },
+  "project_git_remotes": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "project_git_validate": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "project_import": {
+    "name": "imp",
+    "source": "@@ROOT@@/sources/alpha",
+    "confirmed": true
+  },
+  "project_list": {},
+  "project_move": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "destination": "@@ROOT@@/sources/moved-alpha",
+    "confirmed": true
+  },
+  "workspace_list": {},
+  "workspace_metadata_status": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "workspace_migration_rollback": {
+    "workspace_id": "88888888-8888-4888-8888-888888888888",
+    "confirmed": true
+  },
+  "workspace_migration_status": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  },
+  "workspace_rename": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012",
+    "name": "alpha2",
+    "confirm_name": "alpha"
+  },
+  "workspace_repair": {
+    "workspace_id": "99999999-9999-4999-8999-999999999999",
+    "destination": "@@ROOT@@/sources/repair-ghost",
+    "preview_sha256": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "confirmed": true
+  },
+  "workspace_repair_preview": {
+    "workspace_id": "89999999-8999-4999-8999-999999999998",
+    "destination": "@@ROOT@@/sources/repair-ghost2"
+  },
+  "workspace_store_migrate": {
+    "workspace_id": "88888888-8888-4888-8888-888888888888",
+    "preview_sha256": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "workspace_store_migration_preview": {
+    "workspace_id": "88888888-8888-4888-8888-888888888888"
+  },
+  "workspace_unregister": {
+    "workspace_id": "88888888-8888-4888-8888-888888888888",
+    "confirm_name": "migr"
+  },
+  "workspace_unregister_preview": {
+    "workspace_id": "12345678-1234-4234-8234-123456789012"
+  }
+}

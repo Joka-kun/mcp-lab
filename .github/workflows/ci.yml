@@ -83,9 +83,11 @@ jobs:
           umask 077
           export PARITY_RAW="$RUNNER_TEMP/parity-raw.json"
           export PARITY_MATRIX="$RUNNER_TEMP/parity-matrix.json"
-          python3 tests/qualification/restart_checks.py
-          python3 tests/qualification/parity_harness.py
-          python3 tests/qualification/parity_classify.py
+          cargo test --locked --test qualification restart::
+          cargo run --locked --bin check-public-metadata
+          cargo build --locked --bin mcp-lab-core-spike
+          cargo run --locked --bin parity-harness
+          cargo run --locked --bin parity-classify
           jq -e 'length == 89 and all(.[]; length == 4 and all(.[][]; . != "FAIL" and . != "UNIMPLEMENTED"))' "$PARITY_MATRIX"
           diff -u tests/qualification/parity_matrix.json "$PARITY_MATRIX"
 

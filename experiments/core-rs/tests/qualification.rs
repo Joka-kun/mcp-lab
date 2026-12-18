@@ -19,6 +19,8 @@ mod e2e_workflow_docker;
 mod live;
 #[path = "qualification/matrix.rs"]
 mod matrix;
+#[path = "qualification/restart.rs"]
+mod restart;
 
 fn private(path: &Path) {
     fs::create_dir_all(path).unwrap();

@@ -7,7 +7,7 @@ store must not be replaced by an empty database or duplicated.
 The legacy deployment-host override maps only MCP_Lab's Beads files. Generate a plan
 from a trusted, current workspace_list JSON snapshot:
 
-    python3 scripts/plan_beads_access.py --registry /path/to/registry.json \
+    experiments/core-rs/target/debug/plan-beads-access --registry /path/to/registry.json \
       --catalog "$MCP_LAB_PROJECTS_ROOT" \
       --access-root /var/lib/mcp-lab/beads-access --owner-uid 1000 --owner-gid 1000
 
