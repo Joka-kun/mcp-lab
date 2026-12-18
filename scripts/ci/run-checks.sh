@@ -228,6 +228,26 @@ check "rust-unit-tests"     cargo test --locked --manifest-path experiments/core
 qualification=(cargo test --locked --manifest-path experiments/core-rs/Cargo.toml --test qualification)
 check "parity-matrix" env MCP_LAB_PARITY_REPORT="$logs/parity_matrix.json" \
     "${qualification[@]}" matrix::parity_matrix -- --ignored --exact
+# Etap 8 regression guards: mandatory named checks for each production surface.
+# Every guard must FAIL the run on regression; none may be silently skipped.
+check "broker-ipc-e2e"         cargo test --locked --manifest-path experiments/core-rs/Cargo.toml --test broker_ipc_e2e
+check "broker-dispatch-e2e"    cargo test --locked --manifest-path experiments/core-rs/Cargo.toml --test broker_dispatch_e2e
+# Continuous queue processing + worker result retrieval over the live registry.
+check "queue-and-results"      "${qualification[@]}" live::live_dev_tools_serve_from_registry_and_fail_closed -- --exact
+check "sqlite-migration-recovery" cargo test --locked --manifest-path experiments/core-rs/Cargo.toml --test fault_injection_rollback
+# All three access profiles over the real stdio transport.
+check "access-profiles"        cargo test --locked --manifest-path experiments/core-rs/Cargo.toml --test inventory_stdio
+# The regenerated parity matrix must carry no FAIL, no UNIMPLEMENTED and no
+# unjustified BLOCKED cell; summary and per-tool flags must agree.
+check "parity-matrix-report"   jq -e '
+    .tool_count == 89
+    and .summary.total == 89
+    and .summary.failed == 0
+    and ([.tools[] | .passed] | all)
+    and ([.tools[] | to_entries[] | select(.value | type == "object")
+          | .value.detail.result] | flatten
+         | all(. != "FAIL" and . != "UNIMPLEMENTED" and . != "BLOCKED"))
+' "$logs/parity_matrix.json"
 
 candidate="mcp-lab:ci-$sha"
 if [[ "$mode" == --all ]]; then
@@ -251,6 +271,10 @@ fi
 if [[ "$mode" != --all ]]; then
     check "docker-build" docker build -q --build-arg "MCP_LAB_GIT_SHA=$sha" -t "$candidate" .
 fi
+# Production runtime must stay Python-free: the built image exposes no python.
+check "no-python-in-image" docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
+    --security-opt no-new-privileges "$candidate" \
+    sh -c '! command -v python3 && ! command -v python'
 check "whitespace"          git diff --check
 
 # Phase 2 — bootstrap the pinned Developer Ecosystem when something is missing,
@@ -362,7 +386,7 @@ else
     check "native-beads-e2e" env MCP_LAB_TEST_BD="$BEADS_BIN" \
         "${qualification[@]}" beads:: -- --ignored --test-threads=1
 fi
-maybe "gitleaks" gitleaks git --log-opts=HEAD --redact --exit-code 1 --no-banner "$root"
+check "gitleaks" gitleaks git --log-opts=HEAD --redact --exit-code 1 --no-banner "$root"
 
 if [[ "$mode" == --qualify || "$mode" == --all ]]; then
     require_clean
