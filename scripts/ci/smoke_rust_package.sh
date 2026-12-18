@@ -18,18 +18,26 @@ cp "$here/LICENSE" .
 printf '{}\n' > versions/components.lock.json
 printf '{}\n' > "$core/example.json"
 printf 'sample\n' > "$core/project_unicode15.txt"
+printf 'SELECT 1;\n' > "$core/src/registry.sql"
 printf '[package]\nname="mcp-lab-core-spike"\nversion="0.0.0"\nedition="2024"\n' > "$core/Cargo.toml"
 printf 'pub const FLAG: &str = "--version";\n' > "$core/src/sample/mod.rs"
 cat > "$core/src/main.rs" <<'RS'
 mod sample;
 fn main() {
-    assert_eq!(std::env::args().nth(1).as_deref(), Some(sample::FLAG));
+    let arg = std::env::args().nth(1);
+    if arg.as_deref() == Some("--schema") {
+        print!("{}", include_str!("registry.sql"));
+        return;
+    }
+    assert_eq!(arg.as_deref(), Some(sample::FLAG));
     assert_eq!(option_env!("MCP_LAB_GIT_SHA"), Some("unknown"));
     assert_eq!(include_str!("../example.json").trim(), "{}");
     assert_eq!(include_str!("../project_unicode15.txt").trim(), "sample");
     assert_eq!(include_str!("../../../versions/components.lock.json").trim(), "{}");
-    if std::env::var_os("MCP_LAB_TEST_CHANGE_FIXTURE").is_some() {
-        std::fs::write("experiments/core-rs/example.json", "{}\n\n").unwrap();
+    match std::env::var("MCP_LAB_TEST_CHANGE_FIXTURE").as_deref() {
+        Ok("json") => std::fs::write("experiments/core-rs/example.json", "{}\n\n").unwrap(),
+        Ok("sql") => std::fs::write("experiments/core-rs/src/registry.sql", "SELECT 22;\n").unwrap(),
+        _ => {}
     }
     println!("mcp-lab-core-spike {}", env!("CARGO_PKG_VERSION"));
 }
@@ -43,7 +51,7 @@ test "$(first/mcp-lab-experimental --version)" = "mcp-lab-core-spike 0.0.0"
 
 # Check the complete record against an independently enumerated input list.
 sha256sum -- "$core"/Cargo.toml "$core"/Cargo.lock "$core"/project_unicode15.txt \
-    "$core"/example.json "$core"/src/main.rs "$core"/src/sample/mod.rs \
+    "$core"/example.json "$core"/src/main.rs "$core"/src/sample/mod.rs "$core"/src/registry.sql \
     versions/components.lock.json scripts/package-rust-core.sh scripts/mcp-lab-experimental LICENSE > inventory
 sort inventory > sorted
 hash() { sha256sum < "$1" | cut -d' ' -f1; }
@@ -58,9 +66,34 @@ inputs_sha256=$(hash sorted)
 EOF
 cmp expected first/BUILDINFO
 
-if MCP_LAB_TEST_CHANGE_FIXTURE=1 "$script" "$fixture/drift" > log 2>&1; then exit 1; fi
+# Only the embedded SQL changes. Reject drift during packaging; a clean rebuild
+# must fingerprint the new SQL and install a binary that contains it.
+test "$(first/libexec/mcp-lab-core-spike --schema)" = 'SELECT 1;'
+if MCP_LAB_TEST_CHANGE_FIXTURE=sql "$script" "$fixture/sql-drift" > log 2>&1; then exit 1; fi
+grep -qF 'package inputs changed' log
+test ! -e sql-drift
+"$script" "$fixture/second"
+test "$(second/libexec/mcp-lab-core-spike --schema)" = 'SELECT 22;'
+first_inputs=$(sed -n 's/^inputs_sha256=//p' first/BUILDINFO)
+second_inputs=$(sed -n 's/^inputs_sha256=//p' second/BUILDINFO)
+test -n "$second_inputs"
+test "$first_inputs" != "$second_inputs"
+
+if MCP_LAB_TEST_CHANGE_FIXTURE=json "$script" "$fixture/drift" > log 2>&1; then exit 1; fi
 grep -qF 'package inputs changed' log
 test ! -e drift
+
+# All regular source assets are hashed; symlinks and special files still fail.
+for kind in link fifo; do
+    case "$kind" in
+        link) ln -s registry.sql "$core/src/extra" ;;
+        fifo) mkfifo "$core/src/extra" ;;
+    esac
+    if "$script" "$fixture/nonregular" > log 2>&1; then exit 1; fi
+    grep -qF 'expected regular Rust source files' log
+    test ! -e nonregular
+    rm -- "$core/src/extra"
+done
 
 for member in BUILDINFO libexec/mcp-lab-core-spike; do
     cp "first/$member" saved

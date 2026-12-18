@@ -80,7 +80,8 @@ MCP_LAB_STATE_DIR=/absolute/private/registry ./mcp-lab-experimental workspace li
 SHA-256 файлов `Cargo.toml`, `Cargo.lock`, `versions/components.lock.json` и
 общий `inputs_sha256`. Это SHA-256 вывода GNU `sha256sum` с путями от корня
 репозитория, после сортировки строк командой `LC_ALL=C sort`. Список включает
-три названных файла, все `*.rs` внутри `experiments/core-rs/src/`,
+три названных файла, все обычные файлы внутри `experiments/core-rs/src/`
+(включая встроенную схему `registry.sql`),
 `*.json` и `project_unicode15.txt` в корне crate, `scripts/package-rust-core.sh`,
 `scripts/mcp-lab-experimental` и `LICENSE`. В `BUILDINFO` нет путей сборочной
 машины или имён файлов из этого списка. Git не нужен: сборка задаёт

@@ -73,7 +73,8 @@ build_info() {
         return 1
     fi
     # Separate steps: a failed read must not be masked by a successful sort.
-    find "$core/src" -type f -name '*.rs' -exec sha256sum -- {} + > "$stage/inputs"
+    # include_str! and include_bytes! can compile files with any extension.
+    find "$core/src" -type f -exec sha256sum -- {} + > "$stage/inputs"
     sha256sum -- "$@" >> "$stage/inputs"
     LC_ALL=C sort "$stage/inputs" > "$stage/sorted"
     printf 'format=mcp-lab-experimental-v1\nrustc=%s\ncargo=%s\n' "$required_rust" "$required_rust"
