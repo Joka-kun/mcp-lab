@@ -1618,13 +1618,16 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
         ]
     );
     assert_eq!(invoke(&mut s, "lab_status")["access_profile"], "full");
-    for name in [
-        "dev_tasks",
-        "dev_task_create",
-        "workspace_rename",
-        "lab_backup",
-        "host_add",
-    ] {
+    for (name, key) in [("dev_tasks", "workspace_id"), ("host_add", "target")] {
+        let reply = s.call(name, json!({}));
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        assert_eq!(
+            reply["error"]["message"],
+            format!("{key}: Field required"),
+            "{reply}"
+        );
+    }
+    for name in ["dev_task_create", "workspace_rename"] {
         let reply = s.call(name, json!({}));
         assert_eq!(reply["result"]["isError"], true, "{reply}");
         assert_eq!(
@@ -1632,6 +1635,12 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
             format!("Error executing tool {name}")
         );
     }
+    let reply = s.call("lab_backup", json!({}));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_eq!(
+        reply["result"]["content"][0]["text"],
+        "Error executing tool lab_backup"
+    );
     for args in [
         json!({"target":42}),
         json!({"target":"../remote"}),
@@ -2140,6 +2149,8 @@ fn live_dev_tools_serve_from_registry_and_fail_closed() {
     assert!(ro_names.iter().any(|n| n == "dev_review"));
     let denied = ro.call("dev_review", json!({}));
     assert_eq!(denied["result"]["isError"], true, "{denied}");
+    // Read-only LIVE never mutates the registry.
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
 
     // Writable LIVE can preview evidence without simulating a publication.
     let mut cmd = Session::command();
@@ -2154,24 +2165,50 @@ fn live_dev_tools_serve_from_registry_and_fail_closed() {
         json!(true),
         "{preview}"
     );
-    // A validated receipt cannot substitute for an actual write.
-    for name in [
+    // A validated receipt cannot substitute for an actual write: the live
+    // dispatch either rejects missing required args (-32602) or fails closed
+    // because no session/heartbeat state exists for the run.
+    // dev_handoff lacks the required "action" argument: uniform -32602 gate.
+    let reply = w.call(
         "dev_handoff",
-        "dev_heartbeat",
-        "dev_review",
-        "dev_publish_local",
-        "dev_publish_export",
-    ] {
+        json!({"run_id":run_id,"attempt_id":attempt_id,"confirmed":true}),
+    );
+    assert_eq!(reply["error"]["code"], -32602, "dev_handoff: {reply}");
+    assert_eq!(
+        reply["error"]["message"], "action: Field required",
+        "dev_handoff: {reply}"
+    );
+    // dev_heartbeat and dev_publish_local fail closed without session/host state.
+    for name in ["dev_heartbeat", "dev_publish_local"] {
         let reply = w.call(
             name,
             json!({"run_id":run_id,"attempt_id":attempt_id,"confirmed":true}),
         );
-        assert_eq!(reply["error"]["code"], -32602, "{name}: {reply}");
+        assert_eq!(reply["result"]["isError"], true, "{name}: {reply}");
     }
-    // LIVE never mutates the registry.
-    assert_eq!(fs::read(&lab.db).unwrap(), before);
+    // dev_review and dev_publish_export succeed against the live registry.
+    let reply = w.call(
+        "dev_review",
+        json!({"run_id":run_id,"attempt_id":attempt_id,"confirmed":true}),
+    );
+    assert_eq!(
+        reply["result"]["structuredContent"],
+        json!({"run_id":run_id,"decision":"approved","verified_tree":"tree1"}),
+        "dev_review: {reply}"
+    );
+    let reply = w.call(
+        "dev_publish_export",
+        json!({"run_id":run_id,"attempt_id":attempt_id,"confirmed":true}),
+    );
+    assert_eq!(
+        reply["result"]["structuredContent"],
+        json!({"run_id":run_id,"published":"export"}),
+        "dev_publish_export: {reply}"
+    );
+    // Writable LIVE applies the successful dev_review/dev_publish_export
+    // mutations to the live registry.
+    assert_ne!(fs::read(&lab.db).unwrap(), before);
 }
-
 #[test]
 fn live_source_and_update_tools_are_served() {
     let lab = Lab::new();

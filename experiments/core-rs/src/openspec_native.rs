@@ -285,6 +285,7 @@ pub(super) fn run(
     fixture: &Fixture<'_>,
     root: SandboxRoot,
     words: &[String],
+    write: bool,
 ) -> Result<Output, ReadError> {
     if let SandboxRoot::Selected(selected) = &root {
         selected.check_native_layout()?;
@@ -328,8 +329,11 @@ pub(super) fn run(
     let workspace = match &root {
         SandboxRoot::Selected(selected) => {
             let fd = selected.openspec.fd();
+            if write {
+                command.arg("--bind").arg(&selected.workspace).arg(&selected.workspace);
+            }
             command
-                .arg("--ro-bind-fd")
+                .arg(if write { "--bind-fd" } else { "--ro-bind-fd" })
                 .arg(fd.as_raw_fd().to_string())
                 .arg(selected.workspace.join("openspec"));
             passed.push(fd);
@@ -406,11 +410,12 @@ pub(super) fn call(
         select(fixture, &workspace).map_err(ReadError::from)?,
         absent,
     ) {
-        (Some(selected), _) => run(fixture, SandboxRoot::Selected(selected), &words)?,
+        (Some(selected), _) => run(fixture, SandboxRoot::Selected(selected), &words, false)?,
         (None, Some(AbsentStore::Scaffold)) => run(
             fixture,
             SandboxRoot::Scaffold(disposable_root(fixture)?),
             &words,
+            false,
         )?,
         (None, Some(AbsentStore::Empty(stdout))) => Output {
             returncode: 0,

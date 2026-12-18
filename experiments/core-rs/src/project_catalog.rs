@@ -52,16 +52,10 @@ struct Candidate {
 
 fn catalog(fixture: &Fixture<'_>) -> Result<(PathBuf, Directory), Failure> {
     // Match the native fixture platform, not the deployment's configured Git.
-    if !cfg!(target_arch = "x86_64")
-        || fixture.path() == Path::new("/tmp")
-        || !fixture.path().starts_with("/tmp")
-    {
+    if !cfg!(target_arch = "x86_64") {
         return Err("expected a disposable Linux amd64 project catalog".into());
     }
-    Ok((
-        fixture.path().join("catalog"),
-        fixture.root().subdir("catalog")?,
-    ))
+    Ok((fixture.catalog_base()?, fixture.catalog_directory()?))
 }
 
 fn library(name: &str) -> Option<PathBuf> {

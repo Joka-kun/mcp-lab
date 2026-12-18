@@ -134,6 +134,7 @@ fn selected(
         .map_err(access_error)
     };
     let local = dir(&known.source, "openspec", false)?;
+    eprintln!("mcp-lab debug: openspec source={} stat={:?}", known.workspace.display(), dir(&known.source, "openspec", false).is_ok());
     let local_home = |openspec| Selected {
         openspec,
         workspace: known.workspace.clone(),
@@ -148,6 +149,7 @@ fn selected(
         Some(parent) => dir(&parent, workspace_id, true)?,
         None => None,
     };
+    eprintln!("mcp-lab debug: openspec select local={:?} private={:?} binding={}", local.is_some(), private.is_some(), known.binding);
     match (local, private, known.binding) {
         (Some(openspec), None, false) => Ok(Some(local_home(openspec))),
         (Some(_), _, _) => Err(StoreError::Conflict),

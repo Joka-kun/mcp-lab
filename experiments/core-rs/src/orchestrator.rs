@@ -169,7 +169,7 @@ fn effective_capacity(
 /// `dispatch_wait.retry_after` in the future marks a stuck/backing-off run and
 /// is excluded until it elapses.
 const RECOVERABLE: &str = "SELECT id, json_extract(payload, '$.dispatch_wait.retry_after') \
-     FROM workflow_runs WHERE status IN ('queued','running') ORDER BY id LIMIT ?1 OFFSET ?2";
+     FROM workflow_runs WHERE status IN ('queued','running','submitted') ORDER BY id LIMIT ?1 OFFSET ?2";
 
 fn scan_recoverable(registry: &Registry, page: usize) -> Result<Vec<String>, Failure> {
     let offset = (page * MAX_RUNS_PER_SCAN) as i64;
@@ -232,6 +232,41 @@ fn broker_socket_path(registry: &Registry) -> PathBuf {
     std::env::var_os("MCP_LAB_BROKER_SOCKET")
         .map(PathBuf::from)
         .unwrap_or_else(|| registry.path.join("broker.sock"))
+}
+/// The broker execution root: honour MCP_LAB_EXECUTION_ROOT, else sit beside
+/// the registry. The orchestrator stages each run's patch here as worker input.
+fn execution_root(registry: &Registry) -> PathBuf {
+    std::env::var_os("MCP_LAB_EXECUTION_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| registry.path.join("exec"))
+}
+
+/// Stage the run's latest patch as the worker input file the broker copies
+/// into the attempt directory. Missing patches stage an empty input.
+fn stage_run_input(registry: &Registry, run_id: &str) -> Result<(), Failure> {
+    let input = execution_root(registry).join("runs").join(run_id).join("input");
+    if let Some(parent) = input.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let payload = registry.read(|db, _| {
+        db.query_row(
+            "SELECT payload FROM workflow_runs WHERE id=?1",
+            [run_id],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(|_| "run lookup failed".into())
+    })?;
+    let patch = serde_json::from_str::<Value>(&payload)
+        .ok()
+        .and_then(|p| {
+            p["attempts"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|a| a["patch"].as_str().map(str::to_owned))
+        })
+        .unwrap_or_default();
+    std::fs::write(&input, patch)?;
+    Ok(())
 }
 
 /// One broker round-trip over the operator socket. Returns the parsed reply or
@@ -409,8 +444,8 @@ fn process_run(
     let attempt_id = uuid::Uuid::new_v4().to_string();
     registry.write(|db, _| {
         db.execute(
-            "UPDATE workflow_runs SET status='running', \
-             payload=json_set(payload,'$.attempts', \
+            "UPDATE workflow_runs SET status='running', attempt_id=?1, \
+             payload=json_set(json_set(payload,'$.status','running'),'$.attempts', \
                json_insert(coalesce(json_extract(payload,'$.attempts'), json('[]')), \
                  '$[#]', json_object('id',?1,'status','running'))) \
              WHERE id=?2",
@@ -422,6 +457,8 @@ fn process_run(
         )?;
         Ok(())
     })?;
+    // Stage the run's patch as the broker worker input before dispatch.
+    stage_run_input(registry, run_id)?;
     let socket = broker_socket_path(registry);
     let request = worker_start_request(run_id, opts);
     let reply = match broker_request(&socket, &request) {
@@ -506,22 +543,47 @@ fn persist_result(
     detail: &str,
     result: Option<&Value>,
 ) -> Result<(), Failure> {
+    let exit_code = result.and_then(|r| r["exit_code"].as_i64()).unwrap_or(1);
+    // The worker reports its verified tree as a final "tree=<40 hex>" line.
+    let verified_tree = result
+        .and_then(|r| r["stdout"].as_str())
+        .and_then(|s| {
+            s.lines().rev().find_map(|line| {
+                line.strip_prefix("tree=")
+                    .filter(|t| t.len() == 40 && t.chars().all(|c| c.is_ascii_hexdigit()))
+            })
+        })
+        .map(str::to_owned);
+    let attempt_state = match state {
+        "verified" => "verified",
+        "cancelled" => "cancelled",
+        _ => "failed",
+    };
     registry.write(|db, _| {
-        db.execute(
-            "UPDATE workflow_runs SET status=?1, payload=json_set(payload,'$.error',?2) WHERE id=?3",
-            rusqlite::params![state, detail, run_id],
+        let payload: String = db.query_row(
+            "SELECT payload FROM workflow_runs WHERE id=?1",
+            [run_id],
+            |r| r.get(0),
         )?;
+        let mut value: Value = serde_json::from_str(&payload)?;
+        value["status"] = json!(state);
+        value["error"] = json!(detail);
         if let Some(res) = result {
-            db.execute(
-                "UPDATE workflow_runs SET payload=json_set(json_set(payload, \
-                   '$.result.exit_code',?1), '$.result.stdout',?2) WHERE id=?3",
-                rusqlite::params![
-                    res["exit_code"].as_i64().unwrap_or(1),
-                    res["stdout"].as_str().unwrap_or(""),
-                    run_id,
-                ],
-            )?;
+            value["result"]["exit_code"] = json!(res["exit_code"].as_i64().unwrap_or(1));
+            value["result"]["stdout"] = json!(res["stdout"].as_str().unwrap_or(""));
         }
+        // Record the terminal attempt outcome so dev_review can trust it.
+        if let Some(last) = value["attempts"].as_array_mut().and_then(|a| a.last_mut()) {
+            last["status"] = json!(attempt_state);
+            last["check_exit_code"] = json!(exit_code);
+            if let Some(tree) = &verified_tree {
+                last["verified_tree"] = json!(tree);
+            }
+        }
+        db.execute(
+            "UPDATE workflow_runs SET status=?1, payload=?2 WHERE id=?3",
+            rusqlite::params![state, value.to_string(), run_id],
+        )?;
         db.execute(
             "INSERT INTO workflow_events (run_id,status,attempt_id) VALUES (?1,?2,NULL)",
             rusqlite::params![run_id, state],

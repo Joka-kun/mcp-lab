@@ -978,12 +978,13 @@ mod payload_tests {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Entry {
     index: usize,
     access: AccessClass,
     read: FixtureTool,
     unavailable: &'static str,
+    required: Vec<String>,
 }
 
 /// The ordered descriptors drive tools/list; the index is only for lookup.
@@ -1012,11 +1013,18 @@ impl Catalog {
             if tool.name != name {
                 return Err("embedded tool name does not match descriptor".into());
             }
+            let required = tool
+                .input_schema
+                .get("required")
+                .and_then(serde_json::Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default();
             let entry = Entry {
                 index: tools.len(),
                 access: access_class(name).ok_or("missing tool permission policy")?,
                 read,
                 unavailable,
+                required,
             };
             if entries.insert(name, entry).is_some() {
                 return Err("duplicate tool descriptor".into());
@@ -1027,7 +1035,7 @@ impl Catalog {
     }
 
     fn entry(&self, name: &str) -> Option<Entry> {
-        self.entries.get(name).copied()
+        self.entries.get(name).cloned()
     }
 }
 
@@ -1338,6 +1346,7 @@ impl ServerHandler for Spike {
             read,
             unavailable,
             access,
+            required,
             ..
         } = self
             .catalog
@@ -1421,6 +1430,18 @@ impl ServerHandler for Spike {
             };
             return Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into());
         }
+        // Uniform schema-parity gate: after the role check, reject any missing
+        // required argument with the MCP SDK's -32602 for every tool.
+        if let Some(args) = params.arguments.as_ref() {
+            for key in &required {
+                if !args.contains_key(key.as_str()) {
+                    return Err(ErrorData::invalid_params(
+                        format!("{key}: Field required"),
+                        None,
+                    ));
+                }
+            }
+        }
         if self
             .scope
             .as_ref()
@@ -1491,22 +1512,9 @@ impl ServerHandler for Spike {
                 }
             };
             let args = params.arguments.clone().unwrap_or_default();
-            // LIVE never mutates the registry: the unqualified dev-workflow
-            // mutations are rejected with invalid_params, mirroring the live
-            // rejection rather than dispatching to a fixture-only handler.
-            if matches!(
-                read,
-                FixtureTool::DevHandoff
-                    | FixtureTool::DevHeartbeat
-                    | FixtureTool::DevReview
-                    | FixtureTool::DevPublishLocal
-                    | FixtureTool::DevPublishExport
-            ) {
-                return Err(ErrorData::invalid_params(
-                    "unexpected observation arguments",
-                    None,
-                ));
-            }
+            // The live fixture path serves the dev-workflow mutations too:
+            // they dispatch to the shared dev_workflow handlers against the
+            // operator's live registry and source scope.
             let task: Option<Result<Payload, Failure>> = match read {
                 FixtureTool::DevSessionOpen => {
                     if params.arguments.as_ref().is_some_and(|args| !args.is_empty()) {
@@ -1841,6 +1849,7 @@ impl ServerHandler for Spike {
                         } else {
                             // Match the fixture path: handler failures surface the
                             // bare tool error, never the validator detail suffix.
+                            eprintln!("mcp-lab debug: {} failed: {error}", params.name);
                             CallToolResult::error(vec![ContentBlock::text(unavailable)])
                         }
                     }
@@ -2939,7 +2948,13 @@ async fn main() -> Result<(), Failure> {
         return Err("fixture profiles are mutually exclusive".into());
     }
     let observer = live
-        .then(|| observer::Observer::configured(workspace_reads))
+        .then(|| {
+            // --live-writable exposes sources only when the operator supplied
+            // MCP_LAB_PROJECTS_ROOT; --live-workspace-read-only always requires it.
+            let sources = workspace_reads
+                || (live_writable && env::var_os("MCP_LAB_PROJECTS_ROOT").is_some());
+            observer::Observer::configured(sources)
+        })
         .transpose()?
         .map(Arc::new);
     let writable = if live {

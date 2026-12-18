@@ -163,6 +163,34 @@ impl<'a> Fixture<'a> {
             None => &self.root,
         }
     }
+    /// The project catalog base: the disposable /tmp fixture catalog or the
+    /// live operator source scope. Never the registry directory.
+    pub(super) fn catalog_base(&self) -> Result<PathBuf, Failure> {
+        if let Some(live) = &self.live {
+            return live
+                .sources
+                .as_ref()
+                .map(|(base, _)| base.clone())
+                .ok_or_else(|| "missing live source scope".into());
+        }
+        if self.path == Path::new("/tmp") || !self.path.starts_with("/tmp") {
+            return Err("expected a disposable Linux amd64 project catalog".into());
+        }
+        Ok(self.path.join("catalog"))
+    }
+
+    /// The catalog descriptor: the fixture catalog subdir or the live source
+    /// scope itself, resolved without scanning.
+    pub(super) fn catalog_directory(&self) -> Result<Directory, Failure> {
+        if let Some(live) = &self.live {
+            return live
+                .sources
+                .as_ref()
+                .map(|(_, dir)| dir.clone())
+                .ok_or_else(|| "missing live source scope".into());
+        }
+        self.root.subdir("catalog")
+    }
 
     pub(super) fn workspace_is_dir(&self, path: &Path) -> Result<bool, Failure> {
         Ok(self.workspace_directory(path)?.is_some())

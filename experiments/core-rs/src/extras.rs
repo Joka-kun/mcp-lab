@@ -847,7 +847,7 @@ pub(super) fn openspec_archive(
         fixture,
         SandboxRoot::Selected(selected),
         &["archive".into(), request.change.clone(), "--yes".into()],
-    )?;
+    true)?;
     Payload::object(output)
 }
 
@@ -896,7 +896,7 @@ pub(super) fn openspec_create_change(
             "--goal".into(),
             summary.into(),
         ],
-    )?;
+    true)?;
     if output.returncode != 0 {
         let detail = if output.stderr.is_empty() {
             &output.stdout
@@ -980,7 +980,7 @@ pub(super) fn openspec_instructions(
         None if request.artifact == "create" => SandboxRoot::Scaffold(disposable_root(fixture)?),
         None => return Err("OpenSpec is not initialized".into()),
     };
-    let output = native_run(fixture, root, &words)?;
+    let output = native_run(fixture, root, &words, true)?;
     Payload::object(output)
 }
 

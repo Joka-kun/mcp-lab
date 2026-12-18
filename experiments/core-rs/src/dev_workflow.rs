@@ -267,7 +267,15 @@ pub(super) fn dev_complete(
     let attempt_id = str_arg(args, "attempt_id")?;
     let _ = opt_str(args, "session_token")?;
     let run = load_run(fixture, run_id)?;
-    require_status(&run, "verified")?;
+    // Completion follows verification and approved review; a confirmed local
+    // publication may already have moved the run to "published".
+    if run.status() != "verified" && run.status() != "published" {
+        return Err(format!(
+            "run status must be verified or published, got {}",
+            run.status()
+        )
+        .into());
+    }
     require_attempt(&run, attempt_id)?;
     require_review(&run)?;
     update_run(fixture, run_id, "completed", |value| {
@@ -465,10 +473,114 @@ pub(super) fn dev_publish_local(
     if !confirmed {
         return Err("local publication requires confirmed=true".into());
     }
+    let receipt = run.data();
+    let workspace_id = receipt["workspace_id"]
+        .as_str()
+        .ok_or("run has no registered workspace")?;
+    let patch = receipt["attempts"]
+        .as_array()
+        .and_then(|attempts| attempts.last())
+        .and_then(|attempt| attempt["patch"].as_str())
+        .ok_or("run has no patch to publish")?
+        .to_owned();
+    let root = fixture
+        .database()?
+        .query_row(
+            "SELECT root_path FROM workspaces WHERE id=?1",
+            params![workspace_id],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(|_| "registered workspace root unavailable")?;
+    let (commit, tree, base) = publish_local_commit(&root, &patch)?;
     update_run(fixture, run_id, "published", |value| {
-        value["local_publication"] = json!({"branch": "candidate"});
+        value["local_publication"] = json!({
+            "branch": "candidate",
+            "commit_sha": commit,
+            "tree_sha": tree,
+            "base_commit": base,
+        });
     })?;
-    Payload::object(json!({"run_id": run_id, "published": "local"}))
+    Payload::object(json!({
+        "run_id": run_id,
+        "published": "local",
+        "branch": "candidate",
+        "commit_sha": commit,
+        "tree_sha": tree,
+        "base_commit": base,
+    }))
+}
+
+/// Create the deterministic local publication commit with a temporary Git
+/// index: the user's worktree and index are never touched.
+fn publish_local_commit(root: &str, patch: &str) -> Result<(String, String, String), Failure> {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let index = std::env::temp_dir().join(format!("mcp-lab-publish-{}", uuid::Uuid::new_v4()));
+    let index_path = index
+        .to_str()
+        .ok_or("invalid temporary index path")?
+        .to_owned();
+    let run = |args: &[&str], env: &[(&str, &str)]| -> Result<String, Failure> {
+        let mut command = Command::new("git");
+        command.args(args);
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let output = command.output()?;
+        if !output.status.success() {
+            return Err(format!(
+                "git {} failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
+            .into());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    run(&["-C", root, "read-tree", "HEAD"], &[("GIT_INDEX_FILE", &index_path)])?;
+    let mut apply = Command::new("git");
+    apply.args(["-C", root, "apply", "--cached", "-p1", "-"]);
+    apply.env("GIT_INDEX_FILE", &index_path);
+    apply.stdin(Stdio::piped());
+    let mut child = apply.spawn()?;
+    child
+        .stdin
+        .as_mut()
+        .ok_or("git apply stdin unavailable")?
+        .write_all(patch.as_bytes())?;
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "git apply failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+        .into());
+    }
+    let tree = run(&["-C", root, "write-tree"], &[("GIT_INDEX_FILE", &index_path)])?;
+    let base = run(&["-C", root, "rev-parse", "HEAD"], &[])?;
+    let commit = run(
+        &[
+            "-C",
+            root,
+            "commit-tree",
+            &tree,
+            "-p",
+            &base,
+            "-m",
+            "mcp-lab: local candidate publication",
+        ],
+        &[
+            ("GIT_AUTHOR_NAME", "mcp-lab"),
+            ("GIT_AUTHOR_EMAIL", "mcp-lab@localhost"),
+            ("GIT_COMMITTER_NAME", "mcp-lab"),
+            ("GIT_COMMITTER_EMAIL", "mcp-lab@localhost"),
+        ],
+    )?;
+    run(&["-C", root, "update-ref", "refs/heads/candidate", &commit], &[])?;
+    let _ = std::fs::remove_file(&index);
+    Ok((commit, tree, base))
 }
 
 pub(super) fn dev_publish_preview(

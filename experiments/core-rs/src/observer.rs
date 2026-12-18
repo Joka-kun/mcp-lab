@@ -319,6 +319,7 @@ impl Observer {
         } else {
             None
         };
+    eprintln!("mcp-lab debug: configured workspace_reads={workspace_reads} sources={:?}", sources.is_some());
         Ok(Self {
             sources,
             registry,
