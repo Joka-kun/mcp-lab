@@ -837,17 +837,21 @@ impl Observer {
         args: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<Payload, Failure> {
         if name == "dev_test_profiles" {
-            return crate::test_profiles::discover_live(id);
+            return crate::test_profiles::discover_live(if id.is_empty() {
+                None
+            } else {
+                Some(id.as_str())
+            });
         }
         let scoped = Self::workspace_tool(name) || Self::source_tool(name);
         if !scoped && !Self::extra_tool(name) && !args.is_empty() {
             return Err("unexpected observation arguments".into());
         }
-        if let Some(id) = id {
+        if !id.is_empty() {
             if Self::source_tool(name) {
-                return self.git_tool(name, id, args);
+                return self.git_tool(name, id.as_str(), args);
             }
-            return self.workspace(name, id, None);
+            return self.workspace(name, id.as_str(), None);
         }
         match name {
             "project_git_compare" => self.git_compare(args),
