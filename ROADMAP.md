@@ -1,6 +1,8 @@
 # MCP Lab roadmap
 
 ## Стратегическая цель · Rust-only runtime
+**PR #281 · полное функциональное соответствие Python main · `2075a41`.** Каталог Rust теперь объявляет все 89 инструментов в каждом live-режиме (паритет с Python: полный каталог + права на вызове через `permission_allowed_for_class`); фиксация прав не ослаблена. Добавлен полноценный обработчик очереди `workflow worker --jobs 0` (`orchestrator.rs`: эксклюзивный `worker.lock`, скан recoverable runs, поцикловый расчёт ёмкости, отложенный реестр, мягкая остановка SIGINT/SIGTERM, персистентность результатов) — прежний сбой «disposable fixtures must be below /tmp» устранён. Broker теперь реально передаёт проверенные inputs/patches Worker'у через attempt dir и `MCP_LAB_ATTEMPT_DIR`. Перенесены Compose-lifecycle команды CLI (install/start/stop/restart/logs/uninstall) из `deploy.py`. Live-квалификация обновлена под полный каталог: 31 PASS / 0 failed / 3 ignored; fmt, Clippy -D warnings, cargo test, OpenSpec strict (39/39) PASS. Docker Compose E2E на mini-PC (изолированный проект `mcp-lab-qual`, образ по точному SHA `2075a41`): Broker healthy, Core отдаёт 89 инструментов, worker-путь исполняется. Резервная копия живого состояния (47 МБ) и образ отката `mcp-lab:rollback` подготовлены. Production не переключён; ожидается отдельное подтверждение.
+
 
 **PR #281 · 18 декабря 2026.** Исправлены маршрутизация запросов наблюдения, чтение закреплённых навыков, проверка ролей и проверка дерева при предпросмотре публикации. Rust читает реестр v10 без миграции. Запись в реестр требует v12. Обработчики, которые имитировали сохранение, продление аренды, одобрение и публикацию, исключены из рабочего каталога.
 
