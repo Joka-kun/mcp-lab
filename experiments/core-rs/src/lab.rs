@@ -113,7 +113,7 @@ pub(super) fn lab_status(fixture: &Fixture<'_>, access_profile: &str) -> Result<
         Err(_) => None,
     };
     let host = observe_validated_snapshot(fixture);
-    status_payload(access_profile, counts, Some(&host), None)
+    status_payload(access_profile, counts, Some(&host), None, SCHEMA)
 }
 
 pub(super) fn status_payload(
@@ -121,6 +121,7 @@ pub(super) fn status_payload(
     counts: Option<(usize, Option<i64>, Option<i64>)>,
     host: Option<&crate::resource_report::ResourceReport>,
     broker: Option<Value>,
+    schema_version: i32,
 ) -> Result<Payload, Failure> {
     let state_status = if counts.is_some() {
         "ready"
@@ -144,7 +145,7 @@ pub(super) fn status_payload(
         agent_side_developer_component_count: 0,
         qualified_developer_component_count: 0,
         registered_workspace_count: workspace_count,
-        schema_version: SCHEMA,
+        schema_version,
         mcp_interface_version: MCP_INTERFACE_VERSION,
         build_git_sha: option_env!("MCP_LAB_GIT_SHA").unwrap_or("unknown"),
         workflow_queued_runs: queued,

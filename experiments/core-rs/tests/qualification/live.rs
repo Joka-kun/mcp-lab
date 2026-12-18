@@ -382,6 +382,7 @@ fn deployed_v10_inventory_is_read_only() {
     let before = fs::read(&lab.db).unwrap();
     let mut session = lab.observe();
     assert!(invoke(&mut session, "workspace_list")["result"].is_array());
+    assert_eq!(invoke(&mut session, "lab_status")["schema_version"], 10);
     assert_eq!(before, fs::read(&lab.db).unwrap());
 }
 

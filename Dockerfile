@@ -16,6 +16,7 @@ FROM ${RUST_BASE_IMAGE} AS build
 WORKDIR /build
 COPY experiments/core-rs ./experiments/core-rs
 COPY versions ./versions
+ARG MCP_LAB_GIT_SHA=unknown
 RUN cargo build --release --locked --manifest-path experiments/core-rs/Cargo.toml
 
 # CI-only client, excluded from the runtime image.

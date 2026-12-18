@@ -931,15 +931,24 @@ impl Observer {
                             [],
                             |r| Ok((r.get::<_, u32>(0)? as usize, r.get(1)?, r.get(2)?)),
                         )?;
-                        Ok((counts, observe_registry(root.fd())))
+                        let version = db
+                            .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?;
+                        Ok(((counts, version), observe_registry(root.fd())))
                     })
                     .ok();
                 let broker = operator_directory(&self.socket_dir, true)
                     .ok()
                     .and_then(|root| broker_health::capacity_payload(&root, None).ok())
                     .and_then(broker_health::public_capacity);
-                let (counts, host) = snapshot.unzip();
-                lab::status_payload(access_profile, counts, host.as_ref(), broker)
+                let (state, host) = snapshot.unzip();
+                let (counts, version) = state.unzip();
+                lab::status_payload(
+                    access_profile,
+                    counts,
+                    host.as_ref(),
+                    broker,
+                    version.unwrap_or(0),
+                )
             }
             "lab_update_status" | "lab_update_preview" | "lab_update_apply"
             | "lab_update_history" => {
