@@ -242,6 +242,8 @@ impl Observer {
                 | "workspace_list"
                 | "project_list"
                 | "dev_test_profiles"
+                | "developer_skill_read"
+                | "developer_skills_list"
                 | "infrastructure_targets"
         )
     }
@@ -327,6 +329,12 @@ impl Observer {
         id: Option<&str>,
         access_profile: &str,
     ) -> Result<Payload, Failure> {
+        if name == "developer_skill_read" {
+            return crate::skills::live_read(id.ok_or("missing skill ID")?);
+        }
+        if name == "developer_skills_list" {
+            return crate::skills::live_list();
+        }
         if name == "dev_test_profiles" {
             return crate::test_profiles::discover_live(id);
         }

@@ -1524,6 +1524,11 @@ impl ServerHandler for Spike {
                     return Err(ErrorData::invalid_params("expected workspace_id", None));
                 };
                 Some(id)
+            } else if name == "developer_skill_read" {
+                let Some(serde_json::Value::String(id)) = args.remove("skill_id") else {
+                    return Err(ErrorData::invalid_params("expected skill_id", None));
+                };
+                Some(id)
             } else if name == "dev_test_profiles" {
                 match args.remove("workspace_id") {
                     None | Some(serde_json::Value::Null) => None,

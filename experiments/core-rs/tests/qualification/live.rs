@@ -146,6 +146,8 @@ fn inventory_and_health() {
         names,
         [
             "dev_test_profiles",
+            "developer_skill_read",
+            "developer_skills_list",
             "infrastructure_targets",
             "lab_status",
             "project_list",
@@ -413,6 +415,8 @@ fn scoped_inventory_and_receipts() {
         names,
         [
             "dev_test_profiles",
+            "developer_skill_read",
+            "developer_skills_list",
             "infrastructure_targets",
             "lab_status",
             "openspec_read_artifact",
@@ -666,6 +670,8 @@ fn live_writable_renames_only_canonical_registry() {
         names,
         [
             "dev_test_profiles",
+            "developer_skill_read",
+            "developer_skills_list",
             "host_targets",
             "infrastructure_targets",
             "lab_status",
@@ -1121,6 +1127,8 @@ fn live_full_host_targets_uses_gateway_and_preserves_role_boundary() {
         names,
         [
             "dev_test_profiles",
+            "developer_skill_read",
+            "developer_skills_list",
             "host_targets",
             "infrastructure_targets",
             "lab_status",
@@ -1416,5 +1424,77 @@ fn live_infrastructure_inventory_limit_applies_after_filtering() {
     assert_eq!(rows[0]["id"], "0002");
     assert_eq!(rows[999]["id"], "1001");
     assert!(!all.to_string().contains("never-export-this"));
+    assert_eq!(fs::read(&lab.db).unwrap(), before);
+}
+
+#[test]
+fn live_superpowers_pinned_assets() {
+    let lab = Lab::new();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../_vendor/superpowers");
+    let asset_root = lab._home.path().join("assets");
+    let skills = asset_root.join("_vendor/superpowers/skills");
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../../versions/components.lock.json")).unwrap();
+    let pins = manifest["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "superpowers")
+        .unwrap()["skills"]
+        .as_array()
+        .unwrap();
+    assert_eq!(pins.len(), 15);
+    for pin in pins {
+        let id = pin["id"].as_str().unwrap();
+        private(&skills.join(id));
+        file(
+            &skills.join(id).join("SKILL.md"),
+            fs::read(source.join("skills").join(id).join("SKILL.md")).unwrap(),
+        );
+    }
+    let mut cmd = lab.command();
+    cmd.env("MCP_LAB_SKILLS_ROOT", &asset_root);
+    let mut s = Session::connect(cmd, &[], true);
+    let before = fs::read(&lab.db).unwrap();
+    let listing = invoke(&mut s, "developer_skills_list");
+    let rows = listing["skills"].as_array().unwrap();
+    assert_eq!(rows.len(), pins.len());
+    for (row, pin) in rows.iter().zip(pins) {
+        assert_eq!(row["id"], pin["id"]);
+        assert_eq!(row["blob_sha"], pin["blob_sha"]);
+        let result = s.call("developer_skill_read", json!({"skill_id":pin["id"]}));
+        let body = &result["result"]["structuredContent"];
+        assert_eq!(body["executable"], false, "{result}");
+        assert_eq!(body["blob_sha"], pin["blob_sha"]);
+        assert_eq!(
+            body["content"],
+            fs::read_to_string(skills.join(pin["id"].as_str().unwrap()).join("SKILL.md")).unwrap()
+        );
+    }
+    let refused = s.call("developer_skill_read", json!({"skill_id":"../secret"}));
+    assert!(refused.get("error").is_some() || refused["result"]["isError"] == true);
+    let refused = s.call(
+        "developer_skill_read",
+        json!({"skill_id":pins[0]["id"],"path":"/tmp"}),
+    );
+    assert!(refused.get("error").is_some() || refused["result"]["isError"] == true);
+    let target = skills
+        .join(pins[0]["id"].as_str().unwrap())
+        .join("SKILL.md");
+    file(&target, "tampered");
+    assert_eq!(
+        s.call("developer_skill_read", json!({"skill_id":pins[0]["id"]}))["result"]["isError"],
+        true
+    );
+    assert_eq!(
+        s.call("developer_skills_list", json!({}))["result"]["isError"],
+        true
+    );
+    fs::remove_file(&target).unwrap();
+    symlink(&lab.db, &target).unwrap();
+    assert_eq!(
+        s.call("developer_skill_read", json!({"skill_id":pins[0]["id"]}))["result"]["isError"],
+        true
+    );
     assert_eq!(fs::read(&lab.db).unwrap(), before);
 }

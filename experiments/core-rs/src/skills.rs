@@ -1,5 +1,5 @@
 //! The pinned, inert Git skill assets; no state or transport.
-use std::{collections::HashSet, sync::LazyLock};
+use std::{collections::HashSet, path::PathBuf, sync::LazyLock};
 
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -146,11 +146,41 @@ fn skill_directory(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
 }
 
 pub(super) fn developer_skills_list(fixture: &Fixture<'_>) -> Result<Payload, Failure> {
+    list_from(&skill_directory(fixture)?)
+}
+
+fn live_directory() -> Result<Directory, Failure> {
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+    let root = match std::env::var_os("MCP_LAB_SKILLS_ROOT") {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_dir()?,
+    };
+    let path = root.join("_vendor/superpowers/skills");
+    let path =
+        crate::fixture::checked_path(path.to_str().ok_or("invalid skills path")?.to_owned())?;
+    let fd = openat2(
+        CWD,
+        path.as_str(),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?;
+    Ok(Directory::from_fd(fd))
+}
+
+pub(super) fn live_list() -> Result<Payload, Failure> {
+    list_from(&live_directory()?)
+}
+
+pub(super) fn live_read(id: &str) -> Result<Payload, Failure> {
+    read_from(&live_directory()?, id)
+}
+
+fn list_from(dir: &Directory) -> Result<Payload, Failure> {
     let bundle = PINS.as_ref().map_err(|_| "invalid bundled pins")?;
-    let dir = skill_directory(fixture)?;
     let mut skills = Vec::with_capacity(bundle.skills.len());
     for pin in &bundle.skills {
-        let content = read_pinned_skill(&dir, pin)?;
+        let content = read_pinned_skill(dir, pin)?;
         skills.push(SkillSummary {
             id: &pin.id,
             version: &bundle.version,
@@ -182,6 +212,10 @@ pub(super) fn developer_skill_read(
     fixture: &Fixture<'_>,
     skill_id: &str,
 ) -> Result<Payload, Failure> {
+    read_from(&skill_directory(fixture)?, skill_id)
+}
+
+fn read_from(dir: &Directory, skill_id: &str) -> Result<Payload, Failure> {
     let bundle = PINS.as_ref().map_err(|_| "invalid bundled pins")?;
     // Only the validated manifest can choose a directory. No path is taken
     // from the request, and the other pinned files are not opened.
@@ -190,7 +224,7 @@ pub(super) fn developer_skill_read(
         .iter()
         .find(|pin| pin.id == skill_id)
         .ok_or("skill ID not pinned")?;
-    let content = read_pinned_skill(&skill_directory(fixture)?, pin)?;
+    let content = read_pinned_skill(dir, pin)?;
     Payload::object(SkillBody {
         id: &pin.id,
         version: &bundle.version,

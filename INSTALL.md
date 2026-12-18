@@ -86,3 +86,8 @@ All live observer modes expose `infrastructure_targets`: read typed grants from 
 For inventory and profile discovery alone, keep `--live-read-only`. Neither mode enables writes.
 
 An explicitly trusted operator may select `--live-full-read-only` instead. It retains the base observation tools and adds only `host_targets` via the configured Host Gateway (Full role, no mutations). The explicit `--live-writable` mode adds only `workspace_rename` to the Full observer. It updates the existing private schema-12 SQLite registry and a matching project label in one transaction. Other write tools remain unavailable; no live mode dispatches through disposable fixtures. Existing journal files, maintenance contention and pending restore cause refusal. This preview is not a production migration path.
+
+
+### Superpowers (проверенные инструкции)
+
+В live MCP доступны `developer_skills_list` и `developer_skill_read`. Оригинальные навыки v7.1.0 проверяются по закреплённым Git blob SHA-1; возвращается только текст, исполнение скриптов не предусмотрено. Docker включает read-only комплект в `/opt/mcp-lab/_vendor/superpowers`. В checkout запустите Core из корня проекта либо задайте операторский абсолютный `MCP_LAB_SKILLS_ROOT`, содержащий `_vendor/superpowers/skills`. Полноценный agent-side plugin устанавливается отдельно.
