@@ -563,11 +563,13 @@ fn commit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt};
+    use std::{fs::DirBuilder, os::unix::fs::{DirBuilderExt, PermissionsExt}};
 
     #[test]
     fn backup_receipt_rejects_duplicate_keys_without_modifying_bundle() -> Result<(), Failure> {
-        let temp = tempfile::tempdir_in("/tmp")?;
+        let temp = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")?;
         let root = Fixture::open(temp.path(), false)?;
         let parent = mkdir(root.root(), BACKUPS)?;
         let id = "backup-1234567890123456-0123456789abcdef0123456789abcdef";
