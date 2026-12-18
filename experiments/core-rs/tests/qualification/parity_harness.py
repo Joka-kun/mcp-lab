@@ -46,6 +46,7 @@ RUN_PAUSED = "ffffffffffffffffffffffffffffffff"
 MIGR_ID = "88888888-8888-4888-8888-888888888888"
 ATT_PAUSED = "00000000000000000000000000000000"
 GHOST_ID = "99999999-9999-4999-8999-999999999999"
+GHOST2_ID = "89999999-8999-4999-8999-999999999998"
 PATCH = "--- a/README.md\n+++ b/README.md\n@@ -1,2 +1,2 @@\n # alpha\n-fn main() {}\n+fn main() { println!(\"x\"); }\n"
 OPS = ["op"]
 DOC_COLLECTION = "docs"
@@ -199,6 +200,16 @@ def seed(root: Path) -> dict:
     git(rdest, "add", ".")
     git(rdest, "commit", "-qm", "rg")
     con.execute("INSERT INTO workspaces VALUES(?,?,?,?,?)", (GHOST_ID, "ghost", "ghost", str(ghost), now))
+    # Second ghost + destination for workspace_repair_preview, isolated from the
+    # workspace_repair mutation so the two repair checks do not share state.
+    ghost2 = src / "ghost2"
+    rdest2 = src / "repair-ghost2"
+    rdest2.mkdir(mode=0o700)
+    (rdest2 / "README.md").write_text("# rg2\n")
+    git(rdest2, "init", "-q", "-b", "main")
+    git(rdest2, "add", ".")
+    git(rdest2, "commit", "-qm", "rg2")
+    con.execute("INSERT INTO workspaces VALUES(?,?,?,?,?)", (GHOST2_ID, "ghost2", "ghost2", str(ghost2), now))
     # A migration-target workspace: exists with an OpenSpec tree, no active
     # workflows and no Beads store, so store_migration / rollback / unregister work.
     migr = src / "migr"
@@ -326,9 +337,9 @@ def valid_args(ids: dict) -> dict:
         "workspace_migration_status": {"workspace_id": UID},
         "workspace_rename": {"workspace_id": UID, "name": "alpha2", "confirm_name": "alpha"},
         "workspace_repair": {"workspace_id": GHOST_ID, "destination": str(Path(src) / "repair-ghost"),
-                             "preview_sha256": "x" * 64},
-        "workspace_repair_preview": {"workspace_id": GHOST_ID,
-                                     "destination": str(Path(src) / "repair-ghost")},
+                             "preview_sha256": "x" * 64, "confirmed": True},
+        "workspace_repair_preview": {"workspace_id": GHOST2_ID,
+                                     "destination": str(Path(src) / "repair-ghost2")},
         "workspace_store_migrate": {"workspace_id": MIGR_ID, "preview_sha256": "x" * 64},
         "workspace_store_migration_preview": {"workspace_id": MIGR_ID},
         "workspace_unregister": {"workspace_id": MIGR_ID, "confirm_name": "migr"},
@@ -487,7 +498,8 @@ def prereq_injections(flags, env, valid):
     # workspace_repair needs the preview_sha256 from a real repair_preview.
     rows, _ = call([{"jsonrpc": "2.0", "id": 404, "method": "tools/call",
                      "params": {"name": "workspace_repair_preview",
-                                "arguments": valid["workspace_repair_preview"]}}], flags, env, timeout=180)
+                                "arguments": {"workspace_id": GHOST_ID,
+                                              "destination": valid["workspace_repair"]["destination"]}}}], flags, env, timeout=180)
     r = rows.get(404)
     if r and not r.get("result", {}).get("isError"):
         sha = r["result"].get("structuredContent", {}).get("preview_sha256")

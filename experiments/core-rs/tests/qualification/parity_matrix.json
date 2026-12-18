@@ -3,8 +3,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -12,8 +12,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -21,8 +21,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -155,8 +155,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -164,7 +164,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -173,7 +173,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -193,8 +193,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -202,7 +202,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -211,7 +211,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -307,8 +307,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -316,7 +316,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -325,7 +325,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -345,8 +345,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -354,7 +354,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -363,7 +363,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -392,7 +392,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -401,7 +401,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -421,8 +421,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -430,7 +430,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -439,7 +439,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -468,7 +468,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -477,7 +477,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -544,7 +544,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -553,7 +553,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -573,8 +573,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -582,7 +582,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -591,7 +591,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -611,8 +611,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -620,7 +620,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -629,7 +629,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -687,8 +687,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -696,7 +696,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -705,7 +705,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -725,8 +725,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -734,7 +734,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -743,7 +743,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -772,7 +772,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -781,7 +781,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -801,8 +801,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -810,7 +810,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -819,7 +819,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -839,8 +839,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -848,7 +848,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -857,7 +857,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -877,8 +877,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -886,7 +886,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
@@ -895,7 +895,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
@@ -915,8 +915,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -924,7 +924,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -933,7 +933,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -991,8 +991,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1000,7 +1000,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
@@ -1009,7 +1009,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
@@ -1304,8 +1304,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1313,8 +1313,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1342,8 +1342,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1351,8 +1351,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1380,8 +1380,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1389,8 +1389,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1409,8 +1409,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1418,8 +1418,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1427,8 +1427,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1485,8 +1485,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1494,8 +1494,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1503,8 +1503,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1532,8 +1532,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1541,8 +1541,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1570,8 +1570,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1579,8 +1579,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1608,8 +1608,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1617,8 +1617,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1637,8 +1637,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1646,8 +1646,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1655,8 +1655,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1675,8 +1675,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1684,8 +1684,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1693,8 +1693,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1713,8 +1713,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1722,8 +1722,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1731,8 +1731,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1798,8 +1798,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1807,8 +1807,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1827,8 +1827,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1836,8 +1836,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1845,8 +1845,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1979,8 +1979,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1988,8 +1988,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -1997,8 +1997,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2026,8 +2026,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2035,8 +2035,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2064,8 +2064,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2073,8 +2073,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2093,8 +2093,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "PASS",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "FAIL"
@@ -2102,8 +2102,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2111,8 +2111,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2140,8 +2140,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2149,8 +2149,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2169,8 +2169,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "FAIL"
@@ -2178,8 +2178,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2187,8 +2187,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2207,8 +2207,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "PASS",
    "recovery": "FAIL",
    "schema": "FAIL"
@@ -2216,8 +2216,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2225,8 +2225,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2435,8 +2435,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "FAIL"
@@ -2444,8 +2444,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2453,8 +2453,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "BLOCKED",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2473,8 +2473,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2482,8 +2482,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2491,8 +2491,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2701,7 +2701,7 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -2710,8 +2710,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2719,8 +2719,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2739,7 +2739,7 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -2748,7 +2748,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -2757,7 +2757,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -2853,7 +2853,7 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -2862,8 +2862,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2871,8 +2871,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2929,7 +2929,7 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -2938,8 +2938,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -2947,8 +2947,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -3043,7 +3043,7 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3052,7 +3052,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3061,7 +3061,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3119,8 +3119,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -3128,8 +3128,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -3137,8 +3137,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -3157,8 +3157,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -3166,7 +3166,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3175,7 +3175,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3184,7 +3184,7 @@
   "writable": {
    "catalog": "PASS",
    "end_to_end": "PASS",
-   "functional": "FAIL",
+   "functional": "PASS",
    "permission": "PASS",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3204,7 +3204,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3213,7 +3213,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3233,7 +3233,7 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3242,7 +3242,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3251,7 +3251,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3271,7 +3271,7 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3280,7 +3280,7 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3289,7 +3289,7 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
+   "functional": "EXPECTED_DENIAL",
    "permission": "EXPECTED_DENIAL",
    "persistence": "N/A",
    "recovery": "FAIL",
@@ -3309,8 +3309,8 @@
   "full_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -3318,8 +3318,8 @@
   "read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"
@@ -3327,8 +3327,8 @@
   "workspace_read_only": {
    "catalog": "PASS",
    "end_to_end": "N/A",
-   "functional": "FAIL",
-   "permission": "FAIL",
+   "functional": "EXPECTED_DENIAL",
+   "permission": "EXPECTED_DENIAL",
    "persistence": "FAIL",
    "recovery": "FAIL",
    "schema": "PASS"

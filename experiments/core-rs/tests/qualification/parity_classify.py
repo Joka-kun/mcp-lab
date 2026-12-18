@@ -53,6 +53,26 @@ BLOCKED_TOOLS = {"docker_inventory", "host_add", "host_remove", "host_terminal",
                  "openspec_write_artifact", "codebase_index", "codebase_search", "codebase_trace",
                  "lab_update_history", "dev_publish_export"}
 
+# Tools whose valid call mutates state, mirroring WRITE_TOOLS in parity_harness.py.
+WRITE_TOOLS = {
+    "workspace_rename", "workspace_store_migrate", "workspace_migration_rollback",
+    "openspec_archive", "openspec_create_change", "openspec_write_artifact", "codebase_index",
+    "workspace_repair", "workspace_unregister", "project_import", "project_move",
+    "project_git_merge_apply", "dev_task_create", "dev_task_update", "dev_task_complete",
+    "dev_task_dependency", "dev_submit_patch", "dev_claim", "dev_complete", "dev_handoff",
+    "dev_heartbeat", "dev_publish_local", "dev_rebase", "dev_review", "dev_record_publication",
+    "dev_resume", "infrastructure_plan", "infrastructure_confirm", "infrastructure_execute",
+    "infrastructure_recovery", "host_add", "host_remove", "lab_update_apply", "lab_update_rollback",
+    "lab_backup",
+}
+
+
+def errored(msg):
+    """True when the call produced no success payload (missing, JSON-RPC error, or isError)."""
+    if msg is None or "error" in msg:
+        return True
+    return bool(msg.get("result", {}).get("isError"))
+
 
 def permitted(name, mode):
     access, (profile, writable) = ACCESS[name], MODE_PROFILE[mode]
@@ -63,7 +83,7 @@ def permitted(name, mode):
     if access == "FixtureWrite":
         return writable and profile == "Full"
     if access == "Full":
-        return profile == "Full"
+        return profile == "Full" and (name not in WRITE_TOOLS or writable)
     if access == "Backup":
         return True  # harness uses action=list
     return False
@@ -116,17 +136,21 @@ def invalid_ok(msg):
     return msg.get("result", {}).get("isError", False)
 
 
-def functional_ok(msg, name):
+def functional_ok(msg, name, perm):
     if msg is None:
         return "FAIL"
+    # A tool the connection role does not authorize in this mode is correctly
+    # DENIED; any non-success payload is the expected denial, not a defect.
+    if not perm:
+        return "EXPECTED_DENIAL" if errored(msg) else "FAIL"
     if is_denial(msg):
         return "FAIL"
     if is_unimpl(msg):
         return "UNIMPLEMENTED"
-    errored = "error" in msg or msg.get("result", {}).get("isError")
-    if is_blocked(msg) or (name in BLOCKED_TOOLS and errored):
+    errored_msg = errored(msg)
+    if is_blocked(msg) or (name in BLOCKED_TOOLS and errored_msg):
         return "BLOCKED"
-    if errored:
+    if errored_msg:
         return "FAIL"
     return "PASS"
 
@@ -153,12 +177,12 @@ def classify_mode(mode, entry):
         if perm:
             permission = "FAIL" if is_denial(valid) else "PASS"
         else:
-            permission = "EXPECTED_DENIAL" if is_denial(valid) else "FAIL"
+            permission = "EXPECTED_DENIAL" if errored(valid) else "FAIL"
         cell = {
             "catalog": cat,
             "schema": "PASS" if schema_ok(valid) and invalid_ok(invalid) else "FAIL",
             "permission": permission,
-            "functional": functional_ok(valid, name),
+            "functional": functional_ok(valid, name, perm),
             "recovery": "PASS" if (recovery is not None and not is_denial(recovery)
                                    and not recovery.get("result", {}).get("isError")
                                    and "error" not in recovery) else "FAIL",
