@@ -187,6 +187,10 @@ observer_request 2 "$(rename_request 2 batch-renamed wrong)" | jq -e '.result.is
 observer_request 3 "$(rename_request 3 batch-renamed batch)" | jq -e '.result.structuredContent.name == "batch-renamed"' >/dev/null
 docker compose exec -T mcp mcp-lab project show "$project" | jq -e '.name == "batch-renamed"' >/dev/null
 observer_request 4 "$(rename_request 4 batch batch-renamed)" | jq -e '.result.structuredContent.name == "batch"' >/dev/null
+observer_request 5 '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"developer_components","arguments":{}}}' | jq -e '
+  .result.structuredContent.result |
+  (map(.id) | sort) == ["beads","codebase-memory","openspec","superpowers"] and
+  all(.[]; .integrity_verified == true and (.id == "superpowers" or .installed == true))' >/dev/null
 docker compose exec -T mcp mcp-lab project show "$project" | jq -e '.name == "batch"' >/dev/null
 exec {observer_in}>&-
 wait "$writer_pid"

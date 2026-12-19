@@ -1,5 +1,9 @@
 # MCP Lab roadmap
 
+**Rust container runtime:** pin the component manifest to `/opt/mcp-lab/versions` and package Git, Bubblewrap and util-linux with the required features. The runtime base is Debian Trixie because Bookworm lacks the Bubblewrap overlay options used by the native adapters. Image build checks verify the required options. A disposable candidate image built successfully and its MCP `developer_components` call returned verified integrity for all four components.
+
+Native workspace and Beads operations remain unqualified in the deployed environment. A separate container with default Docker restrictions rejected `unshare` with `Operation not permitted`. Qualify the required isolation on the deployment host before rollout. Production remains unchanged.
+
 ## Rust tooling migration
 
 Documented the required live profile for Rust tunnel connections and migration from legacy fixture-mode launch commands.

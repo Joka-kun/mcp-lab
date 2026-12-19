@@ -1,5 +1,5 @@
 ARG RUST_BASE_IMAGE=rust:1.99.1-slim-bookworm
-ARG RUNTIME_BASE_IMAGE=debian:bookworm-slim
+ARG RUNTIME_BASE_IMAGE=debian:trixie-slim
 
 ARG MCP_LAB_COMPONENTS_IMAGE=scratch
 
@@ -89,7 +89,10 @@ RUN apt-get update \
 
 FROM ${RUNTIME_BASE_IMAGE} AS runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git openssh-client \
+    && apt-get install -y --no-install-recommends git openssh-client bubblewrap util-linux \
+    && git --no-lazy-fetch --version \
+    && bwrap --help | grep -q -- --tmp-overlay \
+    && test -x /usr/bin/unshare \
     && rm -rf /var/lib/apt/lists/* \
     && printf 'mcp-lab:x:65532:65532:MCP Lab:/tmp:/bin/sh\n' >> /etc/passwd \
     && install -d -m 0700 -o 65532 -g 65532 /var/lib/mcp-lab/.state /var/lib/mcp-integrations \
@@ -107,6 +110,7 @@ RUN printf '{"git_sha": "%s"}\n' "${MCP_LAB_GIT_SHA}" > /opt/mcp-lab/build.json
 ENV PATH="/usr/local/bin:${PATH}" \
     HOME=/tmp \
     MCP_LAB_SKILLS_ROOT=/opt/mcp-lab \
+    MCP_LAB_COMPONENTS_MANIFEST=/opt/mcp-lab/versions/components.lock.json \
     MCP_LAB_BUNDLED_COMPONENTS_DIR=/opt/mcp-lab/components \
     MCP_LAB_ROOT=/var/lib/mcp-lab \
     MCP_LAB_STATE_DIR=/var/lib/mcp-lab/.state/registry
