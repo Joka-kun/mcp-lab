@@ -515,12 +515,35 @@ pub(super) fn text_value<'a>(row: &'a Value, field: &str) -> Result<&'a str, Fai
 pub(super) fn detail(row: &Value) -> Result<Value, Failure> {
     project(row, false, true)
 }
+// Preserve the existing JSON adapter only for an unambiguous legacy ledger.
+// A local store, a quarantined store or any lookup error must fail closed.
+fn legacy_ledger(root: &Fixture<'_>, id: &str) -> Result<bool, Failure> {
+    if !crate::fixture::is_canonical_uuid(id) {
+        return Ok(false);
+    }
+    let Some(parent) = root.root().optional_private_subdir("beads")? else {
+        return Ok(false);
+    };
+    let Some(store) = parent.optional_private_subdir(id)? else {
+        return Ok(false);
+    };
+    if store.lexists("metadata.json")?
+        || store.lexists("embeddeddolt")?
+        || !store.lexists("issues.json")?
+    {
+        return Ok(false);
+    }
+    let (base, sources) = root.live_source_base().ok_or("missing source scope")?;
+    let (_, _, source) = crate::observer::live_resolve(&root.database()?, base, sources, id)?;
+    Ok(!source.lexists(".beads")? && !source.lexists(".beads.migrated-recovery")?)
+}
+
 /// Cheap availability probe: the pinned `bd` binary and a native embedded
 /// Dolt store must both be present before the real adapter is preferred
 /// over the fixture ledger. Never runs `bd` and never mutates the fixture.
 pub(super) fn available(root: &Fixture<'_>, id: &str) -> bool {
     if root.is_live() {
-        return true;
+        return !legacy_ledger(root, id).unwrap_or(false);
     }
     let binary = root
         .root()
