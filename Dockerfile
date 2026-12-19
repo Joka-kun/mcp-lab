@@ -95,6 +95,7 @@ RUN apt-get update \
     && install -d -m 0700 -o 65532 -g 65532 /var/lib/mcp-lab/.state /var/lib/mcp-integrations \
     && install -m 0600 -o 65532 -g 65532 /dev/null /var/lib/mcp-lab/.state/.keep
 COPY --from=build /build/experiments/core-rs/target/release/mcp-lab-core-spike /usr/local/bin/mcp-lab
+COPY versions/components.lock.json /opt/mcp-lab/versions/components.lock.json
 COPY --from=native-components /bundle/components /opt/mcp-lab/components
 COPY _vendor/superpowers /opt/mcp-lab/_vendor/superpowers
 RUN chmod -R a+rX,a-w /opt/mcp-lab/_vendor/superpowers

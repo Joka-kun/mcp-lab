@@ -298,51 +298,8 @@ stop_core() {
 
 # Both services must be stopped before snapshot or restore.
 broker_database() {
-    # Rust-only Broker snapshot: the Broker is stopped at this point, so a
-    # file-level copy of broker.sqlite3 with a SHA-256 receipt is a faithful
-    # backup. Restore verifies the receipt and moves live files aside.
-    local action="$1" destination="$2" stamp="$3"
-    local root data db bundle stage receipt snapshot failed path got want
-    root="$(dirname "${MCP_LAB_STATE_DIR:?}")"
-    data="$root/broker"
-    db="$data/broker.sqlite3"
-    bundle="$destination"
-    case "$root" in /*) ;; *) echo "unexpected Broker state root" >&2; return 1;; esac
-    [ -L "$data" ] && { echo "unexpected Broker state root" >&2; return 1; }
-    [ -d "$data" ] || { echo "unexpected Broker state root" >&2; return 1; }
-    if [ "$action" = backup ]; then
-        { [ -f "$db" ] && [ ! -L "$db" ]; } || { echo "unsafe Broker state file: broker.sqlite3" >&2; return 1; }
-        { [ ! -e "$bundle" ] && [ ! -L "$bundle" ]; } || { echo "Broker backup already exists" >&2; return 1; }
-        stage="$root/.broker-backup-stage.$$"
-        mkdir -m 700 "$stage"
-        cp -p "$db" "$stage/broker.sqlite3"
-        chmod 600 "$stage/broker.sqlite3"
-        ( cd "$stage" && sha256sum broker.sqlite3 | awk '{print $1}' > sha256 )
-        chmod 600 "$stage/sha256"
-        mv "$stage" "$bundle"
-    elif [ "$action" = restore ]; then
-        { [ ! -L "$bundle" ] && [ -d "$bundle" ]; } || { echo "missing Broker backup" >&2; return 1; }
-        receipt="$bundle/sha256"
-        snapshot="$bundle/broker.sqlite3"
-        { [ -f "$receipt" ] && [ -f "$snapshot" ]; } || { echo "missing Broker backup" >&2; return 1; }
-        got="$( cd "$bundle" && sha256sum broker.sqlite3 | awk '{print $1}' )"
-        want="$(cat "$receipt")"
-        [ "$got" = "$want" ] || { echo "Broker backup checksum mismatch" >&2; return 1; }
-        failed="$root/broker-candidate-failed-$stamp"
-        for path in "$db" "$db-wal" "$db-shm" "$db-journal"; do
-            if [ -e "$path" ] || [ -L "$path" ]; then
-                { [ -f "$path" ] && [ ! -L "$path" ]; } || { echo "unsafe Broker state file: $path" >&2; return 1; }
-            fi
-        done
-        mkdir -m 700 "$failed"
-        for path in "$db" "$db-wal" "$db-shm" "$db-journal"; do
-            { [ -e "$path" ] || [ -L "$path" ]; } && mv "$path" "$failed/"
-        done
-        cp -p "$snapshot" "$db"
-        chmod 600 "$db"
-    else
-        echo "invalid Broker snapshot operation" >&2; return 1
-    fi
+    "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh mcp -eu -c \
+        "$(cat "$root/scripts/broker-snapshot.sh")" sh "$1" "$broker_db_backup" "$stamp"
 }
 
 stop_sidecar() {
@@ -394,6 +351,12 @@ check_registry_before_rollback() {
     '
 }
 
+registry_snapshot() {
+    local action="$1"
+    "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh mcp -eu -c \
+        "$(cat "$root/scripts/registry-snapshot.sh")" sh "$action" "$backup_path"
+}
+
 rollback_state() {
     stop_core || return
     if [[ "$sidecar" == true ]]; then
@@ -407,16 +370,7 @@ rollback_state() {
     if [[ "$sidecar" == true ]]; then
         broker_database restore || return
     fi
-    "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh mcp -eu -c '
-        backup=$2
-        failed="${MCP_LAB_STATE_DIR}-candidate-failed-$1"
-        if [ -e "$failed" ] || [ -L "$failed" ]; then
-            echo "refusing to overwrite retained failed candidate state: $failed" >&2
-            exit 1
-        fi
-        mv "$MCP_LAB_STATE_DIR" "$failed"
-        mcp-lab backup restore "$backup"
-    ' sh "$stamp" "$backup_path" || return
+    registry_snapshot restore || return
     start_services "$baseline_id" --force-recreate || return
     "${compose[@]}" exec -T mcp mcp-lab status >/dev/null || return
     record_audit rolled_back || echo "warning: rollback succeeded but its local audit entry could not be written" >&2
@@ -498,8 +452,8 @@ if [[ "$sidecar" == true ]]; then
     stop_sidecar
     broker_stopped=true
 fi
-"${compose[@]}" run --rm --no-deps mcp backup create "$backup_path"
-"${compose[@]}" run --rm --no-deps mcp backup verify "$backup_path" >/dev/null
+registry_snapshot create
+registry_snapshot verify
 if [[ "$sidecar" == true ]]; then
     broker_database backup
 fi

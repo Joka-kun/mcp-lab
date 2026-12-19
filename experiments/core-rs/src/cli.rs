@@ -189,6 +189,32 @@ pub(super) fn dispatch_to(
     if command == "workflow" && rest.first().is_some_and(|s| s == "worker") {
         return crate::orchestrator::run(&rest[1..], out);
     }
+    // A selected live registry is never opened as a disposable fixture.
+    // Status uses the same bounded observer as the live MCP surface.
+    if command == "status" && !state_dir.starts_with("/tmp") {
+        let result = (|| -> Result<Payload, Failure> {
+            let observer = crate::observer::Observer::configured(false)?;
+            observer.call("lab_status", String::new(), "full", &Default::default())
+        })();
+        return match result {
+            Ok(payload) => {
+                let ready = payload.structured["state_status"] == "ready";
+                emit(out, &payload.structured);
+                if ready { 0 } else { 1 }
+            }
+            Err(error) => {
+                let _ = writeln!(out, "mcp-lab: {error}");
+                1
+            }
+        };
+    }
+    if command == "components"
+        && matches!(parsed.pos_at(0), Some("health" | "list"))
+        && !state_dir.starts_with("/tmp")
+    {
+        let root = std::path::Path::new("/opt/mcp-lab");
+        return components(out, &parsed, root);
+    }
     let writable = matches!(
         command.as_str(),
         "backup" | "restore" | "workspace" | "project" | "codebase" | "openspec" | "workflow"
