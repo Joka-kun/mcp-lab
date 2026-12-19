@@ -89,7 +89,7 @@ RUN apt-get update \
 
 FROM ${RUNTIME_BASE_IMAGE} AS runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git openssh-client bubblewrap util-linux \
+    && apt-get install -y --no-install-recommends git openssh-client bubblewrap util-linux sqlite3 \
     && git --no-lazy-fetch --version \
     && bwrap --help | grep -q -- --tmp-overlay \
     && test -x /usr/bin/unshare \

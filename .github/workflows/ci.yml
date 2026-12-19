@@ -40,6 +40,8 @@ jobs:
           gitleaks version
       # Single source of check procedures: the same script Local mode runs.
       # GitHub executes the identical checks against the exact checkout SHA.
+      - name: Install SQLite backup CLI
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends sqlite3
       - name: Run shared CI checks
         env:
           MCP_LAB_BIN: ${{ runner.temp }}/mcp-lab-ci-bin
