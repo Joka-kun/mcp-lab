@@ -127,6 +127,17 @@ fi
 # host-systemd update against this topology or proceed from a mismatched pair.
 sidecar=false
 services="$("${compose[@]}" config --services)"
+integration=false
+if grep -Fxq integration <<<"$services"; then
+    integration=true
+    integration_container="$("${compose[@]}" ps --all -q integration)"
+    if [[ -z "$integration_container" ||
+          "$(docker inspect --format '{{.Image}}' "$integration_container")" != "$baseline_id" ||
+          "$(docker inspect --format '{{.State.Running}}' "$integration_container")" != true ]]; then
+        echo "Compose Integration does not match the running baseline; refusing update" >&2
+        exit 1
+    fi
+fi
 if grep -Fxq broker <<<"$services"; then
     sidecar=true
     if [[ "$INCLUDE_BROKER" == true ]]; then
@@ -285,6 +296,9 @@ record_audit() {
 
 stop_core() {
     local containers container status
+    if [[ "$integration" == true ]]; then
+        "${compose[@]}" stop integration || return
+    fi
     "${compose[@]}" stop mcp || return
     containers="$("${compose[@]}" ps --all -q mcp)" || return
     for container in $containers; do
@@ -322,6 +336,12 @@ start_services() {
         "${compose[@]}" up -d --no-deps "$@" --wait --wait-timeout 60 broker || return
     fi
     "${compose[@]}" up -d --no-deps "$@" mcp || return
+    if [[ "$integration" == true ]]; then
+        "${compose[@]}" up -d --no-deps "$@" integration || return
+        id="$("${compose[@]}" ps --all -q integration)" || return
+        [[ -n "$id" && "$(docker inspect --format '{{.Image}}' "$id")" == "$expected" &&
+           "$(docker inspect --format '{{.State.Running}}' "$id")" == true ]] || return 1
+    fi
     if [[ "$sidecar" == true ]]; then
         for service in mcp broker; do
             id="$("${compose[@]}" ps --all -q "$service")" || return
@@ -392,6 +412,9 @@ recover_on_error() {
             start_services "$baseline_id" || echo "Baseline pair restart failed" >&2
         elif [[ "$stop_attempted" != true || "$core_stopped" == true ]]; then
             "${compose[@]}" up -d --no-deps mcp || true
+            if [[ "$integration" == true ]]; then
+                "${compose[@]}" up -d --no-deps integration || true
+            fi
         else
             echo "Core stop could not be verified; refusing automatic restart or state changes" >&2
         fi
