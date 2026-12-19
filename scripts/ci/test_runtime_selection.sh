@@ -12,6 +12,9 @@ escaped_dir="$tmp/"$'fresh "quoted"\\tab\tline\nend'
 mkdir -p "$repo/scripts/ci" "$repo/experiments/core-rs" "$repo/versions" \
     "$repo/.github/workflows" "$tmp/bin" "$tmp/stale" "$tmp/fresh path" "$escaped_dir"
 cp "$root/scripts/ci/run-checks.sh" "$repo/scripts/ci/run-checks.sh"
+cp "$root/scripts/ci/test-operator-snapshots.sh" "$repo/scripts/ci/"
+cp "$root/scripts/registry-snapshot.sh" "$root/scripts/broker-snapshot.sh" "$repo/scripts/"
+
 # The image case must reach the stamp check without invoking a nested suite.
 for path in experiments/core-rs/Cargo.toml experiments/core-rs/Cargo.lock \
     Dockerfile Dockerfile.worker compose.yaml .github/workflows/ci.yml \

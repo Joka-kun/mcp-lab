@@ -1,6 +1,6 @@
 {
-  "oracle": "/home/admin/.pi-desktop/scratch/327fcf6c-5a86-48a5-b3ae-5f9a83d80a03/wt-oracle",
-  "python": "/home/admin/.pi-desktop/scratch/327fcf6c-5a86-48a5-b3ae-5f9a83d80a03/oracle-venv/bin/python",
+  "oracle": "<reference-script>",
+  "python": "<python-interpreter>",
   "rounds": 40,
   "warmup": 10,
   "concurrency_sweep": [

@@ -1,5 +1,5 @@
 {
-  "binary": "/home/admin/.pi-desktop/scratch/e143ae5c-7d6f-436e-977e-a847fd65e83c/pr281/experiments/core-rs/target/release/mcp-lab-core-spike",
+  "binary": "<rust-binary>",
   "rounds": 40,
   "warmup": 10,
   "concurrency_sweep": [
