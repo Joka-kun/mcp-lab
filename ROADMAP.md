@@ -5,8 +5,16 @@
 The CI parity harness and classifier now run in Rust. The generated matrix
 matches the existing four-profile reference. Operator tools have Rust
 implementations for Beads mount planning, rootless Broker setup and reviewed
-releases. Privileged setup and live release operations still require
-qualification on a designated operator host before production use.
+releases. The Rust release was deployed to mini-pc at
+`e69a3b68c75d1a1a61c235e2f43eacac4f49dc11f553ca9594b48fa97c958948` after
+[CI](https://github.com/Joka-kun/mcp-lab/actions/runs/50413616506) and
+[secret scan](https://github.com/Joka-kun/mcp-lab/actions/runs/50413616589).
+Core, Broker and integration run image
+`sha256:f7004389169e3f9255ffc5b5002b3e9b9037d571d8fbafaeeb24c8cf615d0cbe`.
+The private operator receipt is `backup-20261219T000053Z`. The writable
+profile, schema v12, Broker health and 89-tool catalog were verified.
+The legacy managed-update CLI needs live-state support before it can replace
+the operator procedure used for this rollout.
 
 ## Стратегическая цель · Rust-only runtime
 
