@@ -1535,7 +1535,8 @@ impl ServerHandler for Spike {
         {
             let name = params.name;
             let args = params.arguments.unwrap_or_default();
-            let result = match blocking!(move || live_dev::call(&obs, &name, &args)) {
+            let full = self.profile == Profile::Full;
+            let result = match blocking!(move || live_dev::call(&obs, &name, &args, full)) {
                 Some(Ok(payload)) => payload.into_result(),
                 _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
             };

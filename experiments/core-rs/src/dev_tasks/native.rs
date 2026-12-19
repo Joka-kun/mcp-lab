@@ -55,10 +55,90 @@ pub(super) enum Access<'a> {
 pub(crate) struct Client<'a> {
     pub(super) root: &'a Fixture<'a>,
     pub(super) store: Directory,
+    pub(super) _guards: Option<(std::fs::File, std::fs::File)>,
 }
 
+fn select_store(
+    source: &Directory,
+    registry: &Directory,
+    id: &str,
+) -> Result<(Directory, std::fs::File), Failure> {
+    if !source.lexists(".beads")? && !source.lexists(".beads.migrated-recovery")? {
+        let parent = registry
+            .optional_private_subdir("beads")?
+            .ok_or("missing native store")?;
+        let gate = crate::observer::private_file(&parent, &format!("{id}.gate.lock"))?;
+        gate.try_lock_shared()?;
+        let store = parent
+            .optional_private_subdir(id)?
+            .ok_or("missing external store")?;
+        if source.lexists(".beads")? || source.lexists(".beads.migrated-recovery")? {
+            return Err("store changed".into());
+        }
+        return checked_store(store, gate);
+    }
+    let gate = source.open_file(".beads.gate.lock", 65536)?;
+    gate.try_lock_shared()?;
+    if source.lexists(".beads.migrated-recovery")?
+        || registry
+            .optional_subdir("beads")?
+            .is_some_and(|parent| parent.lexists(id).unwrap_or(true))
+    {
+        return Err("competing or quarantined Beads store".into());
+    }
+    let store = source.subdir(".beads")?;
+    checked_store(store, gate)
+}
+fn checked_store(
+    store: Directory,
+    gate: std::fs::File,
+) -> Result<(Directory, std::fs::File), Failure> {
+    store.open_file("config.yaml", 16384)?;
+    let metadata = crate::parse_unique_json(&store.read_file("metadata.json", 65536)?)?;
+    if metadata["backend"] != "dolt"
+        || metadata["dolt_mode"] != "embedded"
+        || store.lexists("issues.json")?
+    {
+        return Err("invalid native workspace store".into());
+    }
+    store.subdir("embeddeddolt")?;
+    Ok((store, gate))
+}
+
+fn live_client<'a>(root: &'a Fixture<'a>, id: &str) -> Result<Client<'a>, Failure> {
+    use crate::observer::{live_resolve, operator_directory, private_file};
+    if !crate::fixture::is_canonical_uuid(id) {
+        return Err("invalid workspace".into());
+    }
+    let path = root.path();
+    let parent = operator_directory(path.parent().ok_or("missing registry parent")?, false)?;
+    let name = path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .ok_or("invalid registry")?;
+    let barrier = private_file(&parent, &format!("{name}.maintenance.lock"))?;
+    barrier.try_lock_shared()?;
+    if parent.lexists(&format!("{name}.restore-pending"))?
+        || !root
+            .root()
+            .same_directory(&operator_directory(path, true)?)?
+    {
+        return Err("registry unavailable".into());
+    }
+    let (base, sources) = root.live_source_base().ok_or("missing source scope")?;
+    let (_, _, source) = live_resolve(&root.database()?, base, sources, id)?;
+    let (store, gate) = select_store(&source, root.root(), id)?;
+    Ok(Client {
+        root,
+        store,
+        _guards: Some((gate, barrier)),
+    })
+}
 impl<'a> Client<'a> {
     fn open(root: &'a Fixture<'a>, id: &str) -> Result<Self, Failure> {
+        if root.is_live() {
+            return live_client(root, id);
+        }
         registered(root, id)?;
         let parent = root
             .root()
@@ -69,10 +149,17 @@ impl<'a> Client<'a> {
             .ok_or("missing snapshot")?;
         store.open_file("metadata.json", 65536)?;
         store.subdir("embeddeddolt")?;
-        Ok(Self { root, store })
+        Ok(Self {
+            root,
+            store,
+            _guards: None,
+        })
     }
 
     pub(super) fn run(&self, words: &[&str], access: Access<'_>) -> Result<Output, Failure> {
+        if self.root.is_live() && matches!(access, Access::Write | Access::Restore(..)) {
+            self.root.require_writable()?;
+        }
         // Hold the global cache lock only while obtaining an independent
         // read-only descriptor. Never serialize the sandboxed bd processes.
         let bin = {
@@ -428,10 +515,36 @@ pub(super) fn text_value<'a>(row: &'a Value, field: &str) -> Result<&'a str, Fai
 pub(super) fn detail(row: &Value) -> Result<Value, Failure> {
     project(row, false, true)
 }
+// Preserve the existing JSON adapter only for an unambiguous legacy ledger.
+// A local store, a quarantined store or any lookup error must fail closed.
+fn legacy_ledger(root: &Fixture<'_>, id: &str) -> Result<bool, Failure> {
+    if !crate::fixture::is_canonical_uuid(id) {
+        return Ok(false);
+    }
+    let Some(parent) = root.root().optional_private_subdir("beads")? else {
+        return Ok(false);
+    };
+    let Some(store) = parent.optional_private_subdir(id)? else {
+        return Ok(false);
+    };
+    if store.lexists("metadata.json")?
+        || store.lexists("embeddeddolt")?
+        || !store.lexists("issues.json")?
+    {
+        return Ok(false);
+    }
+    let (base, sources) = root.live_source_base().ok_or("missing source scope")?;
+    let (_, _, source) = crate::observer::live_resolve(&root.database()?, base, sources, id)?;
+    Ok(!source.lexists(".beads")? && !source.lexists(".beads.migrated-recovery")?)
+}
+
 /// Cheap availability probe: the pinned `bd` binary and a native embedded
 /// Dolt store must both be present before the real adapter is preferred
 /// over the fixture ledger. Never runs `bd` and never mutates the fixture.
 pub(super) fn available(root: &Fixture<'_>, id: &str) -> bool {
+    if root.is_live() {
+        return !legacy_ledger(root, id).unwrap_or(false);
+    }
     let binary = root
         .root()
         .subdir("native")
@@ -476,6 +589,7 @@ pub(crate) fn provision_store<'a>(
         .and_then(|parent| parent.optional_private_subdir(id).ok().flatten())
         .ok_or("missing Beads store")?;
     let client = Client {
+        _guards: None,
         root,
         store: store_dir,
     };
@@ -992,5 +1106,40 @@ mod tests {
         assert!(search_count(i64::MAX, 1).is_err());
         assert!(search_count(-1, 0).is_err());
         assert!(search_count(0, -1).is_err());
+    }
+}
+
+#[cfg(test)]
+mod live_selection {
+    use super::*;
+    use std::fs::{self, File};
+    #[test]
+    fn refuses_competing_and_busy_stores_without_provisioning() -> Result<(), Failure> {
+        let home = tempfile::tempdir()?;
+        let root = home.path();
+        let id = "00000000-0000-4000-8000-000000000001";
+        let dir = Directory::from_fd(File::open(root)?.into());
+        fs::create_dir(root.join("work"))?;
+        let work = dir.subdir("work")?;
+        assert!(select_store(&work, &dir, id).is_err());
+        assert!(!dir.lexists("beads")?);
+        let gate = File::create(root.join("work/.beads.gate.lock"))?;
+        let store = root.join("work/.beads");
+        fs::create_dir_all(store.join("embeddeddolt"))?;
+        fs::write(store.join("config.yaml"), "issue-prefix: lab")?;
+        fs::write(
+            store.join("metadata.json"),
+            r#"{"backend":"dolt","dolt_mode":"embedded"}"#,
+        )?;
+        let selected = select_store(&work, &dir, id)?;
+        assert!(selected.0.same_directory(&work.subdir(".beads")?)?);
+        assert!(gate.try_lock().is_err());
+        drop(selected);
+        gate.try_lock()?;
+        assert!(select_store(&work, &dir, id).is_err());
+        drop(gate);
+        fs::create_dir_all(root.join("beads").join(id))?;
+        assert!(select_store(&work, &dir, id).is_err());
+        Ok(())
     }
 }

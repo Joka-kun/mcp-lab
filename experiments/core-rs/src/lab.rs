@@ -131,6 +131,9 @@ pub(super) fn status_payload(
     .to_owned();
     let (workspace_count, queued, running) = counts.unwrap_or_default();
     let slots = global_slots(host, broker.as_ref());
+    let (total, installed, agent, qualified) = counts
+        .and_then(|_| crate::developer_components::status_counts().ok())
+        .unwrap_or_default();
     Payload::object(LabStatus {
         access_profile: access_profile.to_string(),
         product: "MCP Lab",
@@ -139,11 +142,11 @@ pub(super) fn status_payload(
         state_status,
         product_stage: "foundation",
         developer_profile_status: "pending",
-        developer_component_count: 0,
-        installed_developer_component_count: 0,
+        developer_component_count: total,
+        installed_developer_component_count: installed,
         component_integrity_status: "not_checked",
-        agent_side_developer_component_count: 0,
-        qualified_developer_component_count: 0,
+        agent_side_developer_component_count: agent,
+        qualified_developer_component_count: qualified,
         registered_workspace_count: workspace_count,
         schema_version,
         mcp_interface_version: MCP_INTERFACE_VERSION,

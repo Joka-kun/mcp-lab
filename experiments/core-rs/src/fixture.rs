@@ -191,9 +191,9 @@ impl<'a> Fixture<'a> {
         }
         self.root.subdir("catalog")
     }
-    /// The live source-scope base and directory when this fixture is live,
-    /// otherwise None. Workspace-relative resolution in live mode must use the
-    /// source scope, never the registry directory.
+    pub(super) fn is_live(&self) -> bool {
+        self.live.is_some()
+    }
     pub(super) fn live_source_base(&self) -> Option<(&Path, &Directory)> {
         self.live.as_ref().and_then(|live| {
             live.sources
