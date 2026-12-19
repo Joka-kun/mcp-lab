@@ -159,7 +159,16 @@ if grep -Fxq broker <<<"$services"; then
         echo "Compose Broker is not healthy; refusing update" >&2
         exit 1
     fi
-    if ! "${compose[@]}" exec -T mcp mcp-lab status |
+    # Older installed CLIs may not read the live registry. A prepared
+    # candidate can inspect it in a one-shot container without replacing Core.
+    broker_status() {
+        if [[ -n "$PREPARED_IMAGE" ]]; then
+            MCP_LAB_IMAGE="$PREPARED_IMAGE" "${compose[@]}" run --rm --no-deps --entrypoint mcp-lab mcp status
+        else
+            "${compose[@]}" exec -T mcp mcp-lab status
+        fi
+    }
+    if ! broker_status |
         grep -qz '"broker_capacity":[[:space:]]*{[[:space:]]*"status":[[:space:]]*"ok",[[:space:]]*"current":[[:space:]]*{[[:space:]]*"workers":[[:space:]]*0'; then
         echo "Compose Broker is busy or unreachable; refusing update" >&2
         exit 1
