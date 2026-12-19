@@ -180,7 +180,7 @@ mcp-lab project list
 
 Call `project_discover(query)` to find Git roots inside the directory selected by `MCP_LAB_PROJECTS_ROOT`. Search matches relative paths and existing project names. Select the desired result and pass its name and path to `project_attach(name, path)`. Discovery and listing are available on every connection. Attachment reuses the same SQLite registry as the CLI.
 
-For an authenticated client that only needs catalog-scoped project attachment, start the canonical server with `mcp-lab server run --project-management`. This profile permits project attachment and bounded metadata reads (including workspace Git status), but denies source-file content reads and every other write while preserving the shared tool catalog. Catalog traversal covers two levels and skips hidden entries, symlinks and linked Git metadata. Remote-only and hybrid attachment remain CLI operations.
+The legacy `--project-management` profile applies to fixture mode. Live project attachment requires a trusted `--live-writable` connection and the configured project catalog.
 
 The local path may be the root of any Git repository. The GitHub connection uses an explicit owner and repository, with no checkout required to inspect it. Hybrid checks the selected local remote's fetch and push URLs before running work. A local or GitHub attachment can be promoted to hybrid by supplying the missing identity under the same name.
 
@@ -297,16 +297,15 @@ CI inspection reads GitHub check runs for the stored delivery commit and checks 
 ~~~sh
 docker compose build mcp
 docker compose run --rm -T mcp status
-docker compose run --rm -T mcp server run
+docker compose up -d mcp
+docker compose exec -T mcp mcp-lab server run --live-read-only
 ~~~
 
 Use the last command as the MCP client's stdio transport. Core runs as UID 65532 with a read-only root filesystem, a writable [state bind mount](#local-state-and-workspaces), no network and no exposed ports. The image already bundles Beads, OpenSpec and Codebase Memory.
 
-For a private ChatGPT connection, run the official `tunnel-client` on the host and use `mcp-lab server run --read-only` as its stdio command. If using Compose, the equivalent command is `docker compose exec -T mcp mcp-lab server run --read-only` from the directory containing the Compose file. The tunnel client uses a Platform Tunnel ID and a runtime API key with tunnel access. In ChatGPT, select that Tunnel ID in the workspace's custom MCP connection. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+For a private ChatGPT connection, run the official `tunnel-client` on the host. Configure its stdio command to run `docker compose exec -T mcp mcp-lab server run --live-read-only` from the directory containing the selected Compose files. This live profile exposes the observer tools. For a trusted connection requiring full access, use `docker compose exec -T mcp mcp-lab server run --live-writable`. Full access permits state-changing operations and source access within the configured workspace boundary. The tunnel client uses a Platform Tunnel ID and a runtime API key with tunnel access. In ChatGPT, select that Tunnel ID in the workspace's custom MCP connection. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 
-For project management, use a standalone authenticated connection with `mcp-lab server run --project-management` as its stdio command. In the Compose deployment the command is `docker compose exec -T mcp mcp-lab server run --project-management`. Refresh the client tool catalog after configuring this profile and confirm that the same canonical catalog remains visible, `project_attach` succeeds for an approved catalog entry, and other state-changing tools are denied.
-
-Existing launch flags `--read-only` and `--project-management` preserve the authorization ceiling for old connections, and the catalog is identical across connections. [Workflow and operator setup](mcp-workflow.md)
+The Rust live server requires an explicit `--live-*` profile. A command without one, or an old `--read-only` or `--project-management` command, selects fixture mode and may fail with `MCP_LAB_SPIKE_DIR is required`. Update the tunnel command after migrating an existing installation, restart its tunnel service and refresh the client tool catalog. Verify discovery and a read-only tool call. Choose the writable profile only for trusted clients.
 
 The base Compose file bind-mounts the project catalog into both services at its identical absolute path. Set `MCP_LAB_PROJECTS_ROOT` to override the default `${MCP_LAB_STATE_ROOT}/projects`. The [deployment-host overlay](#deployment-host-specific-compose-override) makes Core's catalog bind read-only; the generic Compose file does not. Project registration stores metadata. Code indexing is a separate, explicit operation.
 

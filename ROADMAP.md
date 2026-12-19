@@ -2,6 +2,8 @@
 
 ## Rust tooling migration
 
+Documented the required live profile for Rust tunnel connections and migration from legacy fixture-mode launch commands.
+
 The CI parity harness and classifier now run in Rust. The generated matrix
 matches the existing four-profile reference. Operator tools have Rust
 implementations for Beads mount planning, rootless Broker setup and reviewed
