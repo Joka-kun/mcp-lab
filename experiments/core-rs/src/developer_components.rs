@@ -532,6 +532,7 @@ fn superpowers_integrity(component: &Value, package_dir: Option<&Path>) -> &'sta
 }
 
 fn installed_binary(
+    verify: bool,
     target: &Path,
     component_id: &str,
     version: &str,
@@ -595,7 +596,13 @@ fn installed_binary(
     let Some(expected_sha) = expected_sha.filter(|sha| sha256_pattern().is_match(sha)) else {
         return Ok(None);
     };
-    if verified_binary_sha256(&binary, binary_size)? != expected_sha {
+    if !verify {
+        let metadata = binary.symlink_metadata()?;
+        use std::os::unix::fs::MetadataExt;
+        if !metadata.is_file() || metadata.len() != binary_size || metadata.mode() & 0o111 == 0 {
+            return Ok(None);
+        }
+    } else if verified_binary_sha256(&binary, binary_size)? != expected_sha {
         return Err(format!("installed binary SHA-256 mismatch: {}", binary.display()).into());
     }
     Ok(Some(binary))
@@ -604,6 +611,7 @@ fn installed_binary(
 /// Keep the first installation's integrity verdict, but continue looking for
 /// a verified inventory path in lower-priority locations if that one is broken.
 fn scan_installations(
+    verify: bool,
     locations: &[PathBuf],
     id: &str,
     version: &str,
@@ -633,7 +641,7 @@ fn scan_installations(
             first.get_or_insert(INTEGRITY_UNAVAILABLE);
             continue;
         }
-        match installed_binary(&target, id, version, architecture, artifact) {
+        match installed_binary(verify, &target, id, version, architecture, artifact) {
             Ok(Some(binary)) => return (Some(binary), first.unwrap_or(INTEGRITY_VERIFIED)),
             Ok(None) | Err(_) => {
                 first.get_or_insert(INTEGRITY_MISMATCH);
@@ -650,6 +658,7 @@ fn current_project_root() -> PathBuf {
 }
 
 fn inventory(
+    verify: bool,
     manifest: &Value,
     root_input: &Path,
     state: Option<&Path>,
@@ -684,7 +693,7 @@ fn inventory(
         let mut version = component["version"].as_str().unwrap_or_default();
         let mut binary = None;
         let mut integrity = INTEGRITY_UNAVAILABLE;
-        if id == "superpowers" {
+        if id == "superpowers" && verify {
             integrity = superpowers_integrity(component, package_dir.as_deref());
         } else if executables(id) {
             let active = activations
@@ -697,9 +706,9 @@ fn inventory(
                 && let Ok(artifact) = artifact_for(component, architecture, version)
             {
                 let (path, verdict) =
-                    scan_installations(&locations, id, version, architecture, artifact);
+                    scan_installations(verify, &locations, id, version, architecture, artifact);
                 binary = path;
-                if active.is_some() && host.is_some() {
+                if verify && active.is_some() && host.is_some() {
                     integrity = verdict;
                 }
             }
@@ -995,10 +1004,31 @@ pub(super) fn developer_components(_fixture: &Fixture<'_>) -> Result<Payload, Fa
 pub(super) fn developer_components_standalone() -> Result<Payload, Failure> {
     let manifest = load_manifest()?;
     component_payload(inventory(
+        true,
         &manifest,
         &current_project_root(),
         default_state_dir().ok().as_deref(),
         bundled_components().ok().flatten(),
+    ))
+}
+
+pub(super) fn status_counts() -> Result<(usize, usize, usize, usize), Failure> {
+    let rows = inventory(
+        false,
+        &load_manifest()?,
+        &current_project_root(),
+        default_state_dir().ok().as_deref(),
+        bundled_components().ok().flatten(),
+    );
+    Ok((
+        rows.len(),
+        rows.iter().filter(|r| r.installed).count(),
+        rows.iter()
+            .filter(|r| r.installation_model == "agent-side")
+            .count(),
+        rows.iter()
+            .filter(|r| r.qualification == "qualified")
+            .count(),
     ))
 }
 
@@ -1052,10 +1082,26 @@ mod tests {
         fs::set_permissions(target.join("bin/bd"), fs::Permissions::from_mode(0o700)).unwrap();
         (manifest, target)
     }
+    #[test]
+    fn summary_checks_executable_metadata_without_claiming_integrity() {
+        let home = tree();
+        let (manifest, target) = install(&home.0);
+        let summary = || {
+            inventory(false, &manifest, &home.0, None, Some(home.0.clone()))
+                .into_iter()
+                .find(|row| row.id == "beads")
+                .unwrap()
+        };
+        let row = summary();
+        assert!(row.installed);
+        assert!(!row.integrity_verified);
+        fs::set_permissions(target.join("bin/bd"), fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!summary().installed);
+    }
 
     fn beads(root: &Path, manifest: &Value) -> Value {
         serde_json::to_value(
-            inventory(manifest, root, Some(root), Some(root.join("bundle")))
+            inventory(true, manifest, root, Some(root), Some(root.join("bundle")))
                 .into_iter()
                 .find(|row| row.id == "beads")
                 .unwrap(),
@@ -1081,7 +1127,7 @@ mod tests {
     }
 
     fn superpowers_row(root: &Path, manifest: &Value) -> DeveloperComponent {
-        inventory(manifest, root, None, None)
+        inventory(true, manifest, root, None, None)
             .into_iter()
             .find(|row| row.id == "superpowers")
             .unwrap()
