@@ -1,5 +1,7 @@
 # MCP Lab roadmap
 
+**Broker snapshot with WAL** — Use SQLite backup and integrity checks for stopped Broker databases with pending WAL files. Verify a committed WAL transaction survives backup and restore. Production rollout remains pending.
+
 **Managed upgrade preflight** — Read Broker capacity using the prepared candidate CLI when available, so upgrades can proceed from releases whose live status command cannot open the registry. Verify with a regression test and deployment rehearsal.
 
 **Live workspace context (base c34e1f22)** — All harnesses receive the same context sections with bounded Git, metadata, entry point, task, queue, OpenSpec and graph observations. Restricted sections report access restrictions. Local tests passed (445, 24 ignored), including the bounded section check. The four-profile parity matrix matched. Container qualification remains open.

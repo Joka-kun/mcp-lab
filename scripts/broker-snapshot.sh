@@ -13,12 +13,19 @@ action=${1:?action} bundle=${2:?bundle} stamp=${3:?stamp}
     if [ "$action" = backup ]; then
         { [ -f "$db" ] && [ ! -L "$db" ]; } || { echo "unsafe Broker state file: broker.sqlite3" >&2; exit 1; }
         for path in "$db-wal" "$db-shm" "$db-journal"; do
-            [ ! -e "$path" ] && [ ! -L "$path" ] || { echo "Broker database requires checkpoint before backup" >&2; exit 1; }
+            if [ -e "$path" ] || [ -L "$path" ]; then
+                { [ -f "$path" ] && [ ! -L "$path" ]; } || { echo "unsafe Broker state file: $path" >&2; exit 1; }
+            fi
         done
         { [ ! -e "$bundle" ] && [ ! -L "$bundle" ]; } || { echo "Broker backup already exists" >&2; exit 1; }
         stage="$root/.broker-backup-stage.$$"
         mkdir -m 700 "$stage"
-        cp -p "$db" "$stage/broker.sqlite3"
+        # SQLite's backup API includes committed WAL pages. The caller has
+        # stopped Broker before this operation.
+        ( cd "$stage" && sqlite3 -readonly "$db" ".backup broker.sqlite3" )
+        [ "$(sqlite3 -readonly "$stage/broker.sqlite3" 'PRAGMA quick_check;')" = ok ] || {
+            echo "Broker backup integrity check failed" >&2; exit 1;
+        }
         chmod 600 "$stage/broker.sqlite3"
         ( cd "$stage" && sha256sum broker.sqlite3 | awk '{print $1}' > sha256 )
         chmod 600 "$stage/sha256"
