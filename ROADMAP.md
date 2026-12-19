@@ -1,5 +1,7 @@
 # MCP Lab roadmap
 
+**Live Beads selection (base 2fca474b)** — Disposable host stdio exercised HEAD reads, native task creation, retry, search and ready listing with an explicit issue-prefix. Rust tests passed (444, 24 ignored). Container namespace qualification and production verification remain open.
+
 **Rust container runtime:** pin the component manifest to `/opt/mcp-lab/versions` and package Git, Bubblewrap and util-linux with the required features. The runtime base is Debian Trixie because Bookworm lacks the Bubblewrap overlay options used by the native adapters. Image build checks verify the required options. A disposable candidate image built successfully and its MCP `developer_components` call returned verified integrity for all four components.
 
 Native workspace and Beads operations remain unqualified in the deployed environment. A separate container with default Docker restrictions rejected `unshare` with `Operation not permitted`. Qualify the required isolation on the deployment host before rollout. Production remains unchanged.

@@ -89,7 +89,7 @@ fn is_private_file(m: &fs::Metadata) -> bool {
     m.uid() == getuid().as_raw() && m.mode() & 0o7777 == 0o600
 }
 
-fn private_file(dir: &Directory, name: &str) -> Result<File, Failure> {
+pub(super) fn private_file(dir: &Directory, name: &str) -> Result<File, Failure> {
     let file = dir.open_file(name, u64::MAX)?;
     let m = file.metadata()?;
     if !is_private_file(&m) {
@@ -101,7 +101,7 @@ fn private_file(dir: &Directory, name: &str) -> Result<File, Failure> {
 // Resolve a registered workspace id to (id, absolute path, worktree directory)
 // through the live registry and the operator-selected source scope. Mirrors
 // Observer::workspace's no-symlink resolution without opening a Fixture.
-fn live_resolve(
+pub(super) fn live_resolve(
     db: &Connection,
     base: &Path,
     sources: &Directory,

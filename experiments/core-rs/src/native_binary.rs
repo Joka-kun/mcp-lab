@@ -76,6 +76,21 @@ impl Pinned {
             .root()
             .subdir("native")
             .and_then(|dir| dir.open_file(self.name, self.size))
+            .or_else(|error| {
+                if !fixture.is_live() || self.name != "bd" {
+                    return Err(error);
+                }
+                use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+                let fd = openat2(
+                    CWD,
+                    "/opt/mcp-lab/components/beads/1.4.0/linux_amd64/bin",
+                    OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                    ResolveFlags::NO_SYMLINKS,
+                )?;
+                let dir = crate::fixture::Directory::from_fd(fd);
+                dir.open_file(self.name, self.size)
+            })
             .and_then(|source| {
                 let before = identity(source.metadata()?);
                 Ok((source, before))

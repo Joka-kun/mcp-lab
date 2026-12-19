@@ -207,7 +207,11 @@ fn existing<'a>(
         (None, None) => Ok(None),
         (Some(store), Some(marker)) if marker == MARKER => {
             validate_store(&store)?;
-            Ok(Some(Client { root, store }))
+            Ok(Some(Client {
+                root,
+                store,
+                _guards: None,
+            }))
         }
         _ => Err(err(
             "incomplete or inconsistent Beads store; recover it before retrying",
@@ -229,6 +233,7 @@ fn provision<'a>(
     let parent = ensure(state, "beads")?;
     let mut stage = Stage::new(&parent, ".init-")?;
     let client = Client {
+        _guards: None,
         root,
         store: private(&parent, &stage.name)?,
     };
