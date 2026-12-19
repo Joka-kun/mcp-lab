@@ -99,6 +99,8 @@ RUN apt-get update \
     && install -m 0600 -o 65532 -g 65532 /dev/null /var/lib/mcp-lab/.state/.keep
 COPY --from=build /build/experiments/core-rs/target/release/mcp-lab-core-spike /usr/local/bin/mcp-lab
 COPY versions/components.lock.json /opt/mcp-lab/versions/components.lock.json
+# Git checkout permissions may be restricted by the builder umask.
+RUN chmod 0644 /opt/mcp-lab/versions/components.lock.json
 COPY --from=native-components /bundle/components /opt/mcp-lab/components
 COPY _vendor/superpowers /opt/mcp-lab/_vendor/superpowers
 RUN chmod -R a+rX,a-w /opt/mcp-lab/_vendor/superpowers
