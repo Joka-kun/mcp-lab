@@ -1,5 +1,7 @@
 # MCP Lab roadmap
 
+**Live workspace context (base c34e1f22)** — All harnesses receive the same context sections with bounded Git, metadata, entry point, task, queue, OpenSpec and graph observations. Restricted sections report access restrictions. Local tests passed (445, 24 ignored), including the bounded section check. The four-profile parity matrix matched. Container qualification remains open.
+
 **Live Beads selection (base 2fca474b)** — Disposable host stdio exercised HEAD reads, native task creation, retry, search and ready listing with an explicit issue-prefix. Rust tests passed (444, 24 ignored). Container namespace qualification and production verification remain open.
 
 **Rust container runtime:** pin the component manifest to `/opt/mcp-lab/versions` and package Git, Bubblewrap and util-linux with the required features. The runtime base is Debian Trixie because Bookworm lacks the Bubblewrap overlay options used by the native adapters. Image build checks verify the required options. A disposable candidate image built successfully and its MCP `developer_components` call returned verified integrity for all four components.

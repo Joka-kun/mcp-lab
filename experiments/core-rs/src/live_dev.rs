@@ -488,16 +488,106 @@ fn broker_capacity(socket_dir: &Path) -> Option<Value> {
         .and_then(broker_health::public_capacity)
 }
 
+fn section(result: Result<Payload, Failure>) -> Value {
+    match result {
+        Ok(p) if crate::json_bytes_bounded(&p.structured, 32768, false).is_ok() => p.structured,
+        Ok(_) => json!({"status":"too_large"}),
+        Err(_) => json!({"status":"unavailable"}),
+    }
+}
+
+fn workspace_summary(
+    observer: &Observer,
+    args: &Map<String, Value>,
+    full: bool,
+) -> Result<Payload, Failure> {
+    let base = observer
+        .registry
+        .read(|db, _| dev_workspace_context(db, args))?;
+    let id = str_arg(args, "workspace_id")?;
+    let mut result = base.structured;
+    let empty = Map::new();
+    for (field, tool) in [
+        ("metadata", "workspace_metadata_status"),
+        ("git", "dev_git_status"),
+        ("openspec", "openspec_list"),
+        ("graph", "codebase_status"),
+    ] {
+        let options = if field == "graph" { args } else { &empty };
+        result[field] = if full || field == "metadata" {
+            section(observer.call(
+                tool,
+                id.into(),
+                if full { "full" } else { "read_only" },
+                options,
+            ))
+        } else {
+            json!({"status":"unavailable","reason":"access_restricted"})
+        };
+    }
+    let queue = Map::from_iter([
+        ("workspace_id".into(), json!(id)),
+        ("view".into(), json!("unfinished")),
+    ]);
+    result["unfinished"] = section(observer.registry.read(|db, _| dev_queue(db, None, &queue)));
+    result["entry_points"] = if !full {
+        json!({"status":"unavailable","reason":"access_restricted"})
+    } else {
+        section((|| {
+            let fixture = observer.live_fixture(false)?;
+            let (_, path) = crate::project_catalog::registered_path(&fixture, id)?;
+            let dir = fixture
+                .workspace_directory(&path)?
+                .ok_or("missing workspace")?;
+            let files = [
+                "AGENTS.md",
+                "README.md",
+                "ROADMAP.md",
+                "Cargo.toml",
+                "package.json",
+                "pyproject.toml",
+                "go.mod",
+                "Dockerfile",
+                "compose.yaml",
+            ];
+            Payload::object(
+                files
+                    .into_iter()
+                    .filter(|name| dir.open_file(name, 1048576).is_ok())
+                    .collect::<Vec<_>>(),
+            )
+        })())
+    };
+    result["ready_tasks"] = section(observer.live_fixture(false).and_then(|f| {
+        crate::dev_tasks::dev_tasks(&f, Map::from_iter([("workspace_id".into(), json!(id))]))
+    }));
+    Payload::object(result)
+}
+
+#[test]
+fn context_sections_are_bounded_and_hide_internal_errors() {
+    assert_eq!(
+        section(Err("private path".into())),
+        json!({"status":"unavailable"})
+    );
+    assert_eq!(
+        section(Payload::object("x".repeat(32769))),
+        json!({"status":"too_large"})
+    );
+    assert_eq!(
+        section(Payload::object(json!({"ok":true}))),
+        json!({"ok":true})
+    );
+}
 pub(super) fn call(
     observer: &Observer,
     name: &str,
     args: &Map<String, Value>,
+    full: bool,
 ) -> Result<Payload, Failure> {
     match name {
         "dev_context" => observer.registry.read(|db, _| dev_context(db, args)),
-        "dev_workspace_context" => observer
-            .registry
-            .read(|db, _| dev_workspace_context(db, args)),
+        "dev_workspace_context" => workspace_summary(observer, args, full),
         "dev_results" => observer.registry.read(|db, _| dev_results(db, args)),
         "dev_publish_preview" => observer
             .registry
