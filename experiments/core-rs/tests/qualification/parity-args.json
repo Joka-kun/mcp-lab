@@ -4,7 +4,8 @@
     "expected_head_sha": "7983682269de594ec1d24094516b9fb412795670",
     "coverage_paths": [
       "README.md"
-    ]
+    ],
+    "reuse_fresh": true
   },
   "codebase_search": {
     "workspace_id": "12345678-1234-4234-8234-123456789012",
