@@ -221,6 +221,7 @@ check "compose-config"      docker compose config --quiet
 check "rust-runtime-selection" bash scripts/ci/test_runtime_selection.sh
 check "compose-lifecycle"   bash -n scripts/compose-update.sh
 check "accept-upgrade"      bash -n scripts/ci/accept_upgrade.sh
+check "operator-snapshots"  bash scripts/ci/test-operator-snapshots.sh
 check "rust-fmt"            cargo fmt --all --manifest-path experiments/core-rs/Cargo.toml -- --check
 check "rust-clippy"         cargo clippy --locked --manifest-path experiments/core-rs/Cargo.toml --all-targets -- -D warnings
 check "rust-unit-tests"     cargo test --locked --manifest-path experiments/core-rs/Cargo.toml

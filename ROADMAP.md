@@ -13,8 +13,10 @@ Core, Broker and integration run image
 `sha256:f7004389169e3f9255ffc5b5002b3e9b9037d571d8fbafaeeb24c8cf615d0cbe`.
 The private operator receipt is `backup-20261219T000053Z`. The writable
 profile, schema v12, Broker health and 89-tool catalog were verified.
-The legacy managed-update CLI needs live-state support before it can replace
-the operator procedure used for this rollout.
+The operator CLI now reads live status and component health. Managed updates
+use offline registry and Broker snapshots with checksum verification. Automatic
+rollback still requires separate recovery when private Beads state or migration
+receipts are present. The deployed release predates these fixes.
 
 ## Стратегическая цель · Rust-only runtime
 

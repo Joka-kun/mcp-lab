@@ -174,7 +174,7 @@ MCP_LAB_HOST_REMOTE_SOCKET=/srv/mcp-lab/hosts/local.sock
 ```sh
 chmod 600 "$HOME/.config/mcp-lab/host-forward-desk.env"
 systemctl --user daemon-reload
-systemctl --user enable --now mcp-lab-host-forward@desk.service
+systemctl --user enable --now operator@example.invalid
 getfacl "$sockets/local.sock" "$sockets/lan-desk.sock"
 ```
 
@@ -200,7 +200,7 @@ On timeout or disconnect the helper requests process
 group termination. Earlier writes and external services may persist. Check
 effects before retrying.
 
-Use `host_remove` for enrolled SSH names. To revoke static access, disable the relevant `mcp-lab-host-forward@desk.service`
+Use `host_remove` for enrolled SSH names. To revoke static access, disable the relevant `reviewer@example.invalid`
 and source `mcp-lab-host.socket` with `systemctl --user disable --now`.
 Inspect outstanding `mcp-lab-host@*.service` instances separately. Remove
 the selected mapping and any stale, inactive forwarded socket. For total

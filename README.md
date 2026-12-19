@@ -19,7 +19,7 @@ isolated verification and explicit operator approval.
 
 ## Quick start
 
-Use Git and Linux Docker Engine with Compose for this read-only Rust preview.
+Use Git and Linux Docker Engine with Compose for the Rust runtime.
 Set `MCP_LAB_REPOSITORY_URL` to the URL of the repository or fork you trust.
 
 ```bash
@@ -39,10 +39,12 @@ Connect a trusted stdio MCP client to the following command.
 docker compose exec -T mcp mcp-lab server run --live-read-only
 ```
 
-The basic observer exposes `lab_status`, `workspace_list`, `project_list`, `infrastructure_targets` and `dev_test_profiles`. The last tool lists only operator-approved profile IDs and defaults; an absent or invalid profile configuration is rejected.
+The default read-only connection exposes `lab_status`, `workspace_list`, `project_list`, `infrastructure_targets` and `dev_test_profiles`. The last tool lists only operator-approved profile IDs and defaults; an absent or invalid profile configuration is rejected.
 `infrastructure_targets` lists typed registry grants, excludes disabled targets by default and never returns credential references.
 The [workspace observer](INSTALL.md#workspace-observer) also checks Beads and OpenSpec metadata, migration receipts and dependencies before unregistering a workspace.
-A fresh install creates a private SQLite registry. Both lists start empty.
+A fresh install creates a private SQLite registry. Workspace and project lists start empty.
+Writable access is an explicit operator choice. Review the [configuration](CONFIGURATION.md)
+before enabling it.
 The application runs on Rust. Shell scripts bootstrap Docker. The shared CI checks run without Python.
 
 The [integration service](docs/mcp-workflow.md#automatic-project-integration-in-the-rust-preview)

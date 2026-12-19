@@ -677,18 +677,17 @@ fn get_component_activation(root: &Path, component_id: &str) -> Result<Option<Va
     if !database.is_file() {
         return Ok(None);
     }
-    let connection = rusqlite::Connection::open(&database)?;
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS component_activations (
-            root_path TEXT NOT NULL,
-            component_id TEXT NOT NULL,
-            active_version TEXT,
-            active_artifact_sha256 TEXT,
-            previous_version TEXT,
-            previous_artifact_sha256 TEXT,
-            PRIMARY KEY (root_path, component_id)
-        );",
+    let connection = rusqlite::Connection::open_with_flags(
+        &database,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='component_activations')",
+        [], |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(None);
+    }
     let canonical = std::fs::canonicalize(root)?;
     let mut statement = connection.prepare(
         "SELECT active_version, active_artifact_sha256, previous_version, previous_artifact_sha256

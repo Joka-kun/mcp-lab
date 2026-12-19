@@ -38,9 +38,10 @@ Read these files first for the relevant surface.
 Rust source, example and test paths above are relative to the crate.
 All other paths are relative to the checkout.
 
-The Compose preview runs the live read-only observer. Check
-`Observer::supports` for the exposed operations. The installer creates an empty schema-12
-registry via `src/registry_init.rs`. Keep the observer read-only. A catalog descriptor, fixture response or successful container
+Compose defaults to the live read-only profile. The canonical tool catalog is
+`DESCRIPTORS` in `src/main.rs`. Check dispatch, `Observer::live_writable` and the
+profile tests for authorization. The installer creates an empty schema-12
+registry via `src/registry_init.rs`. Writable access requires explicit opt-in. A catalog descriptor, fixture response or successful container
 start cannot establish production parity. Keep the migration gate open
 until real workflows, recovery and permissions have been verified.
 
@@ -122,8 +123,8 @@ its output and the matching audit operations. Report ignored or skipped tests.
 
 ## Publication and rollout
 
-Ask which CI environment to use when unspecified. Record local verification,
-GitHub checks and production separately. Confirm publication after preview.
+Run local checks by default and use GitHub checks for publication. Record local
+verification, GitHub checks and production separately. Confirm publication after preview.
 Require passing checks and secret scanning on the exact PR head and merged
 default branch for a release. Tag versions must match Cargo and CHANGELOG.md.
 Never infer a merge or rollout from a successful build.
