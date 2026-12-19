@@ -4,7 +4,12 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.1] - 2026-12-20
+
+### Fixed
+- Ship the pinned native components and expose verified component health in the Rust image.
+- Return consistent workspace context across live harness profiles.
+- Preserve committed Broker WAL data in upgrade snapshots and check the candidate before switching.
 
 ### Added
 - Rust Core now advertises the full 89-tool catalog in every live mode,
