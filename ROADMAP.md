@@ -1,5 +1,7 @@
 # MCP Lab roadmap
 
+**Managed upgrade preflight** — Read Broker capacity using the prepared candidate CLI when available, so upgrades can proceed from releases whose live status command cannot open the registry. Verify with a regression test and deployment rehearsal.
+
 **Live workspace context (base c34e1f22)** — All harnesses receive the same context sections with bounded Git, metadata, entry point, task, queue, OpenSpec and graph observations. Restricted sections report access restrictions. Local tests passed (445, 24 ignored), including the bounded section check. The four-profile parity matrix matched. Container qualification remains open.
 
 **Live Beads selection (base 2fca474b)** — Disposable host stdio exercised HEAD reads, native task creation, retry, search and ready listing with an explicit issue-prefix. Rust tests passed (444, 24 ignored). Container namespace qualification and production verification remain open.
