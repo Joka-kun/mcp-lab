@@ -156,6 +156,26 @@ impl<'a> Client<'a> {
         })
     }
 
+    // A registered store may contain separately mounted Dolt directories.
+    // Overlayfs cannot reliably use that topology as a lower layer. Stage
+    // only the native read inputs under the private registry instead.
+    fn read_snapshot(&self) -> Result<super::owner::files::Stage<'_>, Failure> {
+        use super::owner::files;
+        let dolt = self.store.subdir("embeddeddolt")?;
+        let size = files::size(&dolt)?;
+        files::space(self.root.root(), size)?;
+        let before = files::inventory(&dolt)?;
+        let stage = files::Stage::new(self.root.root(), ".native-read-")?;
+        files::copy_file(&self.store, "config.yaml", &stage.dir, "config.yaml")?;
+        files::copy_file(&self.store, "metadata.json", &stage.dir, "metadata.json")?;
+        let dest = files::mkdir(&stage.dir, "embeddeddolt")?;
+        files::copy(&dolt, &dest, false)?;
+        if files::inventory(&dolt)? != before || files::inventory(&dest)? != before {
+            return Err("native store changed while staging a read".into());
+        }
+        Ok(stage)
+    }
+
     pub(super) fn run(&self, words: &[&str], access: Access<'_>) -> Result<Output, Failure> {
         if self.root.is_live() && matches!(access, Access::Write | Access::Restore(..)) {
             self.root.require_writable()?;
@@ -166,7 +186,15 @@ impl<'a> Client<'a> {
             let mut state = CACHE.lock().map_err(|_| "Beads binary cache unavailable")?;
             BD.executable(self.root, &mut state)?
         };
-        let fd = self.store.fd();
+        let snapshot = if self.root.is_live() && matches!(access, Access::Read | Access::Export(..))
+        {
+            Some(self.read_snapshot()?)
+        } else {
+            None
+        };
+        let fd = snapshot
+            .as_ref()
+            .map_or_else(|| self.store.fd(), |s| s.dir.fd());
         // Embedded Dolt opens LOCK for writing even in readonly mode. Only
         // private tmpfs gets writes during reads and exports.
         // Create the network namespace without starting loopback. bwrap's
@@ -208,6 +236,9 @@ impl<'a> Client<'a> {
             .arg("/bd");
         let store = format!("/proc/self/fd/{}", fd.as_raw_fd());
         match access {
+            Access::Read | Access::Export(..) if snapshot.is_some() => {
+                cmd.args(["--bind", &store, "/store"]);
+            }
             Access::Read | Access::Export(..) => {
                 cmd.args(["--overlay-src", &store, "--tmp-overlay", "/store"]);
             }
@@ -925,6 +956,49 @@ mod tests {
     };
     use crate::Failure;
     use serde_json::{Value, json};
+
+    #[test]
+    fn private_read_snapshot_preserves_source_and_rejects_links() -> Result<(), Failure> {
+        use super::Client;
+        use crate::fixture::{Directory, Fixture, Live};
+        use rustix::fs::{Mode, OFlags, open};
+        use std::os::unix::fs::symlink;
+
+        let home = tempfile::tempdir_in("/tmp")?;
+        let root = Fixture::live(Live {
+            registry_path: home.path().to_owned(),
+            root: Directory::from_fd(open(
+                home.path(),
+                OFlags::RDONLY | OFlags::DIRECTORY,
+                Mode::empty(),
+            )?),
+            writable: false,
+            sources: None,
+        })?;
+        let store = home.path().join("store");
+        std::fs::create_dir(&store)?;
+        std::fs::create_dir(store.join("embeddeddolt"))?;
+        std::fs::write(store.join("config.yaml"), b"config")?;
+        std::fs::write(store.join("metadata.json"), b"metadata")?;
+        std::fs::write(store.join("embeddeddolt/data"), b"data")?;
+        let client = Client {
+            root: &root,
+            store: root.root().subdir("store")?,
+            _guards: None,
+        };
+        let stage = client.read_snapshot()?;
+        assert_eq!(
+            stage.dir.subdir("embeddeddolt")?.read_file("data", 10)?,
+            b"data"
+        );
+        let stage_name = stage.name.clone();
+        drop(stage);
+        assert!(!root.root().lexists(&stage_name)?);
+        assert_eq!(std::fs::read(store.join("embeddeddolt/data"))?, b"data");
+        symlink("/tmp", store.join("embeddeddolt/escape"))?;
+        assert!(client.read_snapshot().is_err());
+        Ok(())
+    }
 
     #[test]
     fn native_object_receipts_reject_ambiguous_confirmations() -> Result<(), Failure> {

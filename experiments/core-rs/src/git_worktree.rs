@@ -118,6 +118,49 @@ pub(super) fn check_repository_index(repository: &RegisteredGit) -> Result<(), R
     ))
 }
 
+// A full tree scan may encounter large ignored build caches. A tracked-only
+// fallback validates the exact index paths without following symlinks or
+// crossing mounts. Missing paths are legitimate tracked deletions.
+fn validate_tracked_paths(root: &crate::fixture::Directory, paths: &str) -> Result<(), ReadError> {
+    use rustix::fs::{FileType, Mode, OFlags, fstat, openat2};
+    use rustix::io::Errno;
+    use std::path::{Component, Path};
+
+    let mut remaining = 65_536usize;
+    for name in paths.split_terminator('\0') {
+        remaining = remaining.checked_sub(1).ok_or(ReadError(OUTPUT_LIMIT))?;
+        let path = Path::new(name);
+        if name.is_empty()
+            || path
+                .components()
+                .any(|part| !matches!(part, Component::Normal(n) if n != ".git"))
+        {
+            return Err(GIT_FAILED);
+        }
+        let fd = match openat2(
+            root.fd(),
+            path,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            crate::fixture::CLOSED_TREE,
+        ) {
+            Ok(fd) => fd,
+            Err(Errno::NOENT) => continue,
+            Err(_) => return Err(GIT_FAILED),
+        };
+        let stat = fstat(fd).map_err(|_| GIT_FAILED)?;
+        match FileType::from_raw_mode(stat.st_mode) {
+            FileType::RegularFile if stat.st_nlink == 1 && stat.st_size <= 32 * 1024 * 1024 => (),
+            FileType::Symlink => (),
+            _ => return Err(GIT_FAILED),
+        }
+    }
+    if !paths.is_empty() && !paths.ends_with('\0') {
+        return Err(GIT_FAILED);
+    }
+    Ok(())
+}
+
 // Only output overflow justifies reduced detail. Do not mask Git errors.
 fn status_listing(repository: &RegisteredGit) -> Result<(String, &'static str), ReadError> {
     for (mode_arg, detail) in STATUS_FALLBACKS {
@@ -202,14 +245,21 @@ fn parse_status<'a>(
 }
 
 pub(super) fn git_status_from(repository: RegisteredGit) -> Result<Payload, Failure> {
-    if crate::extras::nested_repository(&repository.worktree) {
-        return Err(GIT_FAILED.into());
-    }
+    let tracked_only = crate::extras::nested_repository(&repository.worktree);
     // _workspace(workspace_id, include_branch=True): toplevel, HEAD, branch.
     repository.check_status_config(std::time::Duration::from_secs(60))?;
     // Do not materialize paths or object IDs just to check the index mode.
     // In contrast to ordinary status detail, incomplete safety evidence must fail closed.
     check_repository_index(&repository)?;
+    if tracked_only {
+        let paths = git(
+            &repository,
+            &["ls-files", "--cached", "-z", "--", ".", ":(exclude).beads"],
+            MAX_INDEX_MODES,
+            false,
+        )?;
+        validate_tracked_paths(&repository.worktree, &paths)?;
+    }
     let identity = git(
         &repository,
         &[
@@ -239,18 +289,38 @@ pub(super) fn git_status_from(repository: RegisteredGit) -> Result<Payload, Fail
         return Err(ReadError("Git did not return a valid HEAD object ID").into());
     }
     let branch = (branch_field != "HEAD").then_some(branch_field);
-    let (raw, detail) = status_listing(&repository)?;
+    let (raw, detail) = if tracked_only {
+        (
+            git(
+                &repository,
+                &[
+                    "status",
+                    "--porcelain=v1",
+                    "-z",
+                    "--untracked-files=no",
+                    "--",
+                    ".",
+                    ":(exclude).beads",
+                ],
+                STATUS_OUTPUT,
+                true,
+            )?,
+            "tracked-only",
+        )
+    } else {
+        status_listing(&repository)?
+    };
     let (changes, truncated) = parse_status(&raw, detail)?;
     let mut unstaged_stat = String::new();
     let mut staged_stat = String::new();
-    let mut unstaged_truncated = false;
-    let mut staged_truncated = false;
-    if truncated || changes.iter().any(|change| change.unstaged) {
+    let mut unstaged_truncated = tracked_only;
+    let mut staged_truncated = tracked_only;
+    if !tracked_only && (truncated || changes.iter().any(|change| change.unstaged)) {
         let (stat, cut) = diff_stat(&repository, false)?;
         unstaged_stat = stat;
         unstaged_truncated = cut;
     }
-    if truncated || changes.iter().any(|change| change.staged) {
+    if !tracked_only && (truncated || changes.iter().any(|change| change.staged)) {
         let (stat, cut) = diff_stat(&repository, true)?;
         staged_stat = stat;
         staged_truncated = cut;
@@ -290,6 +360,32 @@ mod tests {
         GIT_FAILED, MAX_STATUS, OUTPUT_LIMIT, ReadError, STATUS_FALLBACKS, check_index_modes,
         parse_status,
     };
+
+    #[test]
+    fn tracked_fallback_rejects_unsafe_paths() {
+        use super::validate_tracked_paths;
+        use crate::fixture::Directory;
+        use rustix::fs::{Mode, OFlags, open};
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("file"), b"tracked").unwrap();
+        symlink("file", temp.path().join("link")).unwrap();
+        symlink("/tmp", temp.path().join("parent")).unwrap();
+        let root = Directory::from_fd(
+            open(
+                temp.path(),
+                OFlags::RDONLY | OFlags::DIRECTORY,
+                Mode::empty(),
+            )
+            .unwrap(),
+        );
+        assert!(validate_tracked_paths(&root, "file\0link\0deleted\0").is_ok());
+        assert!(validate_tracked_paths(&root, "parent/file\0").is_err());
+        assert!(validate_tracked_paths(&root, "../file\0").is_err());
+        std::fs::hard_link(temp.path().join("file"), temp.path().join("hard")).unwrap();
+        assert!(validate_tracked_paths(&root, "file\0").is_err());
+    }
 
     #[test]
     fn streaming_status_preserves_rename_unicode_and_truncation() {

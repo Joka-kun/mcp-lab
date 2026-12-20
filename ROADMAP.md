@@ -1,5 +1,7 @@
 # MCP Lab roadmap
 
+**Portable native reads (base 77754a9b)** — Stage verified private Beads snapshots for nested mounts and provide explicitly truncated tracked-only Git status when a full scan is unsafe. Local regression checks are in progress. Production verification remains pending.
+
 **Native container isolation (base 3d35f576)** — Opt-in Compose policy qualified on mini-PC with synthetic Beads, Git and OpenSpec. Default deployment remains unchanged. GitHub CI and separate production approval are required before enabling it.
 
 **Release qualification** — Prepare native Beads isolation on GitHub-hosted release runners, matching CI before the standalone E2E check. Release 0.3.1 was published from the verified Rust build.
