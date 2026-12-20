@@ -1,5 +1,7 @@
 # MCP Lab roadmap
 
+**Release qualification** — Prepare native Beads isolation on GitHub-hosted release runners, matching CI before the standalone E2E check. Release 0.3.1 was published from the verified Rust build.
+
 **Broker snapshot with WAL** — Use SQLite backup and integrity checks for stopped Broker databases with pending WAL files. Verify a committed WAL transaction survives backup and restore. Production rollout remains pending.
 
 **Managed upgrade preflight** — Read Broker capacity using the prepared candidate CLI when available, so upgrades can proceed from releases whose live status command cannot open the registry. Verify with a regression test and deployment rehearsal.

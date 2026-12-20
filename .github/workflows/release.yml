@@ -36,6 +36,26 @@ jobs:
           mkdir -m 700 "$state/versions"
           cp versions/components.lock.json "$state/versions/"
           MCP_LAB_STATE_DIR="$state" dist/mcp-lab-core-spike components list
+      - name: Check native Beads isolation
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
+          bwrap --help | grep -- --tmp-overlay
+          # Ubuntu restricts user namespaces via AppArmor. Grant the standard
+          # launcher userns permission only in this ephemeral GitHub-hosted VM.
+          if ! unshare --user --map-current-user --net -- true; then
+            test "${{ runner.environment }}" = github-hosted
+            sudo apparmor_parser -a <<'PROFILE'
+          abi <abi/4.0>,
+          profile mcp-ci-unshare /usr/bin/unshare flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          fi
+          unshare --user --map-current-user --net -- bwrap --unshare-user --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true
       - name: Verify standalone deployment
         run: bash scripts/ci/docker_e2e.sh
       - name: Checksum artifacts
