@@ -1,0 +1,8 @@
+# Opt in only after installing and qualifying the host AppArmor profile.
+services:
+  mcp:
+    security_opt:
+      - no-new-privileges:true
+      - systempaths=unconfined
+      - apparmor=mcp-lab-native-v1
+      - seccomp=./deploy/security/native-v1.seccomp.json

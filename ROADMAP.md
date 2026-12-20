@@ -1,5 +1,7 @@
 # MCP Lab roadmap
 
+**Native container isolation (base 3d35f576)** — Opt-in Compose policy qualified on mini-PC with synthetic Beads, Git and OpenSpec. Default deployment remains unchanged. GitHub CI and separate production approval are required before enabling it.
+
 **Release qualification** — Prepare native Beads isolation on GitHub-hosted release runners, matching CI before the standalone E2E check. Release 0.3.1 was published from the verified Rust build.
 
 **Broker snapshot with WAL** — Use SQLite backup and integrity checks for stopped Broker databases with pending WAL files. Verify a committed WAL transaction survives backup and restore. Production rollout remains pending.

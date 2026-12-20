@@ -1,0 +1,25 @@
+abi <abi/4.0>,
+#include <tunables/global>
+profile mcp-lab-native-v1 flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  userns,
+  capability,
+  file,
+  mount,
+  umount,
+  pivot_root,
+  network unix,
+  network netlink,
+  deny network inet,
+  deny network inet6,
+  deny network packet,
+  deny /sys/firmware/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+  deny /proc/sys/** w,
+  deny /proc/{kcore,keys,latency_stats,timer_list,timer_stats,sched_debug} rwklx,
+  deny /proc/[0-9]*/mem rwklx,
+  deny /sys/** wklx,
+  deny /proc/sysrq-trigger rwklx,
+  deny /proc/kcore rwklx,
+  signal,
+}

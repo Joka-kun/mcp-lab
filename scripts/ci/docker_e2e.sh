@@ -17,6 +17,9 @@ probe="mcp-lab:probe-$sha-$$"
 export MCP_LAB_IMAGE="$image"
 echo "== docker_e2e: building $image @ $sha =="
 MCP_LAB_GIT_SHA="$sha" docker compose build mcp >/dev/null
+if [[ ${MCP_LAB_QUALIFY_NATIVE_CONTAINER:-0} == 1 ]]; then
+    bash scripts/ci/test-native-container-isolation.sh --confirm-host-profile "$image"
+fi
 
 state="$(mktemp -d /tmp/mcp-lab-e2e-XXXXXX)"
 export MCP_LAB_STATE_ROOT="$state"

@@ -144,4 +144,6 @@ jobs:
           fi
           unshare --user --map-current-user --net -- bwrap --unshare-user --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true
       - name: Run Compose-up Docker E2E
+        env:
+          MCP_LAB_QUALIFY_NATIVE_CONTAINER: ${{ runner.environment == 'github-hosted' && '1' || '0' }}
         run: bash scripts/ci/docker_e2e.sh
