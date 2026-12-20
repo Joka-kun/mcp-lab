@@ -23,7 +23,7 @@ trap cleanup EXIT
 export MCP_LAB_QUALIFY_IMAGE="$2"
 cat > "$tmp/compose.yaml" <<'COMPOSE'
 services:
-  mcp:
+  mcp: &native_probe
     image: ${MCP_LAB_QUALIFY_IMAGE}
     pull_policy: never
     network_mode: none
@@ -32,7 +32,10 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=128m
     entrypoint: /bin/sh
+  workflow-worker: *native_probe
 COMPOSE
-docker compose --project-directory "$root" -p "mcp-native-qual-$$" \
-  -f "$tmp/compose.yaml" -f "$root/deploy/compose.native-isolation.yaml" \
-  run --rm -T --no-deps mcp -s < "$root/scripts/ci/native-container-probe.sh"
+for service in mcp workflow-worker; do
+  docker compose --project-directory "$root" -p "mcp-native-qual-$$" \
+    -f "$tmp/compose.yaml" -f "$root/deploy/compose.native-isolation.yaml" \
+    run --rm -T --no-deps "$service" -s < "$root/scripts/ci/native-container-probe.sh"
+done

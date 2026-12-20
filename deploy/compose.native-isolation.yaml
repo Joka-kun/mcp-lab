@@ -6,3 +6,9 @@ services:
       - systempaths=unconfined
       - apparmor=mcp-lab-native-v1
       - seccomp=./deploy/security/native-v1.seccomp.json
+  workflow-worker:
+    security_opt:
+      - no-new-privileges:true
+      - systempaths=unconfined
+      - apparmor=mcp-lab-native-v1
+      - seccomp=./deploy/security/native-v1.seccomp.json
