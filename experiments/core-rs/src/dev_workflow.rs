@@ -462,6 +462,8 @@ pub(super) fn dev_publish_local(
     fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
+    // Publication writes Git objects and refs before updating the run receipt.
+    fixture.require_writable()?;
     let run_id = str_arg(args, "run_id")?;
     let attempt_id = str_arg(args, "attempt_id")?;
     let confirmed = bool_arg(args, "confirmed", false)?;
@@ -851,11 +853,56 @@ mod tests {
         workspace_id: String,
     }
 
+    fn git(root: &std::path::Path, args: &[&str]) -> Result<String, Failure> {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()?;
+        if !output.status.success() {
+            return Err(format!(
+                "git {} failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
     impl Env {
         fn new() -> Result<Option<Self>, Failure> {
             let root =
                 std::path::Path::new("/tmp").join(format!("mcp-lab-wf-{}", uuid::Uuid::new_v4()));
             std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+            let workspace = root.join("workspace");
+            std::fs::DirBuilder::new().mode(0o700).create(&workspace)?;
+            git(
+                &workspace,
+                &[
+                    "init",
+                    "--initial-branch=main",
+                    "--object-format=sha1",
+                    "--template=",
+                ],
+            )?;
+            git(&workspace, &["config", "user.name", "MCP Lab Test"])?;
+            git(&workspace, &["config", "user.email", "test@localhost"])?;
+            git(&workspace, &["config", "core.hooksPath", "/dev/null"])?;
+            std::fs::write(workspace.join("file.txt"), "before\n")?;
+            git(&workspace, &["add", "file.txt"])?;
+            git(&workspace, &["commit", "-m", "fixture base"])?;
+            let base = git(&workspace, &["rev-parse", "HEAD"])?;
+            std::fs::write(workspace.join("file.txt"), "after\n")?;
+            git(&workspace, &["add", "file.txt"])?;
+            let patch = git(&workspace, &["diff", "--cached", "--binary"])? + "\n";
+            let tree = git(&workspace, &["write-tree"])?;
+            git(&workspace, &["reset", "--hard", "HEAD"])?;
             let workspace_id = uuid::Uuid::new_v4().to_string();
             let run_verified = "a".repeat(32);
             let run_running = "b".repeat(32);
@@ -908,10 +955,10 @@ mod tests {
             let pub_local = json!({
                 "id": run_pub_local, "status": "verified", "beads_task": task_id,
                 "workspace_id": workspace_id, "beads_principal": "owner",
-                "attempts": [{"id": attempt_pub_local, "revision": 1, "patch": "p",
-                               "status": "verified", "check_exit_code": 0,
-                               "verified_tree": "tree1"}],
-                "review": {"decision": "approved", "verified_tree": "tree1"},
+                "attempts": [{"id": attempt_pub_local, "revision": 1, "patch": patch,
+                               "base_commit": base, "status": "verified", "check_exit_code": 0,
+                               "verified_tree": tree}],
+                "review": {"decision": "approved", "verified_tree": tree},
             });
             let pub_export = json!({
                 "id": run_pub_export, "status": "verified", "beads_task": task_id,
@@ -951,8 +998,11 @@ mod tests {
                 db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
                 db.execute_batch(SCHEMA_TABLES)?;
                 db.execute(
-                    "INSERT INTO workspaces VALUES (?1, 'ws', '/tmp/ws', 'now')",
-                    [&workspace_id],
+                    "INSERT INTO workspaces VALUES (?1, 'ws', ?2, 'now')",
+                    params![
+                        workspace_id,
+                        workspace.to_str().ok_or("invalid fixture path")?
+                    ],
                 )?;
                 for run in &runs {
                     let status = run["status"].as_str().unwrap();
@@ -1195,6 +1245,27 @@ mod tests {
                 "{name} returned a non-object payload"
             );
         }
+        let workspace = env.root.join("workspace");
+        let branch = format!("refs/heads/mcp-lab/candidate/{}", env.attempt_pub_local);
+        let candidate_tree = git(&workspace, &["rev-parse", &format!("{branch}^{{tree}}")])?;
+        assert_eq!(
+            git(&workspace, &["show", &format!("{branch}:file.txt")])?,
+            "after"
+        );
+        assert_eq!(git(&workspace, &["show", "HEAD:file.txt"])?, "before");
+        assert_eq!(
+            std::fs::read_to_string(workspace.join("file.txt"))?,
+            "before\n"
+        );
+        assert_eq!(git(&workspace, &["status", "--porcelain"])?, "");
+        assert_ne!(
+            candidate_tree,
+            git(&workspace, &["rev-parse", "HEAD^{tree}"])?
+        );
+        assert_eq!(
+            git(&workspace, &["rev-parse", &format!("{branch}^")])?,
+            git(&workspace, &["rev-parse", "HEAD"])?
+        );
         // Read-only handlers succeed without mutating the fixture.
         let context = dev_context(&fixture, &args(&[("target", json!(env.run_ctx))]))?;
         assert_eq!(context.structured["status"], json!("verified"));
@@ -1282,6 +1353,15 @@ mod tests {
                 "{name} refused for the wrong reason: {error}"
             );
         }
+        let workspace = env.root.join("workspace");
+        assert_eq!(
+            git(
+                &workspace,
+                &["for-each-ref", "--format=%(refname)", "refs/heads/mcp-lab/"]
+            )?,
+            ""
+        );
+        assert_eq!(git(&workspace, &["status", "--porcelain"])?, "");
         // Read-only handlers still succeed on the read-only fixture.
         assert!(dev_context(&fixture, &args(&[("target", json!(env.run_verified))]),).is_ok());
         assert!(

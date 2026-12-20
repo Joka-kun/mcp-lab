@@ -16,7 +16,10 @@ use std::{
 
 use regex_lite::Regex;
 use rustix::{
-    fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, renameat, statat, unlinkat},
+    fs::{
+        AtFlags, FileType, Mode, OFlags, Stat, fstat, mkdirat, open, openat, renameat, statat,
+        unlinkat,
+    },
     io::Errno,
     process::getuid,
 };
@@ -27,7 +30,7 @@ use crate::{
     Failure, Payload,
     fixture::{Fixture, check_workspace_id},
     native_process,
-    project_catalog::registered_git,
+    project_catalog::{RegisteredGit, fixture_git_command, registered_git},
 };
 
 /// Fixed domain error for every codebase/documents tool failure.
@@ -646,60 +649,23 @@ const CBM_INDEX_TIMEOUT: Duration = Duration::from_secs(900);
 static CBM_SHA256: once_like::Regex = once_like::Regex::new(r"^[0-9a-f]{64}$");
 static CBM_GIT_SHA: once_like::Regex = once_like::Regex::new(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$");
 
-fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {
-    let mut command = Command::new("git");
-    command
-        .arg("-c")
-        .arg("core.fsmonitor=false")
-        .args(["rev-parse", "--show-toplevel", "HEAD"])
-        .current_dir(workspace)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C");
-    let identity =
-        native_process::bounded(&mut command, &[], Duration::from_secs(10), CBM_MAX_OUTPUT)
-            .map_err(|_| fail("Git repository identity failed"))?;
-    if identity.returncode != 0 {
-        return Err(fail("Git repository identity failed"));
-    }
-    let lines: Vec<&str> = identity
-        .stdout
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    if lines.len() != 2 {
-        return Err(fail("Git returned an invalid repository identity"));
-    }
-    let top = Path::new(lines[0]);
-    if top != workspace {
-        return Err(fail(
-            "select the Git repository root, not a nested directory",
-        ));
-    }
-    let head = lines[1];
-    if !CBM_GIT_SHA.is_match(head) {
-        return Err(fail("Git returned an invalid HEAD revision"));
-    }
-    let mut status_cmd = Command::new("git");
-    status_cmd
-        .arg("-c")
-        .arg("core.fsmonitor=false")
-        .args(["status", "--porcelain=v1", "--untracked-files=normal"])
-        .current_dir(workspace)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C");
-    let status = native_process::bounded(
-        &mut status_cmd,
-        &[],
+fn git_snapshot(repository: &RegisteredGit) -> Result<Value, Failure> {
+    // Use the same restricted Git boundary as the workspace status adapter.
+    // Git status may run configured filters, so validate before mounting the
+    // worktree and reject gitlinks before examining its contents.
+    repository.check_status_config(Duration::from_secs(10))?;
+    crate::git_worktree::check_repository_index(repository)
+        .map_err(|_| fail("Git index is unsafe or unavailable"))?;
+    let head = repository.verified_head(Duration::from_secs(10), true)?;
+    let mut command = fixture_git_command(
+        &repository.path,
+        &repository.gitdir,
+        Some(&repository.worktree),
+    )?;
+    command.args(["status", "--porcelain=v1", "--untracked-files=normal"]);
+    let status = native_process::bounded_utf8(
+        &mut command,
+        &[repository.gitdir.fd(), repository.worktree.fd()],
         Duration::from_secs(20),
         CBM_MAX_OUTPUT,
     )
@@ -707,7 +673,6 @@ fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {
     if status.returncode != 0 {
         return Err(fail("Git working tree failed"));
     }
-    // Python's process adapter strips stdout before hashing or previewing it.
     let status = status
         .stdout
         .trim_matches(crate::python_text::is_whitespace);
@@ -1005,8 +970,55 @@ fn hash_component_binary(path: &Path, size: u64) -> Result<String, Failure> {
     crate::developer_components::verified_binary_sha256(path, size)
 }
 
+/// Live registries and the product state root are distinct directories.
+pub(super) fn live_product_root() -> Result<PathBuf, Failure> {
+    let root = env::var_os("MCP_LAB_ROOT")
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute() && root != Path::new("/"))
+        .ok_or_else(|| fail("missing or invalid live MCP Lab product root"))?;
+    Ok(root)
+}
+
+// Resolve a pinned component in the bundled directory when present, otherwise
+// use the product's private component store. Never follow directory symlinks.
+fn component_target(
+    product: &Path,
+    bundled: Option<&Path>,
+    version: &str,
+    arch: &str,
+) -> Result<PathBuf, Failure> {
+    let suffix = Path::new("codebase-memory")
+        .join(version)
+        .join(arch.replace('/', "_"));
+    if let Some(bundled) = bundled {
+        if !bundled.is_absolute() {
+            return Err(fail("invalid bundled component directory"));
+        }
+        let target = bundled.join(&suffix);
+        match openat_parent(&target) {
+            Ok(_) => return Ok(target),
+            Err(Errno::NOENT) => (),
+            Err(_) => return Err(fail("unsafe bundled component directory")),
+        }
+    }
+    let target = product.join(".state").join("components").join(suffix);
+    openat_parent(&target).map_err(|_| fail("Codebase Memory is not installed"))?;
+    Ok(target)
+}
+
 fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String), Failure> {
-    let manifest = product.join("versions").join("components.lock.json");
+    // Fixture products must remain independent of live operator settings.
+    let live = env::var_os("MCP_LAB_ROOT").is_some_and(|root| Path::new(&root) == product);
+    let manifest = if live {
+        env::var_os("MCP_LAB_COMPONENTS_MANIFEST")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| product.join("versions").join("components.lock.json"))
+    } else {
+        product.join("versions").join("components.lock.json")
+    };
+    if !manifest.is_absolute() {
+        return Err(fail("invalid component manifest path"));
+    }
     let manifest = crate::developer_components::read_component_json(
         &manifest,
         crate::developer_components::MAX_COMPONENT_MANIFEST,
@@ -1046,12 +1058,12 @@ fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String),
     let artifact_sha = artifact["sha256"]
         .as_str()
         .ok_or_else(|| fail("Codebase Memory is not installed"))?;
-    let target = product
-        .join(".state")
-        .join("components")
-        .join("codebase-memory")
-        .join(version)
-        .join(arch.replace('/', "_"));
+    let bundled = if live {
+        env::var_os("MCP_LAB_BUNDLED_COMPONENTS_DIR").map(PathBuf::from)
+    } else {
+        None
+    };
+    let target = component_target(product, bundled.as_deref(), version, arch)?;
     let binary = target.join("bin").join("codebase-memory-mcp");
     let receipt = target.join("install.json");
     let receipt = crate::developer_components::read_component_json(
@@ -1095,7 +1107,105 @@ fn installed_binary(product: &Path) -> Result<(PathBuf, String, String, String),
     ))
 }
 
+// Create private runtime directories through pinned descriptors. Never chmod or
+// follow an existing path that belongs to another user.
+fn private_child_dir(parent: &OwnedFd, name: &str) -> Result<OwnedFd, Failure> {
+    match mkdirat(parent, name, Mode::from_raw_mode(0o700)) {
+        Ok(()) | Err(Errno::EXIST) => (),
+        Err(_) => return Err(fail("cannot create private Codebase Memory directory")),
+    }
+    let dir = openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| fail("unsafe Codebase Memory directory"))?;
+    let info = fstat(&dir).map_err(|_| fail("cannot inspect Codebase Memory directory"))?;
+    // A setgid parent may cause Linux to inherit setgid on a new directory.
+    // The group and other permission bits must still be zero.
+    if info.st_uid != getuid().as_raw() || !matches!(info.st_mode & 0o7777, 0o700 | 0o2700) {
+        return Err(fail(
+            "Codebase Memory directory must be owned by the current user with mode 0700 or 2700",
+        ));
+    }
+    Ok(dir)
+}
+
+struct ScoutGitConfig {
+    directory: OwnedFd,
+    name: String,
+    path: PathBuf,
+}
+
+impl Drop for ScoutGitConfig {
+    fn drop(&mut self) {
+        let _ = unlinkat(&self.directory, self.name.as_str(), AtFlags::empty());
+    }
+}
+
+struct ScoutRuntime {
+    home: PathBuf,
+    cache: PathBuf,
+    runtime: PathBuf,
+    git_config: ScoutGitConfig,
+}
+
+fn scout_runtime(product: &Path, workspace: &Path) -> Result<ScoutRuntime, Failure> {
+    let state_parent = openat_parent(&product.join(".state"))
+        .map_err(|_| fail("cannot open private Codebase Memory state root"))?;
+    let state = private_child_dir(&state_parent, "codebase-memory")?;
+    let state_path = product.join(".state/codebase-memory");
+    private_child_dir(&state, "receipts")?;
+    private_child_dir(&state, "home")?;
+    private_child_dir(&state, "cache")?;
+    let normal_runtime = state_path.join("runtime");
+    // Upstream uses Unix sockets under this path. Keep it short enough for
+    // its socket suffix, as the Python adapter does.
+    let (runtime, runtime_fd) = if normal_runtime.as_os_str().as_encoded_bytes().len() <= 48 {
+        let fd = private_child_dir(&state, "runtime")?;
+        (normal_runtime, fd)
+    } else {
+        let tmp = openat_parent(Path::new("/tmp"))
+            .map_err(|_| fail("cannot open Codebase Memory temporary directory"))?;
+        let digest = crate::lower_hex(&Sha256::digest(product.as_os_str().as_encoded_bytes()));
+        let name = format!("mcp-lab-cbm-{}-{}", getuid().as_raw(), &digest[..16]);
+        let fd = private_child_dir(&tmp, &name)?;
+        (Path::new("/tmp").join(name), fd)
+    };
+    let workspace_text = workspace
+        .to_str()
+        .filter(|s| !s.chars().any(|c| c.is_control()))
+        .ok_or_else(|| fail("invalid Codebase Memory workspace path"))?;
+    let escaped = workspace_text.replace('\\', "\\\\").replace('"', "\\\"");
+    let name = format!("safe-{}.gitconfig", uuid::Uuid::new_v4().simple());
+    let fd = openat(
+        &runtime_fd,
+        name.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(|_| fail("cannot create private Codebase Memory Git configuration"))?;
+    let config = ScoutGitConfig {
+        directory: runtime_fd,
+        path: runtime.join(&name),
+        name,
+    };
+    let mut file = std::fs::File::from(fd);
+    file.write_all(
+        format!("[core]\n\tfsmonitor = false\n[safe]\n\tdirectory = \"{escaped}\"\n").as_bytes(),
+    )?;
+    drop(file);
+    Ok(ScoutRuntime {
+        home: state_path.join("home"),
+        cache: state_path.join("cache"),
+        runtime,
+        git_config: config,
+    })
+}
+
 fn cbm_run(
+    product: &Path,
     binary: &Path,
     workspace: &Path,
     tool: &str,
@@ -1111,6 +1221,7 @@ fn cbm_run(
             )));
         }
     };
+    let runtime = scout_runtime(product, workspace)?;
     let mut command = Command::new(binary);
     command
         .arg(format!("--tool-profile={profile}"))
@@ -1119,8 +1230,16 @@ fn cbm_run(
         .current_dir(workspace)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &runtime.home)
+        .env("TMPDIR", &runtime.runtime)
+        .env("CBM_CACHE_DIR", &runtime.cache)
+        .env("CBM_RUNTIME_DIR", &runtime.runtime)
+        .env("CBM_ALLOWED_ROOT", workspace)
+        .env("CBM_LOG_LEVEL", "warn")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        .env("GIT_CONFIG_GLOBAL", &runtime.git_config.path)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0");
     let output = native_process::bounded(&mut command, &[], timeout, CBM_MAX_OUTPUT)
         .map_err(|_| fail(format!("Codebase Memory {tool} failed")))?;
     if output.returncode != 0 {
@@ -1201,6 +1320,7 @@ fn validate_coverage_response(paths: &[String], raw: &Value) -> Result<(), Failu
 }
 
 fn coverage_status_map(
+    product: &Path,
     binary: &Path,
     workspace: &Path,
     project_id: &str,
@@ -1220,6 +1340,7 @@ fn coverage_status_map(
         ));
     }
     let raw = cbm_run(
+        product,
         binary,
         workspace,
         "check_index_coverage",
@@ -1236,9 +1357,10 @@ fn coverage_status_map(
 
 fn index_status_resolved(
     product: &Path,
-    workspace: &Path,
+    repository: &RegisteredGit,
     coverage_paths: &[String],
 ) -> Result<(Value, Option<PathBuf>), Failure> {
+    let workspace = &repository.path;
     let receipt_path = cbm_state(product, workspace).1;
     let receipt = read_receipt(&receipt_path)?;
     let receipt = match receipt {
@@ -1276,7 +1398,7 @@ fn index_status_resolved(
             reasons.push("component_binary_mismatch".to_owned());
         }
     }
-    let snapshot = git_snapshot(workspace)?;
+    let snapshot = git_snapshot(repository)?;
     if snapshot["clean"].as_bool() != Some(true) {
         reasons.push("working_tree_dirty".to_owned());
     }
@@ -1302,9 +1424,10 @@ fn index_status_resolved(
             let (binary, ..) = installed
                 .as_ref()
                 .ok_or_else(|| fail("verified Codebase Memory binary is unavailable"))?;
-            let _ = coverage_status_map(binary, workspace, &project_id, &requested).map_err(|_| {
-                reasons.extend(requested.iter().map(|p| format!("coverage_stale:{p}")))
-            });
+            let _ = coverage_status_map(product, binary, workspace, &project_id, &requested)
+                .map_err(|_| {
+                    reasons.extend(requested.iter().map(|p| format!("coverage_stale:{p}")))
+                });
         }
     }
     let fresh = reasons.is_empty();
@@ -1330,17 +1453,23 @@ pub(super) fn codebase_status(
 ) -> Result<Payload, Failure> {
     check_workspace_id(workspace_id)
         .map_err(|_| fail("unknown or unavailable registered workspace"))?;
-    let path = registered_git(fixture, workspace_id)?.path;
-    codebase_status_at(fixture.path(), &path, coverage_paths)
+    let repository = registered_git(fixture, workspace_id)?;
+    let product = if fixture.is_live() {
+        live_product_root()?
+    } else {
+        fixture.path().to_path_buf()
+    };
+    codebase_status_at(&product, &repository, coverage_paths)
 }
 
 // Live registry reuse: resolve Codebase Memory status for a workspace path
 // and product root already resolved by the caller.
 pub(super) fn codebase_status_at(
     product: &Path,
-    workspace: &Path,
+    repository: &RegisteredGit,
     coverage_paths: Option<Vec<String>>,
 ) -> Result<Payload, Failure> {
+    let workspace = &repository.path;
     let requested = coverage_paths
         .map(|paths| {
             paths
@@ -1351,7 +1480,7 @@ pub(super) fn codebase_status_at(
         .transpose()?
         .map(dedup_coverage)
         .unwrap_or_default();
-    let (status, _) = index_status_resolved(product, workspace, &requested)?;
+    let (status, _) = index_status_resolved(product, repository, &requested)?;
     Payload::object(status)
 }
 
@@ -1371,10 +1500,11 @@ pub(super) fn codebase_index(
     if !CBM_GIT_SHA.is_match(expected_head_sha) {
         return Err(fail("expected_head_sha must be a full Git object ID"));
     }
-    let workspace = registered_git(fixture, workspace_id)?.path;
+    let repository = registered_git(fixture, workspace_id)?;
+    let workspace = &repository.path;
     let paths = coverage_paths
         .iter()
-        .map(|p| coverage_path(&workspace, p))
+        .map(|p| coverage_path(workspace, p))
         .collect::<Result<Vec<_>, _>>()?;
     let paths = dedup_coverage(paths);
     if paths.is_empty() {
@@ -1385,10 +1515,14 @@ pub(super) fn codebase_index(
             "at most 128 exact coverage paths can be indexed in one request",
         ));
     }
-    let product = fixture.path();
-    let (_, receipt_path, _) = cbm_state(product, &workspace);
-    let project_id = project_id_for(&workspace);
-    let before = git_snapshot(&workspace)?;
+    let product = if fixture.is_live() {
+        live_product_root()?
+    } else {
+        fixture.path().to_path_buf()
+    };
+    let (_, receipt_path, _) = cbm_state(&product, workspace);
+    let project_id = project_id_for(workspace);
+    let before = git_snapshot(&repository)?;
     if before["clean"].as_bool() != Some(true) {
         return Err(fail(format!(
             "refusing to index a dirty Git working tree: {}",
@@ -1401,11 +1535,11 @@ pub(super) fn codebase_index(
         ));
     }
     if reuse_fresh {
-        let (status, _) = index_status_resolved(product, &workspace, &paths)?;
+        let (status, _) = index_status_resolved(&product, &repository, &paths)?;
         if status["fresh"].as_bool() == Some(true) {
             let receipt = &status["receipt"];
             if receipt["index_mode"].as_str() == Some(mode) {
-                let after = git_snapshot(&workspace)?;
+                let after = git_snapshot(&repository)?;
                 if after["head_sha"].as_str() != before["head_sha"].as_str()
                     || after["clean"].as_bool() != Some(true)
                     || after["status_sha256"].as_str() != before["status_sha256"].as_str()
@@ -1419,10 +1553,11 @@ pub(super) fn codebase_index(
             }
         }
     }
-    let (binary, version, artifact_sha, binary_sha) = installed_binary(product)?;
+    let (binary, version, artifact_sha, binary_sha) = installed_binary(&product)?;
     let indexed = cbm_run(
+        &product,
         &binary,
-        &workspace,
+        workspace,
         "index_repository",
         json!({ "repo_path": workspace.to_string_lossy(), "name": project_id, "mode": mode, "persistence": false }),
         CBM_INDEX_TIMEOUT,
@@ -1434,8 +1569,9 @@ pub(super) fn codebase_index(
         return Err(fail("Codebase Memory indexed an unexpected project"));
     }
     let status = cbm_run(
+        &product,
         &binary,
-        &workspace,
+        workspace,
         "index_status",
         json!({ "project": project_id, "verbose": true, "format": "json" }),
         CBM_TIMEOUT,
@@ -1449,12 +1585,12 @@ pub(super) fn codebase_index(
             "Codebase Memory status did not confirm the exact workspace and Git revision",
         ));
     }
-    coverage_status_map(&binary, &workspace, &project_id, &paths)?;
+    coverage_status_map(&product, &binary, workspace, &project_id, &paths)?;
     let coverage: Map<String, Value> = paths
         .iter()
         .map(|p| (p.clone(), json!("metadata_match")))
         .collect();
-    let after = git_snapshot(&workspace)?;
+    let after = git_snapshot(&repository)?;
     if after["head_sha"].as_str() != before["head_sha"].as_str()
         || after["clean"].as_bool() != Some(true)
         || after["status_sha256"].as_str() != before["status_sha256"].as_str()
@@ -1678,9 +1814,14 @@ pub(super) fn graph_read(
     check_workspace_id(workspace_id)
         .map_err(|_| fail("unknown or unavailable registered workspace"))?;
     let registered = registered_git(fixture, workspace_id)?;
+    let product = if fixture.is_live() {
+        live_product_root()?
+    } else {
+        fixture.path().to_path_buf()
+    };
     graph_read_at(
-        fixture.path(),
-        &registered.path,
+        &product,
+        &registered,
         &registered.workspace_id,
         operation,
         coverage_paths,
@@ -1698,7 +1839,7 @@ pub(super) fn graph_read(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn graph_read_at(
     product: &Path,
-    workspace: &Path,
+    repository: &RegisteredGit,
     workspace_id: &str,
     operation: &str,
     coverage_paths: Vec<String>,
@@ -1709,6 +1850,7 @@ pub(super) fn graph_read_at(
     limit: i64,
     offset: i64,
 ) -> Result<Payload, Failure> {
+    let workspace = &repository.path;
     let paths = coverage_paths
         .iter()
         .map(|p| coverage_path(workspace, p))
@@ -1757,7 +1899,7 @@ pub(super) fn graph_read_at(
         }
         _ => return Err(fail(format!("unsupported graph operation: {operation}"))),
     }
-    let (status, binary) = index_status_resolved(product, workspace, &[])?;
+    let (status, binary) = index_status_resolved(product, repository, &[])?;
     if status["fresh"].as_bool() != Some(true) {
         let reasons = status["reasons"]
             .as_array()
@@ -1801,8 +1943,15 @@ pub(super) fn graph_read_at(
         }),
     };
     // Coverage validation then the graph operation, mirroring _scout_query.
-    coverage_status_map(&binary, workspace, project_id, &paths)?;
-    let result = cbm_run(&binary, workspace, operation, arguments, CBM_TIMEOUT)?;
+    coverage_status_map(product, &binary, workspace, project_id, &paths)?;
+    let result = cbm_run(
+        product,
+        &binary,
+        workspace,
+        operation,
+        arguments,
+        CBM_TIMEOUT,
+    )?;
     let mut result = result;
     if operation == "search_graph" {
         filter_graph_page(&mut result, workspace, &paths, offset)?;
@@ -2039,6 +2188,17 @@ mod tests {
         assert!(!path.exists());
     }
 
+    fn test_repository(path: &Path) -> Result<RegisteredGit, Failure> {
+        let worktree = crate::fixture::Directory::from_fd(openat_parent(path)?);
+        let gitdir = worktree.subdir(".git")?;
+        Ok(RegisteredGit {
+            workspace_id: "test".into(),
+            path: path.to_path_buf(),
+            worktree,
+            gitdir,
+        })
+    }
+
     #[test]
     fn git_snapshot_matches_trimmed_porcelain() -> Result<(), Failure> {
         let fixture = TestDirectory::new("mcp-lab-cbm-status")?;
@@ -2068,13 +2228,16 @@ mod tests {
             "-qm",
             "initial",
         ]);
-        assert_eq!(git_snapshot(&root)?["clean"], true);
+        assert_eq!(
+            git_snapshot(&test_repository(&root).unwrap())?["clean"],
+            true
+        );
         std::fs::write(root.join("tracked"), b"after")?;
         std::fs::write(root.join("untracked"), b"new")?;
         let raw = git(&["status", "--porcelain=v1", "--untracked-files=normal"]);
         assert_eq!(raw, " M tracked\n?? untracked\n");
         let expected = "M tracked\n?? untracked";
-        let snapshot = git_snapshot(&root)?;
+        let snapshot = git_snapshot(&test_repository(&root).unwrap())?;
         assert_eq!(snapshot["clean"], false);
         assert_eq!(snapshot["status_preview"], expected);
         assert_eq!(
@@ -2114,12 +2277,135 @@ mod tests {
             .status
             .success()
         );
-        let clean = git_snapshot(&root).unwrap();
+        let clean = git_snapshot(&test_repository(&root).unwrap()).unwrap();
         assert_eq!(clean["clean"], true);
         std::fs::write(root.join(".git/index"), b"broken index").unwrap();
         assert!(!git(&["status", "--porcelain=v1"]).status.success());
-        let result = git_snapshot(&root);
+        let result = git_snapshot(&test_repository(&root).unwrap());
         assert!(result.is_err(), "failed Git status is not a clean snapshot");
+    }
+
+    #[test]
+    fn private_runtime_directories_accept_inherited_setgid_only() -> Result<(), Failure> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = TestDirectory::new("mcp-lab-cbm-setgid")?;
+        std::fs::set_permissions(&fixture.0, std::fs::Permissions::from_mode(0o2700))?;
+        let parent = openat_parent(&fixture.0)?;
+        let child = private_child_dir(&parent, "inherited")?;
+        let mode = fstat(&child)?.st_mode & 0o7777;
+        assert_eq!(mode, 0o2700);
+        drop(child);
+
+        for (name, mode, accepted) in [
+            ("private", 0o700, true),
+            ("setgid", 0o2700, true),
+            ("group_read", 0o740, false),
+            ("other_execute", 0o701, false),
+            ("sticky", 0o1700, false),
+            ("setuid", 0o4700, false),
+        ] {
+            let path = fixture.0.join(name);
+            std::fs::create_dir(&path)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+            assert_eq!(private_child_dir(&parent, name).is_ok(), accepted, "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn git_snapshot_rejects_executable_configuration_without_running_it() -> Result<(), Failure> {
+        let fixture = TestDirectory::new("mcp-lab-cbm-filter")?;
+        let root = fixture.0.canonicalize()?;
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).status.success());
+        assert!(
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "initial"
+            ])
+            .status
+            .success()
+        );
+        let repository = test_repository(&root)?;
+        assert_eq!(git_snapshot(&repository)?["clean"], true);
+        let marker = root.join("filter-was-executed");
+        let command = format!("/usr/bin/touch {}", marker.display());
+        assert!(
+            git(&["config", "filter.evil.clean", &command])
+                .status
+                .success()
+        );
+        std::fs::write(root.join(".gitattributes"), b"tracked filter=evil\n")?;
+        std::fs::write(root.join("tracked"), b"content")?;
+        assert!(git_snapshot(&repository).is_err());
+        assert!(!marker.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn git_snapshot_rejects_gitlinks() -> Result<(), Failure> {
+        let fixture = TestDirectory::new("mcp-lab-cbm-gitlink")?;
+        let root = fixture.0.canonicalize()?;
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).status.success());
+        assert!(
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "initial"
+            ])
+            .status
+            .success()
+        );
+        let head = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout)?
+            .trim()
+            .to_owned();
+        assert!(
+            git(&[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "160000",
+                &head,
+                "submodule"
+            ])
+            .status
+            .success()
+        );
+        assert!(git_snapshot(&test_repository(&root)?).is_err());
+        Ok(())
     }
 
     #[test]
@@ -2447,6 +2733,105 @@ mod tests {
     }
 
     #[test]
+    fn scout_runtime_is_private_and_git_configuration_is_removed() -> Result<(), Failure> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let fixture = TestDirectory::new("mcp-lab-cbm-runtime")?;
+        let product = fixture.0.join("product");
+        let workspace = fixture.0.join("workspace \"quoted\" \\ name");
+        std::fs::create_dir_all(product.join(".state"))?;
+        std::fs::create_dir(&workspace)?;
+        let runtime = scout_runtime(&product, &workspace)?;
+        let config_path = runtime.git_config.path.clone();
+        let runtime_path = runtime.runtime.clone();
+        for path in [&runtime.home, &runtime.cache, &runtime.runtime] {
+            let metadata = std::fs::metadata(path)?;
+            assert_eq!(metadata.mode() & 0o7777, 0o700);
+            assert_eq!(metadata.uid(), getuid().as_raw());
+        }
+        let output = Command::new("git")
+            .args(["config", "--file"])
+            .arg(&config_path)
+            .args(["--get", "safe.directory"])
+            .output()?;
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim_end(),
+            workspace.to_str().unwrap()
+        );
+        drop(runtime);
+        assert!(!config_path.exists());
+
+        let binary = fixture.0.join("fake-scout");
+        std::fs::write(&binary, b"#!/bin/sh\nset -eu\ntest -d \"$HOME\"\ntest -d \"$CBM_CACHE_DIR\"\ntest -d \"$CBM_RUNTIME_DIR\"\ntest \"$TMPDIR\" = \"$CBM_RUNTIME_DIR\"\ntest \"$CBM_ALLOWED_ROOT\" = \"$PWD\"\ntest \"$(git config --global --get safe.directory)\" = \"$PWD\"\nprintf '{\"ok\":true}\\n'\n")?;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))?;
+        let result = cbm_run(
+            &product,
+            &binary,
+            &workspace,
+            "index_status",
+            json!({}),
+            CBM_TIMEOUT,
+        )?;
+        assert_eq!(result, json!({"ok": true}));
+        if !runtime_path.starts_with(&product) {
+            assert_eq!(runtime_path.parent(), Some(Path::new("/tmp")));
+            assert!(
+                runtime_path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("mcp-lab-cbm-")
+            );
+            std::fs::remove_dir_all(runtime_path)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scout_runtime_rejects_symlinked_state() -> Result<(), Failure> {
+        use std::os::unix::fs::symlink;
+        let fixture = TestDirectory::new("mcp-lab-cbm-runtime-link")?;
+        let product = fixture.0.join("product");
+        let elsewhere = fixture.0.join("elsewhere");
+        std::fs::create_dir_all(product.join(".state"))?;
+        std::fs::create_dir(&elsewhere)?;
+        symlink(&elsewhere, product.join(".state/codebase-memory"))?;
+        assert!(scout_runtime(&product, &fixture.0).is_err());
+        assert!(std::fs::read_dir(elsewhere)?.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn component_target_resolves_bundle_then_private_store_without_symlinks() -> Result<(), Failure>
+    {
+        use std::os::unix::fs::symlink;
+        let fixture = TestDirectory::new("mcp-lab-cbm-layout")?;
+        let product = fixture.0.join("product");
+        let bundled = fixture.0.join("bundled");
+        let suffix = Path::new("codebase-memory/0.13.0/linux_amd64");
+        let private_target = product.join(".state/components").join(suffix);
+        let bundled_target = bundled.join(suffix);
+        std::fs::create_dir_all(&private_target)?;
+        assert_eq!(
+            component_target(&product, Some(&bundled), "0.13.0", "linux/amd64")?,
+            private_target
+        );
+        std::fs::create_dir_all(&bundled_target)?;
+        assert_eq!(
+            component_target(&product, Some(&bundled), "0.13.0", "linux/amd64")?,
+            bundled_target
+        );
+        std::fs::remove_dir(&bundled_target)?;
+        symlink(&private_target, &bundled_target)?;
+        assert!(component_target(&product, Some(&bundled), "0.13.0", "linux/amd64").is_err());
+        assert_eq!(
+            component_target(&product, None, "0.13.0", "linux/amd64")?,
+            private_target
+        );
+        Ok(())
+    }
+
+    #[test]
     fn fresh_index_returns_verified_binary_only() -> Result<(), Failure> {
         let fixture = TestDirectory::new("mcp-lab-cbm-fresh")?;
         let product = fixture.0.join("product");
@@ -2510,7 +2895,8 @@ mod tests {
                 "binary_path": "bin/codebase-memory-mcp", "binary_sha256": binary_sha,"binary_size_bytes":binary_data.len()
             }))?,
         )?;
-        let snapshot = git_snapshot(&workspace)?;
+        let repository = test_repository(&workspace)?;
+        let snapshot = git_snapshot(&repository)?;
         let mut receipt = sample_receipt();
         receipt["project_id"] = json!(project_id_for(&workspace));
         receipt["canonical_root"] = json!(workspace);
@@ -2522,18 +2908,18 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap())?;
         write_receipt(&path, &receipt)?;
 
-        let (status, verified) = index_status_resolved(&product, &workspace, &[])?;
+        let (status, verified) = index_status_resolved(&product, &repository, &[])?;
         assert_eq!(status["fresh"], true);
         assert_eq!(verified.as_deref(), Some(binary.as_path()));
 
         std::fs::write(workspace.join("dirty"), b"untracked")?;
-        let (status, verified) = index_status_resolved(&product, &workspace, &[])?;
+        let (status, verified) = index_status_resolved(&product, &repository, &[])?;
         assert_eq!(status["fresh"], false);
         assert!(verified.is_none());
         std::fs::remove_file(workspace.join("dirty"))?;
 
         std::fs::remove_file(&binary)?;
-        let (status, verified) = index_status_resolved(&product, &workspace, &[])?;
+        let (status, verified) = index_status_resolved(&product, &repository, &[])?;
         assert_eq!(status["fresh"], false);
         assert!(verified.is_none());
         assert_eq!(status["reasons"], json!(["component_unavailable"]));

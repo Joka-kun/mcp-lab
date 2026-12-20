@@ -496,6 +496,48 @@ fn section(result: Result<Payload, Failure>) -> Value {
     }
 }
 
+// Bound orientation lists while preserving their normal response shape.
+fn preview_section(result: Result<Payload, Failure>, key: &str) -> Value {
+    match result {
+        Ok(mut payload) => {
+            if let Some(rows) = payload
+                .structured
+                .get_mut(key)
+                .and_then(Value::as_array_mut)
+            {
+                let total = rows.len();
+                rows.truncate(10);
+                if let Some(object) = payload.structured.as_object_mut() {
+                    object.insert("preview_total".into(), json!(total));
+                    object.insert("preview_has_more".into(), json!(total > 10));
+                }
+            }
+            section(Ok(payload))
+        }
+        Err(error) => section(Err(error)),
+    }
+}
+
+// Preserve the Git identity even when a dirty tree has large diff statistics.
+fn git_preview(result: Result<Payload, Failure>) -> Value {
+    let result = result.map(|mut payload| {
+        for key in ["unstaged_diff_stat", "staged_diff_stat"] {
+            if let Some(text) = payload
+                .structured
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                && text.chars().count() > 1024
+            {
+                payload.structured[key] = json!(text.chars().take(1024).collect::<String>());
+                payload.structured[format!("{key}_preview_truncated")] = json!(true);
+            }
+        }
+        payload
+    });
+    preview_section(result, "changed_files")
+}
+
 fn workspace_summary(
     observer: &Observer,
     args: &Map<String, Value>,
@@ -514,17 +556,25 @@ fn workspace_summary(
         ("graph", "codebase_status"),
     ] {
         let options = if field == "graph" { args } else { &empty };
-        result[field] = if full || field == "metadata" {
-            section(observer.call(
-                tool,
-                id.into(),
-                if full { "full" } else { "read_only" },
-                options,
-            ))
-        } else {
-            json!({"status":"unavailable","reason":"access_restricted"})
+        let response = observer.call(
+            tool,
+            id.into(),
+            if full { "full" } else { "read_only" },
+            options,
+        );
+        result[field] = match field {
+            "openspec" => preview_section(response, "changes"),
+            "git" => git_preview(response),
+            _ => section(response),
         };
     }
+    result["projects"] = section(observer.registry.read(|db, _| {
+        Payload::rows(
+            crate::inventory::project_for_workspace(db, id)?
+                .into_iter()
+                .collect(),
+        )
+    }));
     let queue = Map::from_iter([
         ("workspace_id".into(), json!(id)),
         ("view".into(), json!("unfinished")),
@@ -535,33 +585,40 @@ fn workspace_summary(
     } else {
         section((|| {
             let fixture = observer.live_fixture(false)?;
-            let (_, path) = crate::project_catalog::registered_path(&fixture, id)?;
-            let dir = fixture
-                .workspace_directory(&path)?
-                .ok_or("missing workspace")?;
-            let files = [
-                "AGENTS.md",
-                "README.md",
-                "ROADMAP.md",
-                "Cargo.toml",
-                "package.json",
-                "pyproject.toml",
-                "go.mod",
-                "Dockerfile",
-                "compose.yaml",
-            ];
-            Payload::object(
-                files
-                    .into_iter()
-                    .filter(|name| dir.open_file(name, 1048576).is_ok())
-                    .collect::<Vec<_>>(),
-            )
+            let repository = crate::project_catalog::registered_git(&fixture, id)?;
+            Payload::object(crate::workspace_files::tracked_entry_points(&repository)?)
         })())
     };
-    result["ready_tasks"] = section(observer.live_fixture(false).and_then(|f| {
-        crate::dev_tasks::dev_tasks(&f, Map::from_iter([("workspace_id".into(), json!(id))]))
-    }));
+    result["ready_tasks"] = preview_section(
+        observer.live_fixture(false).and_then(|f| {
+            crate::dev_tasks::dev_tasks(&f, Map::from_iter([("workspace_id".into(), json!(id))]))
+        }),
+        "result",
+    );
     Payload::object(result)
+}
+
+#[test]
+fn preview_sections_preserve_shape_and_report_more() {
+    let rows = (0..15).collect::<Vec<_>>();
+    let result = preview_section(Payload::object(json!({"result": rows})), "result");
+    assert_eq!(result["result"].as_array().unwrap().len(), 10);
+    assert_eq!(result["preview_total"], 15);
+    assert_eq!(result["preview_has_more"], true);
+    let small = preview_section(Payload::object(json!({"changes": ["a"]})), "changes");
+    assert_eq!(small["preview_has_more"], false);
+    assert_eq!(
+        preview_section(Err("private".into()), "result"),
+        json!({"status":"unavailable"})
+    );
+    let git = git_preview(Payload::object(json!({
+        "head_sha": "abc", "changed_files": (0..100).collect::<Vec<_>>(),
+        "unstaged_diff_stat": "界".repeat(2000)
+    })));
+    assert_eq!(git["head_sha"], "abc");
+    assert_eq!(git["changed_files"].as_array().unwrap().len(), 10);
+    assert_eq!(git["preview_has_more"], true);
+    assert_eq!(git["unstaged_diff_stat_preview_truncated"], true);
 }
 
 #[test]

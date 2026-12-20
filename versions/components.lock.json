@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-17",
+  "updated_at": "2026-12-20",
   "product": "MCP Lab",
   "policy": "Exact upstream candidates only. No component is installed or qualified until artifact verification and native workflow tests pass.",
   "components": [
@@ -32,14 +32,13 @@
         }
       },
       "verification": {
-        "status": "pending",
+        "status": "qualified",
         "evidence": [
           "Linux amd64 and arm64 archive sizes and SHA-256 verified against GitHub release assets.",
-          "Linux amd64 native task/lease and crash recovery E2E passed with bd 1.4.0."
+          "Linux amd64 native task/lease and crash recovery E2E passed with bd 1.4.0.",
+          "Linux amd64 bd 1.4.0: offline native create, dependencies, ready, concurrent claims (2/8/16/32), heartbeat, backup/restore and local Dolt push/pull smoke passed."
         ],
-        "required": [
-          "Native workflow qualification for v1.4.0"
-        ]
+        "required": []
       },
       "storage": {
         "default": "embedded-dolt",
@@ -122,13 +121,12 @@
       },
       "runtime_policy": "Use the official standalone binary; do not install Node.js solely for OpenSpec.",
       "verification": {
-        "status": "pending",
+        "status": "qualified",
         "evidence": [
-          "Linux amd64 and arm64 archive sizes and SHA-256 verified against GitHub release assets."
+          "Linux amd64 and arm64 archive sizes and SHA-256 verified against GitHub release assets.",
+          "Linux amd64 OpenSpec 2.4.1: native change inspection and strict JSON validation passed on the released qualify-rust-task-owner fixture."
         ],
-        "required": [
-          "Native workflow qualification for v2.4.1"
-        ]
+        "required": []
       },
       "version_catalog": {
         "2.4.1": {
@@ -216,13 +214,12 @@
         "persistence": "false for disposable CI indexes; derived graph state is rebuildable and not committed by default"
       },
       "verification": {
-        "status": "pending",
+        "status": "qualified",
         "evidence": [
-          "Linux amd64 and arm64 archive sizes and SHA-256 verified against GitHub release assets."
+          "Linux amd64 and arm64 archive sizes and SHA-256 verified against GitHub release assets.",
+          "Linux amd64 Codebase Memory 0.13.0: clean Rust fixture fast index, current verified coverage, and Scout graph search passed."
         ],
-        "required": [
-          "Native workflow qualification for v0.13.0"
-        ]
+        "required": []
       },
       "version_catalog": {
         "0.13.0": {
@@ -283,11 +280,11 @@
       "integration": "agent-plugin-and-skills",
       "status": "candidate",
       "verification": {
-        "status": "pending",
-        "evidence": [],
-        "required": [
-          "Native workflow qualification for v7.1.0"
-        ]
+        "status": "qualified",
+        "evidence": [
+          "Superpowers 7.1.0: all 15 pinned skill blobs matched the upstream commit and SHA-1; MCP skill list/read and verification-before-completion workflow exercised."
+        ],
+        "required": []
       },
       "skills": [
         {

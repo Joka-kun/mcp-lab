@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] - 2026-12-20
+
+### Fixed
+- Provision private Beads stores on the first authorized task creation.
+- Resolve live Codebase Memory installations and private state correctly.
+- Inspect Git state through the restricted workspace boundary.
+- Return bounded harness-independent workspace context and dispatch candidates through an isolated coordinator.
+
+### Changed
+- Record native qualification evidence for the pinned developer components.
+
 ## [0.3.3] - 2026-12-20
 
 ### Fixed

@@ -999,6 +999,7 @@ pub(super) fn dev_task_create(
     let (title, description) = creation(&title, &description, &key, priority, &issue_type)?;
 
     if native::available(fixture, &workspace) {
+        owner::prepare_live_store(fixture, &workspace)?;
         let client = native::client(fixture, &workspace)?;
         return native::create(&client, &title, &description, &key, priority, &issue_type);
     }

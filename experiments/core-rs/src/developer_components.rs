@@ -25,6 +25,7 @@ use crate::{
 const INTEGRITY_VERIFIED: &str = "verified";
 const INTEGRITY_MISMATCH: &str = "mismatch";
 const INTEGRITY_UNAVAILABLE: &str = "unavailable";
+const INTEGRITY_NOT_CHECKED: &str = "not_checked";
 
 // Pinned Superpowers v7.1.0 has 15 SKILL.md files; the largest is 19,980 bytes.
 // Keep a small upgrade margin and reject unexpectedly large files before allocation.
@@ -692,7 +693,11 @@ fn inventory(
         let id = component["id"].as_str().unwrap_or_default();
         let mut version = component["version"].as_str().unwrap_or_default();
         let mut binary = None;
-        let mut integrity = INTEGRITY_UNAVAILABLE;
+        let mut integrity = if verify {
+            INTEGRITY_UNAVAILABLE
+        } else {
+            INTEGRITY_NOT_CHECKED
+        };
         if id == "superpowers" && verify {
             integrity = superpowers_integrity(component, package_dir.as_deref());
         } else if executables(id) {
@@ -722,10 +727,16 @@ fn inventory(
                 .unwrap_or_default()
                 .to_string(),
             status: component["status"].as_str().unwrap_or_default().to_string(),
-            qualification: component["verification"]["status"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
+            // The manifest's qualification evidence applies only to its
+            // pinned version, never to an independently activated candidate.
+            qualification: if component["version"].as_str() == Some(version) {
+                component["verification"]["status"]
+                    .as_str()
+                    .unwrap_or_default()
+            } else {
+                "pending"
+            }
+            .to_string(),
             installed: binary.is_some(),
             integrity_verified: integrity == INTEGRITY_VERIFIED,
             integrity,
@@ -994,17 +1005,18 @@ fn validate_artifact_map(component_id: &str, artifacts: Option<&Value>) -> Resul
     Ok(())
 }
 
-/// Python `developer_components`: inventory plus real per-component integrity.
+/// MCP inventory uses reduced assurance. Operator CLI and Codebase Memory
+/// retain their independent full-verification paths.
 pub(super) fn developer_components(_fixture: &Fixture<'_>) -> Result<Payload, Failure> {
     developer_components_standalone()
 }
 
-// Live registry reuse: the inventory is environment-driven (embedded manifest,
-// current project root, state dir), so it needs no fixture.
+// Live inventory is environment-driven and uses the same bounded metadata
+// scan as status. It never asserts executable or skill integrity.
 pub(super) fn developer_components_standalone() -> Result<Payload, Failure> {
     let manifest = load_manifest()?;
     component_payload(inventory(
-        true,
+        false,
         &manifest,
         &current_project_root(),
         default_state_dir().ok().as_deref(),
@@ -1012,7 +1024,35 @@ pub(super) fn developer_components_standalone() -> Result<Payload, Failure> {
     ))
 }
 
-pub(super) fn status_counts() -> Result<(usize, usize, usize, usize), Failure> {
+// A qualified agent-side component needs no container executable. Native
+// components require both an installed receipt and qualification evidence.
+fn developer_profile_status(rows: &[DeveloperComponent]) -> &'static str {
+    const MANDATORY: [&str; 4] = ["beads", "openspec", "codebase-memory", "superpowers"];
+    let selected: Vec<_> = rows
+        .iter()
+        .filter(|row| MANDATORY.contains(&row.id.as_str()))
+        .collect();
+    if selected.len() == MANDATORY.len()
+        && MANDATORY
+            .iter()
+            .all(|id| selected.iter().any(|row| row.id == *id))
+        && selected.iter().all(|row| {
+            row.qualification == "qualified"
+                && (row.installed || row.installation_model == "agent-side")
+        })
+    {
+        "qualified"
+    } else if selected
+        .iter()
+        .any(|row| row.installed || matches!(row.qualification.as_str(), "partial" | "qualified"))
+    {
+        "partial"
+    } else {
+        "pending"
+    }
+}
+
+pub(super) fn status_counts() -> Result<(usize, usize, usize, usize, &'static str), Failure> {
     let rows = inventory(
         false,
         &load_manifest()?,
@@ -1020,6 +1060,7 @@ pub(super) fn status_counts() -> Result<(usize, usize, usize, usize), Failure> {
         default_state_dir().ok().as_deref(),
         bundled_components().ok().flatten(),
     );
+    let profile = developer_profile_status(&rows);
     Ok((
         rows.len(),
         rows.iter().filter(|r| r.installed).count(),
@@ -1029,6 +1070,7 @@ pub(super) fn status_counts() -> Result<(usize, usize, usize, usize), Failure> {
         rows.iter()
             .filter(|r| r.qualification == "qualified")
             .count(),
+        profile,
     ))
 }
 
@@ -1082,6 +1124,62 @@ mod tests {
         fs::set_permissions(target.join("bin/bd"), fs::Permissions::from_mode(0o700)).unwrap();
         (manifest, target)
     }
+    #[test]
+    fn profile_requires_all_mandatory_installations_and_qualifications() {
+        let home = tree();
+        let (manifest, _) = install(&home.0);
+        let mut rows = inventory(false, &manifest, &home.0, None, Some(home.0.clone()));
+        for row in &mut rows {
+            row.installed = false;
+            row.qualification = "pending".into();
+        }
+        assert_eq!(developer_profile_status(&rows), "pending");
+        for row in &mut rows {
+            row.qualification = "qualified".into();
+        }
+        assert_eq!(developer_profile_status(&rows), "partial");
+        for row in &mut rows {
+            row.installed = row.installation_model != "agent-side";
+        }
+        assert_eq!(developer_profile_status(&rows), "qualified");
+        rows.iter_mut()
+            .find(|row| row.id == "beads")
+            .unwrap()
+            .qualification = "partial".into();
+        assert_eq!(developer_profile_status(&rows), "partial");
+        rows.retain(|row| row.id != "beads");
+        assert_eq!(developer_profile_status(&rows), "partial");
+    }
+
+    #[test]
+    fn reduced_inventory_never_claims_full_integrity() {
+        let home = tree();
+        let (manifest, _) = install(&home.0);
+        let rows = inventory(
+            false,
+            &manifest,
+            &home.0,
+            Some(&home.0),
+            Some(home.0.clone()),
+        );
+        assert!(rows.iter().any(|row| row.id == "beads" && row.installed));
+        assert!(
+            rows.iter()
+                .all(|row| !row.integrity_verified && row.integrity == INTEGRITY_NOT_CHECKED)
+        );
+        let full = inventory(
+            true,
+            &manifest,
+            &home.0,
+            Some(&home.0),
+            Some(home.0.clone()),
+        );
+        assert!(
+            full.iter()
+                .any(|row| row.id == "beads" && row.integrity == INTEGRITY_VERIFIED)
+        );
+    }
+
     #[test]
     fn summary_checks_executable_metadata_without_claiming_integrity() {
         let home = tree();

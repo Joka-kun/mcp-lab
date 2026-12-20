@@ -25,7 +25,7 @@ const WRITE_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::NONBLOCK);
 
-pub(super) fn lock(
+pub(in crate::dev_tasks) fn lock(
     parent: &Directory,
     name: &str,
     exclusive: bool,
@@ -83,7 +83,7 @@ fn coordination_lock_releases_despite_duplicate_descriptor() -> Result<(), Failu
     Ok(())
 }
 
-pub(super) fn private(parent: &Directory, name: &str) -> Result<Directory, Failure> {
+pub(in crate::dev_tasks) fn private(parent: &Directory, name: &str) -> Result<Directory, Failure> {
     let dir = parent.closed_subdir(Path::new(name))?;
     let st = fs::fstat(dir.fd())?;
     if st.st_uid != getuid().as_raw() || st.st_mode & 0o7777 != 0o700 {
@@ -97,7 +97,7 @@ pub(in crate::dev_tasks) fn mkdir(parent: &Directory, name: &str) -> Result<Dire
     private(parent, name)
 }
 
-pub(super) fn ensure(parent: &Directory, name: &str) -> Result<Directory, Failure> {
+pub(in crate::dev_tasks) fn ensure(parent: &Directory, name: &str) -> Result<Directory, Failure> {
     match fs::mkdirat(parent.fd(), name, PRIVATE_DIR) {
         Ok(()) | Err(Errno::EXIST) => private(parent, name),
         Err(e) => Err(e.into()),

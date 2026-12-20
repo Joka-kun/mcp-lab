@@ -740,3 +740,10 @@ and [operator updates](docs/self-update.md).
 - Пять read-only команд используют единый reader реестра без writable fixture; проверка принадлежности квитанции workspace перенесена в общий reader.
 - Локальный кандидат `0049e5ec`: оба launcher-теста и rustfmt прошли. На предыдущем кандидате `e853dca7` — 350 обычных тестов и матрица fixture 267/267, Clippy и fmt; на `50501db0` матрица прошла, полный прогон остановился на тесте блокировки fixture Beads, точечный повтор прошёл. Эквивалентное исправление Beads уже интегрировано отдельным воркером (`37327db7`), не дублируется.
 - Итоговый интеграционный SHA требует собственных CI/E2E. Fixture 267/267 не означает live-паритет; production и main не изменены.
+
+## Live developer stores and component qualification
+
+- Qualify pinned developer components on Linux amd64 using native workflow checks.
+- Repair first-use private Beads provisioning and live Codebase Memory layout resolution.
+- Keep graph receipts bound to a clean exact revision and verified coverage. Dirty workspaces remain unavailable until their owner reconciles changes.
+- Production acceptance requires a separately approved rollout and real tool checks.
