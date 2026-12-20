@@ -94,6 +94,24 @@ fn seed(root: &Path) -> R<()> {
         }
         Ok(())
     })?;
+    // Supply the complete validated manifest while retaining the synthetic
+    // Codebase Memory artifact identity used by the archived fixture receipts.
+    let manifest_path = root.join("registry/versions/components.lock.json");
+    let fixture_manifest: V = serde_json::from_slice(&fs::read(&manifest_path)?)?;
+    let artifact_sha =
+        fixture_manifest["components"][0]["artifacts"]["linux/amd64"]["sha256"].clone();
+    let mut manifest: V =
+        serde_json::from_str(include_str!("../../../../versions/components.lock.json"))?;
+    let component = manifest["components"]
+        .as_array_mut()
+        .ok_or("components")?
+        .iter_mut()
+        .find(|c| c["id"] == "codebase-memory")
+        .ok_or("codebase component")?;
+    let version = component["version"].as_str().ok_or("version")?.to_owned();
+    component["artifacts"]["linux/amd64"]["sha256"] = artifact_sha.clone();
+    component["version_catalog"][&version]["linux/amd64"]["sha256"] = artifact_sha;
+    fs::write(manifest_path, serde_json::to_vec(&manifest)?)?;
     let db = rusqlite::Connection::open(root.join("registry/state.sqlite3"))?;
     let tables: Vec<String> = {
         let mut s = db.prepare(
@@ -114,6 +132,11 @@ fn seed(root: &Path) -> R<()> {
         }
     }
     drop(db);
+    // The archived fixture must satisfy the live private-state directory contract.
+    fs::set_permissions(
+        root.join("registry/.state/codebase-memory"),
+        fs::Permissions::from_mode(0o700),
+    )?;
     let receipts = root.join("registry/.state/codebase-memory/receipts");
     let project = format!(
         "mcp-lab-{}",
@@ -189,6 +212,7 @@ fn call(root: &Path, mode: &str, msgs: Vec<V>) -> R<V> {
         .env("HOME", root)
         .env("MCP_LAB_PROJECTS_ROOT", root.join("sources"))
         .env("MCP_LAB_STATE_DIR", root.join("registry"))
+        .env("MCP_LAB_ROOT", root.join("registry"))
         .env("MCP_LAB_BROKER_SOCKET", root.join("broker.sock"))
         .env(
             "MCP_LAB_SKILLS_ROOT",

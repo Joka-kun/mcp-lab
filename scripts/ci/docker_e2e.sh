@@ -193,7 +193,13 @@ observer_request 4 "$(rename_request 4 batch batch-renamed)" | jq -e '.result.st
 observer_request 5 '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"developer_components","arguments":{}}}' | jq -e '
   .result.structuredContent.result |
   (map(.id) | sort) == ["beads","codebase-memory","openspec","superpowers"] and
-  all(.[]; .integrity_verified == true and (.id == "superpowers" or .installed == true))' >/dev/null
+  all(.[]; .integrity_verified == false and .integrity == "not_checked" and
+      (.id == "superpowers" or .installed == true))' >/dev/null
+# The operator CLI performs the full executable SHA-256 verification.
+docker compose exec -T mcp mcp-lab components list | jq -e '
+  (map(.id) | sort) == ["beads","codebase-memory","openspec","superpowers"] and
+  all(.[] | select(.id != "superpowers"); .installed == true and .integrity_verified == true)
+' >/dev/null
 docker compose exec -T mcp mcp-lab project show "$project" | jq -e '.name == "batch"' >/dev/null
 exec {observer_in}>&-
 wait "$writer_pid"
