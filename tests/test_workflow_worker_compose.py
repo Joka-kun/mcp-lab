@@ -22,7 +22,7 @@ class WorkflowWorkerComposeTests(unittest.TestCase):
         if result.returncode:
             raise unittest.SkipTest("Docker Compose CLI is unavailable")
 
-    def render(self, minipc):
+    def render(self, minipc, native=False):
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": os.environ.get("HOME", "/tmp"),
@@ -38,6 +38,8 @@ class WorkflowWorkerComposeTests(unittest.TestCase):
         argv = ["docker", "compose", "--env-file", "/dev/null", "-f", "compose.yaml"]
         if minipc:
             argv += ["-f", "deploy/compose.minipc.yaml"]
+        if native:
+            argv += ["-f", "deploy/compose.native-isolation.yaml"]
         argv += ["config", "--format", "json"]
         result = subprocess.run(
             argv, cwd=ROOT, env=env, capture_output=True, text=True, check=True
@@ -85,6 +87,18 @@ class WorkflowWorkerComposeTests(unittest.TestCase):
                 self.assertFalse(mounts[state].get("read_only", False))
                 self.assertTrue(mounts[projects]["read_only"])
                 self.assertEqual(set(mounts), {state, projects})
+
+    def test_native_profile_is_shared_with_worker(self):
+        for minipc in (False, True):
+            with self.subTest(minipc=minipc):
+                services = self.render(minipc, native=True)
+                core = set(services["mcp"]["security_opt"])
+                worker = set(services["workflow-worker"]["security_opt"])
+                self.assertEqual(worker, core)
+                self.assertIn("systempaths=unconfined", worker)
+                self.assertIn("apparmor=mcp-lab-native-v1", worker)
+                self.assertTrue(any(opt.startswith("seccomp=") for opt in worker))
+                self.assertEqual(services["workflow-worker"]["network_mode"], "none")
 
 
 if __name__ == "__main__":

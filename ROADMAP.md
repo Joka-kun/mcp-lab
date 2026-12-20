@@ -747,3 +747,8 @@ and [operator updates](docs/self-update.md).
 - Repair first-use private Beads provisioning and live Codebase Memory layout resolution.
 - Keep graph receipts bound to a clean exact revision and verified coverage. Dirty workspaces remain unavailable until their owner reconciles changes.
 - Production acceptance requires a separately approved rollout and real tool checks.
+
+## Native workflow worker isolation
+
+- Production 0.3.4 runs merge `56938d92` with Core ready and Broker healthy. Cold backup receipt `20261220T062255Z` retains verified state and Beads archives and the baseline image.
+- The operator enabled the existing native isolation profile for the workflow worker. A live candidate was verified with exit code 0. Mirror this opt-in profile in the Compose override for future deployments.
