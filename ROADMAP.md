@@ -1,5 +1,7 @@
 # MCP Lab roadmap
 
+**Production 0.3.5 · 2026-12-20.** Mini-PC runs build `211a91ce63b7729eb6b62fb847b3b6acaa1a764178a9314d3dc59b699af5c87d`, image `sha256:36147a783d0d85297d07128012f5d94717a8945890f16c52477678b17dd4cc65`. Private rollback receipt `backup-20261220T073619Z` contains checksum-verified state and Beads access snapshots. Core, Broker and worker readiness were verified after switching.
+
 **Portable native reads (base 77754a9b)** — Stage verified private Beads snapshots for nested mounts and provide explicitly truncated tracked-only Git status when a full scan is unsafe. Local regression checks are in progress. Production verification remains pending.
 
 **Native container isolation (base 3d35f576)** — Opt-in Compose policy qualified on mini-PC with synthetic Beads, Git and OpenSpec. Default deployment remains unchanged. GitHub CI and separate production approval are required before enabling it.
