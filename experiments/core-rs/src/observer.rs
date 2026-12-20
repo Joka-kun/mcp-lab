@@ -49,7 +49,7 @@ pub(super) fn operator_directory(path: &Path, private: bool) -> Result<Directory
     trusted_directory(path, private, None)
 }
 
-fn projects_directory(path: &Path) -> Result<Directory, Failure> {
+pub(super) fn projects_directory(path: &Path) -> Result<Directory, Failure> {
     let owner = match env::var("MCP_LAB_PROJECTS_UID") {
         Ok(v) if !v.is_empty() => Some(v.parse::<u32>()?),
         Err(env::VarError::NotUnicode(_)) => return Err("invalid projects UID".into()),
@@ -771,11 +771,14 @@ impl Observer {
         args: &serde_json::Map<String, serde_json::Value>,
         operation: &str,
     ) -> Result<Payload, Failure> {
-        // Match codebase_index's fixture.path() for both binaries and receipts.
-        let product = self.registry.path.clone();
+        // Live registry and product state are separate operator paths.
+        let product = crate::codebase_docs::live_product_root()?;
         self.registry.read(|db, _root| {
             let (base, sources) = self.sources.as_ref().ok_or("missing source scope")?;
-            let (_, workspace, _source) = live_resolve(db, base, sources, id)?;
+            let repository = crate::project_catalog::registered_git_from(
+                |id| live_resolve(db, base, sources, id),
+                id,
+            )?;
             match operation {
                 "status" => {
                     let coverage = args
@@ -787,7 +790,7 @@ impl Observer {
                                 .map(str::to_owned)
                                 .collect::<Vec<_>>()
                         });
-                    crate::codebase_docs::codebase_status_at(&product, &workspace, coverage)
+                    crate::codebase_docs::codebase_status_at(&product, &repository, coverage)
                 }
                 "search" => {
                     let query = args
@@ -806,7 +809,7 @@ impl Observer {
                     let offset = args.get("offset").and_then(|v| v.as_i64()).unwrap_or(0);
                     crate::codebase_docs::graph_read_at(
                         &product,
-                        &workspace,
+                        &repository,
                         id,
                         "search_graph",
                         coverage,
@@ -839,7 +842,7 @@ impl Observer {
                     let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(20);
                     crate::codebase_docs::graph_read_at(
                         &product,
-                        &workspace,
+                        &repository,
                         id,
                         "trace_path",
                         coverage,

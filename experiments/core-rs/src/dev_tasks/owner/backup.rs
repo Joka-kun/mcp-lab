@@ -493,7 +493,7 @@ fn restore(
             let prefix = data["owner_prefixes"][key]
                 .as_str()
                 .ok_or("missing native prefix")?;
-            let restored = provision(root, staged, key, prefix, Some(&source))?;
+            let restored = provision(root, staged, key, prefix, Some(&source), None)?;
             check_remote(&restored, key)?;
             if data["owner_task_digests"][key] != task_digest(&restored)? {
                 return Err(err(

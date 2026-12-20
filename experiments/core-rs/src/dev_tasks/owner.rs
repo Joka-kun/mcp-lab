@@ -82,7 +82,7 @@ pub(crate) fn call(path: &Path, name: &str, args: Args, actor: &str) -> Result<P
     .map_err(|_| err("native store missing, unsafe or busy; retry after initialization"))?;
     let client = match existing(&root, state.root(), &id)? {
         Some(client) => client,
-        None if create => provision(&root, state.root(), &id, &workspace.prefix, None)?,
+        None if create => provision(&root, state.root(), &id, &workspace.prefix, None, None)?,
         None => return Err(err("the workspace has no initialized Beads store")),
     };
     request.perform(&client, &db, &id, actor)
@@ -117,17 +117,88 @@ fn workspace(root: &Fixture<'_>, db: &Connection, id: &str) -> Result<Workspace,
     let name: String = db.query_row("SELECT name FROM workspaces WHERE id=?1", [id], |row| {
         row.get(0)
     })?;
-    let prefix: String = crate::project_name::fold(&name)
+    let prefix = prefix_for(&name);
+    Ok(Workspace { prefix, path, name })
+}
+
+fn prefix_for(name: &str) -> String {
+    let prefix: String = crate::project_name::fold(name)
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .take(16)
         .collect();
-    let prefix = if prefix.starts_with(|c: char| c.is_ascii_alphabetic()) {
+    if prefix.starts_with(|c: char| c.is_ascii_alphabetic()) {
         prefix
     } else {
         "workspace".to_string()
-    };
-    Ok(Workspace { prefix, path, name })
+    }
+}
+
+// The first live mutation provisions only the private external store. The
+// maintenance barrier and the same gate used by select_store protect staging
+// and publication. Reads never create a directory or coordination file.
+pub(super) fn prepare_live_store(root: &Fixture<'_>, id: &str) -> Result<(), Failure> {
+    if !root.is_live() {
+        return Ok(());
+    }
+    root.require_writable()?;
+    if !is_canonical_uuid(id) {
+        return Err(err("use a canonical registered workspace ID"));
+    }
+    use crate::observer::{live_resolve, operator_directory, private_file};
+    let path = root.path();
+    let parent = operator_directory(path.parent().ok_or("missing registry parent")?, false)?;
+    let name = path
+        .file_name()
+        .and_then(|v| v.to_str())
+        .ok_or("invalid registry")?;
+    let barrier = private_file(&parent, &format!("{name}.maintenance.lock"))?;
+    barrier.try_lock_shared()?;
+    if parent.lexists(&format!("{name}.restore-pending"))?
+        || !root
+            .root()
+            .same_directory(&operator_directory(path, true)?)?
+    {
+        return Err(err("registry unavailable"));
+    }
+    let (base, sources) = root.live_source_base().ok_or("missing source scope")?;
+    let (_, _, source) = live_resolve(&root.database()?, base, sources, id)?;
+    // Existing local stores are selected and validated by the native client.
+    // Never create a competing external store or adopt quarantined history.
+    if source.lexists(".beads")? || source.lexists(".beads.migrated-recovery")? {
+        return Ok(());
+    }
+    let stores = ensure(root.root(), "beads")?;
+    // Existing stores use the normal shared gate; reserve the exclusive gate
+    // for first initialization only.
+    if stores.lexists(id)? {
+        return Ok(());
+    }
+    let _gate = lock(&stores, &format!("{id}.gate.lock"), true, true)?;
+    let (_, _, current) = live_resolve(&root.database()?, base, sources, id)?;
+    if !source.same_directory(&current)?
+        || current.lexists(".beads")?
+        || current.lexists(".beads.migrated-recovery")?
+    {
+        return Err(err("workspace changed during Beads initialization"));
+    }
+    if stores.lexists(id)? {
+        return Ok(());
+    }
+    let name: String =
+        root.database()?
+            .query_row("SELECT name FROM workspaces WHERE id=?1", [id], |row| {
+                row.get(0)
+            })?;
+    let _client = provision(
+        root,
+        root.root(),
+        id,
+        &prefix_for(&name),
+        None,
+        Some(&source),
+    )?;
+    Ok(())
 }
 
 fn validate_store(store: &Directory) -> Result<String, Failure> {
@@ -229,8 +300,16 @@ fn provision<'a>(
     id: &str,
     prefix: &str,
     restore: Option<&Directory>,
+    live_source: Option<&Directory>,
 ) -> Result<Client<'a>, Failure> {
+    if root.is_live() != live_source.is_some() {
+        return Err(err("invalid Beads provisioning scope"));
+    }
     let parent = ensure(state, "beads")?;
+    let marker = format!("beads-{id}.ready");
+    if state.lexists(&marker)? {
+        return Err(err("conflicting Beads readiness receipt"));
+    }
     let mut stage = Stage::new(&parent, ".init-")?;
     let client = Client {
         _guards: None,
@@ -299,7 +378,114 @@ fn provision<'a>(
     }
     client.read(&["ready", "--limit", "1", "--json"])?;
     files::sync_tree(&client.store)?;
+    if let Some(expected) = live_source {
+        use crate::observer::live_resolve;
+        let (base, sources) = root.live_source_base().ok_or("missing source scope")?;
+        let (_, _, current) = live_resolve(&root.database()?, base, sources, id)?;
+        if !expected.same_directory(&current)?
+            || current.lexists(".beads")?
+            || current.lexists(".beads.migrated-recovery")?
+        {
+            return Err(err("workspace changed during Beads initialization"));
+        }
+    }
     stage.publish(id)?;
-    write(state, &format!("beads-{id}.ready"), MARKER)?;
+    write(state, &marker, MARKER)?;
     Ok(client)
+}
+
+#[cfg(test)]
+mod live_provision_tests {
+    use super::*;
+    use crate::fixture::Live;
+    use rustix::fs::{Mode, OFlags, open};
+    use serde_json::json;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn first_live_create_provisions_only_private_store() -> Result<(), Failure> {
+        let Some(binary) = crate::dev_tasks::pinned_bd_binary() else {
+            return Ok(());
+        };
+        let temp = tempfile::tempdir_in("/tmp")?;
+        let registry = temp.path().join("registry");
+        let projects = temp.path().join("projects");
+        let source = projects.join("demo");
+        for path in [&registry, &projects, &source, &registry.join("native")] {
+            fs::create_dir(path)?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        let native = registry.join("native/bd");
+        fs::copy(binary, &native)?;
+        fs::set_permissions(&native, fs::Permissions::from_mode(0o500))?;
+        let barrier = temp.path().join("registry.maintenance.lock");
+        fs::write(&barrier, b"")?;
+        fs::set_permissions(&barrier, fs::Permissions::from_mode(0o600))?;
+        let id = "11111111-2222-3333-4444-555555555555";
+        let db = rusqlite::Connection::open(registry.join("state.sqlite3"))?;
+        db.pragma_update(None, "user_version", crate::fixture::SCHEMA)?;
+        db.execute_batch(
+            "CREATE TABLE workspaces(id TEXT PRIMARY KEY, name TEXT, name_key TEXT, root_path TEXT);
+             CREATE TABLE workspace_bindings(workspace_id TEXT PRIMARY KEY, private_specs INTEGER);",
+        )?;
+        db.execute(
+            "INSERT INTO workspaces VALUES (?1, 'Demo', 'demo', ?2)",
+            rusqlite::params![id, source.to_str().ok_or("invalid path")?],
+        )?;
+        drop(db);
+        let fixture = |writable| -> Result<Fixture<'static>, Failure> {
+            let directory = |path: &std::path::Path| -> Result<Directory, Failure> {
+                Ok(Directory::from_fd(open(
+                    path,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?))
+            };
+            Fixture::live(Live {
+                registry_path: registry.clone(),
+                root: directory(&registry)?,
+                writable,
+                sources: Some((projects.clone(), directory(&projects)?)),
+            })
+        };
+        let ro = fixture(false)?;
+        assert!(prepare_live_store(&ro, id).is_err());
+        assert!(!registry.join("beads").exists());
+        assert!(super::super::native::ready(&ro, id).is_err());
+        assert!(!registry.join("beads").exists());
+        drop(ro);
+        let rw = fixture(true)?;
+        let args = || {
+            Map::from_iter([
+                ("workspace_id".into(), json!(id)),
+                ("title".into(), json!("Qualification task")),
+                (
+                    "description".into(),
+                    json!("Disposable live provisioning test"),
+                ),
+                ("idempotency_key".into(), json!("qualification-1234567")),
+            ])
+        };
+        let first = super::super::dev_task_create(&rw, args())?;
+        assert_eq!(first.structured["created"], true);
+        let again = super::super::dev_task_create(&rw, args())?;
+        assert_eq!(again.structured["created"], false);
+        assert!(
+            registry
+                .join("beads")
+                .join(id)
+                .join("embeddeddolt")
+                .is_dir()
+        );
+        assert!(!source.join(".beads").exists());
+        assert!(registry.join(format!("beads-{id}.ready")).is_file());
+        assert_eq!(
+            super::super::native::ready(&rw, id)?.structured["result"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        Ok(())
+    }
 }

@@ -156,6 +156,57 @@ services:
       retries: 30
       start_period: 3s
     stop_grace_period: 30s
+  workflow-worker:
+    # Dispatch submitted candidates through the Broker. The worker has no
+    # Docker socket and sees source checkouts read-only.
+    image: ${MCP_LAB_IMAGE:-mcp-lab:local}
+    command: ["workflow", "worker", "--jobs", "1", "--worker-image", "${MCP_LAB_IMAGE:-mcp-lab:local}"]
+    depends_on:
+      broker:
+        condition: service_healthy
+      mcp:
+        condition: service_started
+    restart: unless-stopped
+    init: true
+    user: "65532:65532"
+    group_add:
+      - "${MCP_LAB_STATE_GID:-65532}"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 64
+    cpus: 1
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      MCP_LAB_ROOT: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab}
+      MCP_LAB_STATE_DIR: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/registry
+      MCP_LAB_EXECUTION_ROOT: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+      MCP_LAB_BROKER_SOCKET: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock
+      MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+      MCP_LAB_PROJECTS_UID: ${MCP_LAB_PROJECTS_UID:-}
+      MCP_LAB_TEST_PROFILES_JSON: ${MCP_LAB_TEST_PROFILES_JSON:-}
+      MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
+      MCP_LAB_WORKSPACE_TEST_PROFILES_JSON: ${MCP_LAB_WORKSPACE_TEST_PROFILES_JSON:-}
+      GIT_CONFIG_COUNT: ${MCP_LAB_GIT_SAFE_COUNT:-}
+      GIT_CONFIG_KEY_0: ${MCP_LAB_GIT_SAFE_KEY_0:-}
+      GIT_CONFIG_VALUE_0: ${MCP_LAB_GIT_SAFE_VALUE_0:-}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    volumes:
+      - type: bind
+        source: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+        target: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+      - type: bind
+        source: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        target: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        read_only: true
+
   integration:
     image: ${MCP_LAB_IMAGE:-mcp-lab:local}
     command: ["workflow", "integrate", "--watch"]

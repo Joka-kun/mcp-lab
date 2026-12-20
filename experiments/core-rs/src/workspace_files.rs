@@ -187,6 +187,64 @@ fn git(
     Ok(result.stdout)
 }
 
+// Fixed, cross-harness navigation candidates. Only regular blobs in the
+// selected committed tree are returned; untracked files never become instructions.
+pub(super) fn tracked_entry_points(
+    repository: &RegisteredGit,
+) -> Result<Vec<&'static str>, Failure> {
+    const CANDIDATES: &[&str] = &[
+        "AGENTS.md",
+        "CLAUDE.md",
+        "GEMINI.md",
+        ".github/copilot-instructions.md",
+        "README.md",
+        "README.rst",
+        "ROADMAP.md",
+        "CONTRIBUTING.md",
+        "Cargo.toml",
+        "package.json",
+        "pyproject.toml",
+        "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "Makefile",
+        "Dockerfile",
+        "compose.yaml",
+        "src/main.rs",
+        "src/lib.rs",
+        "src/main.py",
+        "src/index.ts",
+    ];
+    let head = repository.verified_head(GIT_TIMEOUT, false)?;
+    let mut args = vec!["ls-tree", "-z", &head, "--"];
+    args.extend_from_slice(CANDIDATES);
+    let listing = git(repository, &args, MAX_TREE, false)?;
+    let mut found = std::collections::HashSet::new();
+    for row in listing.split('\0').filter(|row| !row.is_empty()) {
+        let (meta, path) = row.split_once('\t').ok_or(GIT_TREE_ENTRY)?;
+        let mut fields = meta.split(' ');
+        let (Some(mode), Some(kind), Some(oid), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err(GIT_TREE_ENTRY.into());
+        };
+        if !git_oid(oid) || !CANDIDATES.contains(&path) {
+            return Err(GIT_TREE_ENTRY.into());
+        }
+        if kind == "blob" && matches!(mode, "100644" | "100755") {
+            found.insert(path.to_owned());
+        }
+    }
+    if git(repository, &["rev-parse", "HEAD"], MAX_IDENTITY, false)?.trim() != head {
+        return Err(ReadError("Git HEAD changed while entry points were collected").into());
+    }
+    Ok(CANDIDATES
+        .iter()
+        .copied()
+        .filter(|path| found.contains(*path))
+        .collect())
+}
+
 fn head_blob(
     repository: &RegisteredGit,
     path: &str,
@@ -442,6 +500,57 @@ pub(super) fn read(
 mod snapshot_tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn entry_points_only_include_committed_regular_files() -> Result<(), Failure> {
+        use rustix::fs::{Mode, OFlags, open};
+        use std::{os::unix::fs::symlink, process::Command};
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let git = |args: &[&str]| -> Result<(), Failure> {
+            let status = Command::new("/usr/bin/git")
+                .current_dir(root)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", root)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args([
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@localhost",
+                ])
+                .args(args)
+                .status()?;
+            if !status.success() {
+                return Err("fixture Git failed".into());
+            }
+            Ok(())
+        };
+        git(&["init", "--quiet", "--template=", "--initial-branch=main"])?;
+        std::fs::write(root.join("README.md"), "readme")?;
+        symlink("README.md", root.join("CLAUDE.md"))?;
+        git(&["add", "README.md", "CLAUDE.md"])?;
+        git(&["commit", "--quiet", "-m", "fixture"])?;
+        std::fs::write(root.join("AGENTS.md"), "untracked")?;
+        let worktree = Directory::from_fd(open(
+            root,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let gitdir = worktree.subdir(".git")?;
+        let repository = RegisteredGit {
+            workspace_id: "fixture".into(),
+            path: root.to_path_buf(),
+            worktree,
+            gitdir,
+        };
+        assert_eq!(tracked_entry_points(&repository)?, ["README.md"]);
+        Ok(())
+    }
 
     #[test]
     fn path_bounds_and_folded_filename_policy() {

@@ -497,7 +497,7 @@ update_broker
 
 start_services "$candidate_id" --force-recreate
 "${compose[@]}" exec -T mcp mcp-lab status >/dev/null
-"${compose[@]}" exec -T mcp mcp-lab components health >/dev/null
+"${compose[@]}" exec -T -e MCP_LAB_ROOT=/opt/mcp-lab mcp mcp-lab components health >/dev/null
 
 if [[ -n "$EXPECTED_HEAD" ]]; then
     # Verify the running container rather than trusting its tag or build argument.

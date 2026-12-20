@@ -10,9 +10,10 @@ services:
       MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:?set MCP_LAB_PROJECTS_ROOT in .env}
       MCP_LAB_BROKER_SOCKET: /var/lib/mcp-lab/.state/run/broker.sock
       # Worker images are independently constrained by the Broker's --image allowlist.
-      # These fixed argv profiles are operator-owned; ChatGPT selects only a profile ID.
+      # These fixed argv profiles check the candidate diff. Full Rust tests run in CI.
+      # ChatGPT selects only an operator-approved profile ID.
       MCP_LAB_TEST_PROFILES_JSON: >-
-        {"rust-core":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","memory_bytes":1610612736,"check":["/usr/local/bin/mcp-lab","status"]},"rust-selfhost":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/usr/local/bin/mcp-lab","status"]}}
+        {"rust-core":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","memory_bytes":1610612736,"check":["/usr/bin/git","diff","--cached","--check"]},"rust-selfhost":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/usr/bin/git","diff","--cached","--check"]}}
       MCP_LAB_DEFAULT_TEST_PROFILE: rust-core
       # The project repo is owned by the operator account; the Core runs as
       # 65532. Scoped safe.directory lets the Core fetch from the repo without
@@ -73,6 +74,29 @@ services:
         target: ${MCP_LAB_PROJECTS_ROOT}/${MCP_LAB_REPO_NAME:-MCP_Lab}/.beads.gate.lock
         bind:
           create_host_path: false
+
+  workflow-worker:
+    environment:
+      MCP_LAB_STATE_DIR: /var/lib/mcp-lab/.state/registry
+      MCP_LAB_EXECUTION_ROOT: /var/lib/mcp-lab/.state
+      MCP_LAB_BROKER_SOCKET: /var/lib/mcp-lab/.state/run/broker.sock
+      MCP_LAB_PROJECTS_UID: ${MCP_LAB_PROJECTS_UID:-1000}
+      MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:?set MCP_LAB_PROJECTS_ROOT in .env}
+      MCP_LAB_TEST_PROFILES_JSON: >-
+        {"rust-core":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","memory_bytes":1610612736,"check":["/usr/bin/git","diff","--cached","--check"]},"rust-selfhost":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/usr/bin/git","diff","--cached","--check"]}}
+      MCP_LAB_DEFAULT_TEST_PROFILE: rust-core
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: ${MCP_LAB_PROJECTS_ROOT}/${MCP_LAB_REPO_NAME:-MCP_Lab}
+      GIT_CONFIG_GLOBAL: /var/lib/mcp-lab/.state/git-safe-directory.conf
+    volumes:
+      - type: bind
+        source: /var/lib/mcp-lab/.state
+        target: /var/lib/mcp-lab/.state
+      - type: bind
+        source: ${MCP_LAB_PROJECTS_ROOT}
+        target: ${MCP_LAB_PROJECTS_ROOT}
+        read_only: true
 
   broker:
     command:
