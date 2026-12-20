@@ -196,7 +196,7 @@ observer_request 5 '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"nam
   all(.[]; .integrity_verified == false and .integrity == "not_checked" and
       (.id == "superpowers" or .installed == true))' >/dev/null
 # The operator CLI performs the full executable SHA-256 verification.
-docker compose exec -T mcp mcp-lab components list | jq -e '
+docker compose exec -T -e MCP_LAB_ROOT=/opt/mcp-lab mcp mcp-lab components list | jq -e '
   (map(.id) | sort) == ["beads","codebase-memory","openspec","superpowers"] and
   all(.[] | select(.id != "superpowers"); .installed == true and .integrity_verified == true)
 ' >/dev/null

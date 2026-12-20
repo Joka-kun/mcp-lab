@@ -24,7 +24,7 @@ bundle=/state/upgrade-backup-20261219T000000Z
 run "$baseline" /bin/sh -eu -c "$snapshot" sh create "$bundle"
 run "$candidate" /bin/sh -eu -c "$snapshot" sh verify "$bundle"
 run "$candidate" mcp-lab status | grep -q '"state_status": "ready"'
-run "$candidate" mcp-lab components health >/dev/null
+run "$candidate" /usr/bin/env MCP_LAB_ROOT=/opt/mcp-lab mcp-lab components health >/dev/null
 run "$candidate" /bin/sh -eu -c 'echo candidate > /state/registry/candidate-marker'
 run "$candidate" /bin/sh -eu -c "$snapshot" sh restore "$bundle"
 run "$baseline" /bin/sh -eu -c 'test ! -e /state/registry/candidate-marker'
