@@ -752,3 +752,4 @@ and [operator updates](docs/self-update.md).
 
 - Production 0.3.4 runs merge `56938d92` with Core ready and Broker healthy. Cold backup receipt `20261220T062255Z` retains verified state and Beads archives and the baseline image.
 - The operator enabled the existing native isolation profile for the workflow worker. A live candidate was verified with exit code 0. Mirror this opt-in profile in the Compose override for future deployments.
+- Release 0.3.5 includes the worker profile and its Compose regression test.

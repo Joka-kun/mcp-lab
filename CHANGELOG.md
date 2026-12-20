@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] - 2026-12-20
+
+### Fixed
+- Apply the opt-in native isolation profile to the workflow worker.
+
 ## [0.3.4] - 2026-12-20
 
 ### Fixed
