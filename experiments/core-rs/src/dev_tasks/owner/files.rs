@@ -92,7 +92,7 @@ pub(super) fn private(parent: &Directory, name: &str) -> Result<Directory, Failu
     Ok(dir)
 }
 
-pub(super) fn mkdir(parent: &Directory, name: &str) -> Result<Directory, Failure> {
+pub(in crate::dev_tasks) fn mkdir(parent: &Directory, name: &str) -> Result<Directory, Failure> {
     fs::mkdirat(parent.fd(), name, PRIVATE_DIR)?;
     private(parent, name)
 }
@@ -164,7 +164,7 @@ pub(super) fn validate_tree(root: &Directory) -> Result<(), Failure> {
 
 // Cleanup is restricted to freshly generated private staging directories.
 // Once exchange has run the directory is the rollback generation, never scratch.
-pub(super) struct Stage<'a> {
+pub(in crate::dev_tasks) struct Stage<'a> {
     pub dir: Directory,
     pub name: String,
     parent: &'a Directory,
@@ -242,7 +242,7 @@ fn copy_observed(input: &mut impl Read, output: &mut impl Write, size: u64) -> R
     Ok(())
 }
 
-pub(super) fn copy_file(
+pub(in crate::dev_tasks) fn copy_file(
     source: &Directory,
     name: &str,
     dest: &Directory,
@@ -259,7 +259,7 @@ pub(super) fn copy_file(
     Ok(())
 }
 
-pub(super) fn space(parent: &Directory, bytes: u64) -> Result<(), Failure> {
+pub(in crate::dev_tasks) fn space(parent: &Directory, bytes: u64) -> Result<(), Failure> {
     let usage = fs::fstatvfs(parent.fd())?;
     if bytes > MAX_BYTES
         || usage.f_bavail.saturating_mul(usage.f_frsize) < bytes.saturating_add(64 << 20)
@@ -273,7 +273,7 @@ pub(super) fn space(parent: &Directory, bytes: u64) -> Result<(), Failure> {
 
 // Every recursive caller validates the whole closed source before the first
 // descent. Never open symlinks, crossing mounts or overwriting destinations.
-pub(super) fn size(dir: &Directory) -> Result<u64, Failure> {
+pub(in crate::dev_tasks) fn size(dir: &Directory) -> Result<u64, Failure> {
     let mut count = 0u64;
     for name in names(dir)? {
         let st = fs::fstat(dir.entry_fd(&name)?)?;
@@ -287,7 +287,7 @@ pub(super) fn size(dir: &Directory) -> Result<u64, Failure> {
     Ok(count)
 }
 
-pub(super) fn copy(
+pub(in crate::dev_tasks) fn copy(
     source: &Directory,
     dest: &Directory,
     skip_runtime: bool,
@@ -324,7 +324,7 @@ fn hash_observed(input: &mut impl Read, size: u64, remaining: &mut u64) -> Resul
     Ok(digest)
 }
 
-pub(super) fn inventory(dir: &Directory) -> Result<serde_json::Value, Failure> {
+pub(in crate::dev_tasks) fn inventory(dir: &Directory) -> Result<serde_json::Value, Failure> {
     use std::os::fd::AsRawFd;
 
     fn walk(

@@ -1,7 +1,7 @@
 //! Single native owner for a closed disposable registry. Never opens an
 //! operational DB or mounts a source checkout inside the native sandbox.
 mod backup;
-mod files;
+pub(super) mod files;
 mod tasks;
 
 use super::{

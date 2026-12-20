@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] - 2026-12-20
+
+### Fixed
+- Stage verified private Beads snapshots for live reads on nested mounts.
+- Report bounded tracked-only Git status when full worktree inspection is unsafe.
+
 ## [0.3.2] - 2026-12-20
 
 ### Added
